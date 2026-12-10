@@ -1,249 +1,199 @@
-import { getBundledValidators, hasBundledBlueprint } from "./contract.js";
+import { readFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+
+import { hasBundledBlueprint } from "./blueprint.js";
+import { outRef } from "./ledger.js";
+import { type Side } from "./market.js";
 import {
-  createGiftCardContractFromEnv,
-  createWalletFromEnv,
-  DEPLOYMENT_FILE,
-  type GiftCardEnv,
-  loadDeployment,
-  loadEnv,
-  resolveNetwork,
-  saveDeployment,
-  topupOnDevnet,
-  waitForTx,
-  waitUntil,
+  connectMarket, createWalletFromEnv, DEPLOYMENT_FILE, loadDeployment, loadEnv,
+  resolveNetwork, saveDeployment, submitConfirmed, topupOnDevnet, waitUntil,
 } from "./node.js";
-import { launchSettings } from "./settings.js";
+import { type FeedConfig, fixtureMarketConfig, type MarketConfig, type MarketDeployment, registerFeed } from "./oracle.js";
+import { bootstrapFixture, setFixtureReserves } from "./pool.js";
+import { DEFAULT_PARAMS, FIXTURE_PARAMS, launchSettings, ProtocolSettings, readSettings } from "./settings.js";
 
-// Runnable entry point for `just dev` / `npm start` and the Settings and gift
-// card commands. It submits real transactions when the blueprint is bundled and
-// the required environment variables are present, and degrades to guidance
-// otherwise. The blueprint is bundled from ../blueprint/plutus.json before this
-// runs (the npm "pre" hooks call scripts/bundle-blueprint.mjs).
-//
-//   npm start                                 # status: blueprint + env + settings
-//   npx tsx src/cli.ts settings-init [delayMs] # launch the Settings instance
-//   npx tsx src/cli.ts pause | unpause         # propose + apply the pause flag
-//   npx tsx src/cli.ts create <name> <lovelace>
-//   npx tsx src/cli.ts redeem <createTxHash>
-
-async function printStatus(): Promise<void> {
-  if (!hasBundledBlueprint()) {
-    console.log("No blueprint bundled.");
-    console.log(
-      "Build the on-chain component first:  just -f ../on-chain/Justfile build",
-    );
-    return;
-  }
-
-  const { giftCard, redeem } = getBundledValidators();
-  console.log("Bundled on-chain blueprint:");
-  console.log(`  gift_card (mint):  ${giftCard.length} hex chars`);
-  console.log(`  redeem    (spend): ${redeem.length} hex chars`);
-  console.log("");
-
-  const env = loadEnv();
-  if (!env.ok) {
-    console.log("To submit transactions, set the following (see .env.example):");
-    for (const key of env.missing) console.log(`  - ${key}`);
-    return;
-  }
-
-  const deployment = loadDeployment();
-  if (deployment === null) {
-    console.log("Environment ready. No Settings instance yet; launch one with:");
-    console.log("  npx tsx src/cli.ts settings-init");
-    return;
-  }
-  const { settings } = await createGiftCardContractFromEnv({ env: env.env, deployment });
-  try {
-    const state = await settings.read();
-    console.log(`Settings: pause_protocol = ${state.paused}`);
-    if (state.pending) {
-      const at = new Date(state.pending.applyAfter).toISOString();
-      console.log(`  pending: pause_protocol = ${state.pending.paused} (apply after ${at})`);
-    }
-  } catch (err) {
-    console.log(err instanceof Error ? err.message : String(err));
-  }
+const decimal = (n: unknown) => typeof n === "bigint" ? n.toString() : n;
+function show(value: unknown): void {
+  console.log(JSON.stringify(value, (_key, v: unknown) => decimal(v), 2));
 }
 
-function requireEnv(): GiftCardEnv {
-  if (!hasBundledBlueprint()) {
-    throw new Error(
-      "No blueprint bundled. Build on-chain first: " +
-        "just -f ../on-chain/Justfile build",
-    );
+function environment() {
+  if (!hasBundledBlueprint()) throw new Error("No blueprint bundled. Run `just build-on-chain` first.");
+  const result = loadEnv();
+  if (!result.ok) throw new Error(`Missing configuration: ${result.missing.join(", ")}. See off-chain/.env.example.`);
+  if (result.env.network === "mainnet" && result.env.provider.kind !== "yaci") {
+    throw new Error("Use Preprod, Preview, or the local devnet for the demo.");
   }
-  const env = loadEnv();
-  if (!env.ok) {
-    throw new Error(
-      `Missing required configuration: ${env.missing.join(", ")}. ` +
-        "See .env.example.",
-    );
-  }
-  return env.env;
+  return result.env;
 }
 
-async function connect() {
-  const env = requireEnv();
-  const deployment = loadDeployment();
-  if (deployment === null) {
-    throw new Error(
-      `No Settings instance (${DEPLOYMENT_FILE} missing). Launch one first: ` +
-        "npx tsx src/cli.ts settings-init",
-    );
-  }
-  return createGiftCardContractFromEnv({ env, deployment });
+function deployment() {
+  const active = loadDeployment();
+  if (!active) throw new Error(`No ${DEPLOYMENT_FILE}. Deploy with deploy-fixture or deploy first.`);
+  return active;
 }
 
-async function settingsInit(applyDelay: number): Promise<void> {
-  const env = requireEnv();
+type SourceConfig = Omit<FeedConfig, "settings"> & MarketConfig & {
+  baseSymbol: string;
+  baseDecimals: number;
+  applyDelay?: number;
+};
+
+async function deploy(mode: "fixture" | "dex", sourcePath?: string) {
+  if (loadDeployment()) throw new Error(`${DEPLOYMENT_FILE} already exists. Keep a copy before deploying another market.`);
+  const env = environment();
+  if (mode === "fixture" && (env.provider.kind !== "yaci" || !env.provider.adminUrl)) {
+    throw new Error("Fixture deployment needs a running local devnet with a faucet.");
+  }
+  if (mode === "dex" && !sourcePath) throw new Error("Usage: deploy <path-to-source-config.json>");
+  const manifest: SourceConfig | undefined = sourcePath
+    ? JSON.parse(readFileSync(sourcePath, "utf8")) as SourceConfig
+    : undefined;
+  if (manifest && (!manifest.poolAddress || !manifest.source || !manifest.baseSymbol ||
+    !Number.isSafeInteger(manifest.baseDecimals) || manifest.baseDecimals < 0 || manifest.baseDecimals > 30 ||
+    ![manifest.windowMs, manifest.maxStalenessMs, manifest.warmup].every((n) => Number.isSafeInteger(n) && n > 0) ||
+    manifest.warmup > 36 || manifest.source.quote.policyId !== "" || manifest.source.quote.tokenName !== "")) {
+    throw new Error("The market source must be a complete configuration with ADA as quote.");
+  }
   const { wallet, provider } = await createWalletFromEnv(env);
-
-  // On a local devnet, top the wallet up from the faucet so a fresh wallet has
-  // funds + collateral. Amount is in ADA. No-op (and not needed) on Blockfrost.
-  const address = await wallet.getChangeAddress();
-  if (await topupOnDevnet(provider, address, "10000")) {
-    console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
+  if (mode === "fixture") {
+    const address = await wallet.getChangeAddress();
+    await topupOnDevnet(provider, address, "10");
+    await topupOnDevnet(provider, address, "10000");
+    await topupOnDevnet(provider, address, "10000");
   }
-
-  const { built, deployment } = await launchSettings({
-    provider,
-    wallet,
-    network: await resolveNetwork(env, provider),
-    applyDelay,
+  const network = await resolveNetwork(env, provider);
+  const input = { wallet, provider, network };
+  const { built, deployment: settings } = await launchSettings({
+    ...input, params: mode === "fixture" ? FIXTURE_PARAMS : DEFAULT_PARAMS,
+    applyDelay: mode === "fixture" ? 0 : manifest?.applyDelay ?? 3_600_000,
   });
-  await built.sign();
-  await built.submit();
-  const { txHash } = built;
-  await waitForTx(provider, txHash, address);
-  saveDeployment(deployment);
+  console.log(`Settings transaction ${built.txHash}`);
+  await submitConfirmed(provider, built, "settings");
 
-  console.log("Settings launched with pause_protocol = false.");
-  console.log(`  tx: ${txHash}`);
-  console.log(`  saved to ${DEPLOYMENT_FILE}; gift cards are bound to it.`);
+  const fixture = mode === "fixture" ? await bootstrapFixture(input, 1_000_000_000n, 1_000_000_000n) : undefined;
+  if (fixture) {
+    console.log(`Fixture pool transaction ${fixture.built.txHash}`);
+    await submitConfirmed(provider, fixture.built, "pool");
+  }
+  const source = fixture?.source ?? manifest!.source;
+  const poolAddress = fixture?.poolAddress ?? manifest!.poolAddress;
+  const { built: registration, feedName } = await registerFeed(input, { settings, source, poolAddress });
+  const market: MarketDeployment = {
+    settings, source, poolAddress, feedName,
+    ...fixtureMarketConfig(),
+    ...(manifest && { windowMs: manifest.windowMs, maxStalenessMs: manifest.maxStalenessMs, warmup: manifest.warmup }),
+    baseSymbol: manifest?.baseSymbol ?? "tDWLT", baseDecimals: manifest?.baseDecimals ?? 6,
+    ...(fixture && { fixture: fixture.fixture }),
+  };
+  saveDeployment(market);
+  console.log(`Feed registration ${registration.txHash}. Saved ${DEPLOYMENT_FILE}.`);
+  await submitConfirmed(provider, registration, "feed");
 }
 
-async function setPaused(paused: boolean): Promise<void> {
-  const { settings, provider, wallet } = await connect();
-  const address = await wallet.getChangeAddress();
+function quantity(value: string | undefined, label: string): bigint {
+  if (!value || !/^\d+$/.test(value) || BigInt(value) <= 0n) throw new Error(`${label} must be a positive whole number.`);
+  return BigInt(value);
+}
 
-  // The settings validator rejects a proposal that doesn't change the value.
-  const state = await settings.read();
-  if (state.paused === paused && state.pending === null) {
-    console.log(`Already pause_protocol = ${paused}; nothing to do.`);
+async function main() {
+  const [command = "status", ...args] = process.argv.slice(2);
+  if (command === "deploy-fixture" || command === "deploy") {
+    await deploy(command === "deploy-fixture" ? "fixture" : "dex", args[0]);
     return;
   }
-
-  let applyAfter: number;
-  if (state.pending?.paused === paused) {
-    applyAfter = state.pending.applyAfter;
-    console.log(`pause_protocol = ${paused} is already proposed; applying it.`);
-  } else {
-    const proposal = await settings.proposePaused(paused);
-    await proposal.built.sign();
-    await proposal.built.submit();
-    const proposeTx = proposal.built.txHash;
-    console.log(`Proposed pause_protocol = ${paused}.`);
-    console.log(`  tx: ${proposeTx}`);
-    await waitForTx(provider, proposeTx, address);
-    applyAfter = proposal.applyAfter;
+  if (command === "status" && (!hasBundledBlueprint() || !loadDeployment())) {
+    console.log(!hasBundledBlueprint() ? "No blueprint bundled. Run `just build-on-chain` first."
+      : `No market deployment saved. See deploy-fixture or deploy.`);
+    return;
   }
-
-  console.log(`Waiting until ${new Date(applyAfter).toISOString()} to apply it…`);
-  await waitUntil(provider, applyAfter);
-
-  const apply = await settings.apply();
-  await apply.sign();
-  await apply.submit();
-  const applyTx = apply.txHash;
-  await waitForTx(provider, applyTx, address);
-  console.log(`Applied: pause_protocol = ${paused}.`);
-  console.log(`  tx: ${applyTx}`);
-}
-
-async function create(tokenName: string, lovelace: string): Promise<void> {
-  const { contract, wallet, provider } = await connect();
-
-  const address = await wallet.getChangeAddress();
-  const topped = await topupOnDevnet(provider, address, "10000"); // 10,000 ADA
-  if (topped) console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
-
-  const built = await contract.createGiftCard(tokenName, { lovelace: BigInt(lovelace) });
-  await built.sign(); // the wallet signs
-  await built.submit();
-  const { txHash } = built;
-  await waitForTx(provider, txHash, address);
-
-  console.log(`Gift card "${tokenName}" created.`);
-  console.log(`  tx: ${txHash}`);
-  console.log("Redeem it with:");
-  console.log(`  npx tsx src/cli.ts redeem ${txHash}`);
-}
-
-async function redeem(createTxHash: string): Promise<void> {
-  const { contract, provider, wallet } = await connect();
-
-  const giftCardUtxo = await contract.getGiftCardUtxo(createTxHash);
-  if (giftCardUtxo === undefined) {
-    throw new Error(
-      `No gift-card UTxO (output with an inline datum) found in tx ${createTxHash}.`,
-    );
-  }
-
-  const built = await contract.redeemGiftCard(giftCardUtxo);
-  await built.sign();
-  await built.submit();
-  const { txHash } = built;
-  await waitForTx(provider, txHash, await wallet.getChangeAddress());
-
-  console.log("Gift card redeemed; assets released to your wallet.");
-  console.log(`  tx: ${txHash}`);
-}
-
-async function main(): Promise<void> {
-  const [command, ...args] = process.argv.slice(2);
-
+  const config = deployment();
+  const env = environment();
+  const context = await connectMarket(env, config);
+  const { market, provider } = context;
+  const offer = async (id: string) => {
+    const result = (await market.listOffers()).find((value) => outRef(value.utxo) === id);
+    if (!result) throw new Error(`Open LP offer ${id} was not found.`);
+    return result;
+  };
+  const position = async (id: string) => {
+    const result = (await market.listPositions()).find((value) => outRef(value.utxo) === id);
+    if (!result) throw new Error(`Open position ${id} was not found.`);
+    return result;
+  };
   switch (command) {
-    case undefined:
     case "status":
-      await printStatus();
-      break;
-    case "settings-init": {
-      const delay = Number(args[0] ?? "0");
-      if (!Number.isSafeInteger(delay) || delay < 0) {
-        throw new Error("usage: settings-init [applyDelayMs]");
+      show({ market: market.address, feed: market.oracle.address, ...await market.readPrice() });
+      return;
+    case "list":
+      show({ offers: await market.listOffers(), positions: await market.listPositions() });
+      return;
+    case "observe":
+      console.log(await submitConfirmed(provider, await market.observe(), "feed"));
+      return;
+    case "keeper":
+      for (;;) {
+        try {
+          const [{ datum }, settings] = await Promise.all([
+            market.oracle.current(), readSettings(provider, market.oracle.settings),
+          ]);
+          if (settings.params.paused) {
+            await sleep(5_000);
+            continue;
+          }
+          await waitUntil(provider, Number(datum.lastObservationUpperMs) + settings.params.minGapMs);
+          console.log(`Published ${await submitConfirmed(provider, await market.observe(), "feed")}`);
+        } catch (error) {
+          console.error(error instanceof Error ? error.message : String(error));
+          await sleep(5_000);
+        }
       }
-      await settingsInit(delay);
-      break;
-    }
+    case "offer":
+      console.log(await submitConfirmed(provider, await market.createOffer(quantity(args[0], "Reserve")), "offer"));
+      return;
+    case "withdraw":
+      console.log(await submitConfirmed(provider, await market.withdrawOffer(await offer(args[0]))));
+      return;
+    case "open":
+      console.log(await submitConfirmed(provider, await market.openPosition(await offer(args[0]), {
+        side: args[1] as Side, size: quantity(args[2], "Size"), margin: quantity(args[3], "Margin"),
+      }), "position"));
+      return;
+    case "margin":
+      console.log(await submitConfirmed(provider, await market.addMargin(await position(args[0]), quantity(args[1], "Amount")), "position"));
+      return;
+    case "close":
+      console.log(await submitConfirmed(provider, await market.closePosition(await position(args[0]))));
+      return;
+    case "fixture-reserves":
+      if (!config.fixture || env.provider.kind !== "yaci") throw new Error("Fixture reserves can only change on a local fixture market.");
+      console.log(await submitConfirmed(provider, await setFixtureReserves(
+        context, config.fixture, config.source, config.poolAddress,
+        quantity(args[0], "Base reserve"), quantity(args[1], "ADA reserve"),
+      ), "pool"));
+      return;
     case "pause":
-      await setPaused(true);
-      break;
-    case "unpause":
-      await setPaused(false);
-      break;
-    case "create":
-      if (args.length < 2) {
-        throw new Error("usage: create <tokenName> <lovelace>");
-      }
-      await create(args[0]!, args[1]!);
-      break;
-    case "redeem":
-      if (args.length < 1) {
-        throw new Error("usage: redeem <createTxHash>");
-      }
-      await redeem(args[0]!);
-      break;
+    case "unpause": {
+      const settings = new ProtocolSettings({ ...context, deployment: config.settings });
+      const { params, datum } = await settings.read();
+      const paused = command === "pause";
+      if (params.paused === paused) throw new Error(`The current pause flag is already ${paused}.`);
+      if (datum.next !== null) throw new Error("A Settings proposal is already pending. Run apply-settings when it becomes eligible.");
+      const pending = await settings.propose({ ...params, paused }, env.provider.kind === "yaci" ? 20_000 : 180_000);
+      console.log(`Proposed ${await submitConfirmed(provider, pending.built, "settings")}. Apply after ${new Date(pending.applyAfter).toISOString()}.`);
+      return;
+    }
+    case "apply-settings": {
+      const settings = new ProtocolSettings({ ...context, deployment: config.settings });
+      console.log(await submitConfirmed(provider, await settings.apply(), "settings"));
+      return;
+    }
     default:
-      throw new Error(
-        `Unknown command "${command}". ` +
-          "Use: status | settings-init | pause | unpause | create | redeem",
-      );
+      throw new Error("Use status | deploy-fixture | deploy | observe | keeper | list | offer | withdraw | open | margin | close | fixture-reserves | pause | unpause | apply-settings.");
   }
 }
 
-main().catch((err) => {
-  console.error(err instanceof Error ? err.message : err);
-  process.exit(1);
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
 });

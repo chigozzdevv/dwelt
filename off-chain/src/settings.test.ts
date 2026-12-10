@@ -1,71 +1,30 @@
 import { mConStr0, serializeData } from "@meshsdk/core";
 import { settingsDatumToData } from "@contracts-library/meshjs";
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 
-import {
-  decodeSettings,
-  protocolSettingsData,
-  type SettingsDeployment,
-  settingsRefFor,
-} from "./settings.js";
+import { decodeSettings, FIXTURE_PARAMS, protocolSettingsData, settingsRefFor } from "./settings.js";
 
-// Offline: Settings script derivation and datum encoding are pure.
-const DEPLOYMENT: SettingsDeployment = {
-  seedUtxo: {
-    txHash: "0000000000000000000000000000000000000000000000000000000000000000",
-    outputIndex: 0,
-  },
-  authKeyHash: "00000000000000000000000000000000000000000000000000000000",
-  applyDelay: 0,
-};
+it("binds the Settings NFT to its deployment seed", () => {
+  const seedUtxo = { txHash: "00".repeat(32), outputIndex: 0 };
+  const deployment = { seedUtxo, authKeyHash: "00".repeat(28), applyDelay: 0 };
+  const ref = settingsRefFor(deployment, 0);
+  expect(ref.policyId).toMatch(/^[a-f0-9]{56}$/);
+  expect(ref.address).toMatch(/^addr_test/);
+  const second = settingsRefFor({ ...deployment, seedUtxo: { ...seedUtxo, outputIndex: 1 } }, 0);
+  expect(second.policyId).not.toEqual(ref.policyId);
+});
 
-describe("ProtocolSettings off-chain", () => {
-  it("derives the settings NFT and address from a deployment", () => {
-    const ref = settingsRefFor(DEPLOYMENT, 0);
-    expect(ref.policyId).toMatch(/^[0-9a-f]{56}$/);
-    expect(ref.tokenName).toBe("73657474696e6773"); // "settings"
-    expect(ref.address.startsWith("addr_test")).toBe(true);
-  });
+it("round-trips Dwelt parameters and a pending pause through the typed Settings datum", () => {
+  const pending = { ...FIXTURE_PARAMS, paused: true };
+  const raw = {
+    current: protocolSettingsData(FIXTURE_PARAMS), next: protocolSettingsData(pending), nextApply: 1_700_000_000_000,
+  };
+  const cbor = serializeData(settingsDatumToData(raw), "Mesh");
+  expect(decodeSettings(cbor)).toEqual({ params: FIXTURE_PARAMS, datum: raw });
+});
 
-  it("binds the instance to its seed UTxO", () => {
-    const other = { ...DEPLOYMENT, seedUtxo: { ...DEPLOYMENT.seedUtxo, outputIndex: 1 } };
-    expect(settingsRefFor(other, 0).policyId).not.toBe(
-      settingsRefFor(DEPLOYMENT, 0).policyId,
-    );
-  });
-
-  it.each([true, false])("round-trips pause_protocol = %s through the datum", (paused) => {
-    const cbor = serializeData(
-      settingsDatumToData({
-        current: protocolSettingsData(paused),
-        next: protocolSettingsData(!paused),
-        nextApply: 1_700_000_000_000,
-      }),
-      "Mesh",
-    );
-    expect(decodeSettings(cbor).state).toEqual({
-      paused,
-      pending: { paused: !paused, applyAfter: 1_700_000_000_000 },
-    });
-  });
-
-  it("decodes a datum with no pending proposal", () => {
-    const cbor = serializeData(
-      settingsDatumToData({
-        current: protocolSettingsData(false),
-        next: null,
-        nextApply: null,
-      }),
-      "Mesh",
-    );
-    expect(decodeSettings(cbor).state).toEqual({ paused: false, pending: null });
-  });
-
-  it("rejects a value that is not a ProtocolSettings record", () => {
-    const cbor = serializeData(
-      settingsDatumToData({ current: mConStr0([5]), next: null, nextApply: null }),
-      "Mesh",
-    );
-    expect(() => decodeSettings(cbor)).toThrow(/not a ProtocolSettings record/);
-  });
+it("rejects malformed or out-of-range Settings data", () => {
+  const cbor = serializeData(settingsDatumToData({ current: mConStr0([5]), next: null, nextApply: null }), "Mesh");
+  expect(() => decodeSettings(cbor)).toThrow(/Plutus constructor/);
+  expect(() => protocolSettingsData({ ...FIXTURE_PARAMS, maxCheckpoints: 37 })).toThrow(/permitted range/);
 });

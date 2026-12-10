@@ -1,0 +1,16 @@
+{
+  "baseSymbol": "tMIN",
+  "baseDecimals": 0,
+  "poolAddress": "addr_test1zrtt4xm4p84vse3g3l6swtf2rqs943t0w39ustwdszxt3l5rajt8r8wqtygrfduwgukk73m5gcnplmztc5tl5ngy0upqhns793",
+  "windowMs": 600000,
+  "maxStalenessMs": 360000,
+  "warmup": 5,
+  "source": {
+    "poolScriptHash": "d6ba9b7509eac866288ff5072d2a18205ac56f744bc82dcd808cb8fe",
+    "authPolicy": "d6aae2059baee188f74917493cf7637e679cd219bdfbbf4dcbeb1d0b",
+    "authName": "4d5350",
+    "lpName": "6c3ea488e6ff940bb6fb1b18fd605b5931d9fefde6440117015ba484cf321200",
+    "base": { "policyId": "e16c2dc8ae937e8d3790c7fd7168d7b994621ba14ca11415f39fed72", "tokenName": "4d494e" },
+    "quote": { "policyId": "", "tokenName": "" }
+  }
+}

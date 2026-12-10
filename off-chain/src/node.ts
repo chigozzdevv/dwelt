@@ -3,19 +3,20 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { config as loadDotenv } from "dotenv";
 import {
   BlockfrostProvider,
-  customNetwork,
+  type BuiltTx,
   MeshWallet,
   type NetworkInput,
   YaciProvider,
 } from "@meshsdk/core";
 
-import { GiftCardContract } from "./contract.js";
-import { chainTime, ProtocolSettings, type SettingsDeployment } from "./settings.js";
+import { chainTime, resolveDevnetNetwork, signAndSubmit } from "./ledger.js";
+import { DweltMarket } from "./market.js";
+import { type MarketDeployment } from "./oracle.js";
 
 // Node-only helpers: reading configuration from the environment, persisting the
 // Settings deployment, and wiring up a provider + wallet. Importing this in a
 // browser bundle would pull in `node:fs` (via dotenv); frontends import the
-// package root ("." → ./contract + ./settings), which already carries the
+// package root, which already carries the
 // bundled blueprint, and build their own BrowserWallet.
 
 const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
@@ -40,7 +41,7 @@ export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
   | { kind: "blockfrost"; url: string };
 
-export type GiftCardEnv = {
+export type DweltEnv = {
   network: Network;
   networkId: 0 | 1;
   provider: ProviderConfig;
@@ -48,7 +49,7 @@ export type GiftCardEnv = {
 };
 
 export type EnvResult =
-  | { ok: true; env: GiftCardEnv }
+  | { ok: true; env: DweltEnv }
   | { ok: false; missing: string[] };
 
 /**
@@ -69,12 +70,13 @@ export function loadEnv(
     if (existsSync(path)) loadDotenv({ path, override: false });
   }
 
-  const network = (process.env.CARDANO_NETWORK ?? "preview") as Network;
+  const network = (process.env.CARDANO_NETWORK?.trim() || "preview") as Network;
   const mnemonicRaw = process.env.MNEMONIC ?? "";
   const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
 
   const missing: string[] = [];
-  if (!(network in NETWORK_IDS))
+  const knownNetwork = Object.hasOwn(NETWORK_IDS, network);
+  if (!knownNetwork)
     missing.push("CARDANO_NETWORK (one of preview|preprod|mainnet)");
 
   // The connection seam: a local devnet (INDEXER_URL) wins over Demeter.
@@ -87,7 +89,7 @@ export function loadEnv(
     if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
     provider = {
       kind: "blockfrost",
-      url: demeterUrl(network in NETWORK_IDS ? network : "preview", apiKey),
+      url: demeterUrl(knownNetwork ? network : "preview", apiKey),
     };
   }
 
@@ -99,7 +101,7 @@ export function loadEnv(
     ok: true,
     env: {
       network,
-      networkId: NETWORK_IDS[network],
+      networkId: provider.kind === "yaci" ? 0 : NETWORK_IDS[network],
       provider,
       mnemonic: mnemonicRaw.trim().split(/\s+/),
     },
@@ -120,67 +122,33 @@ export function createProvider(config: ProviderConfig): ChainProvider {
 
 /**
  * The network to build for. A public network is known by name. A local
- * devnet is described as a `customNetwork` with its own slot clock (it
- * restarts with a new genesis): its slot length and epoch length from the
- * indexer's `/genesis` when it serves one (else 1 s slots), and its start from
- * the latest block's time and slot.
+ * devnet gets its slot clock from the active local chain.
  */
 export async function resolveNetwork(
-  env: GiftCardEnv,
+  env: Pick<DweltEnv, "provider" | "network">,
   provider: ChainProvider,
 ): Promise<NetworkInput> {
-  if (env.provider.kind !== "yaci") return env.network;
-
-  let slotLengthMs = 1000;
-  let epochLength = 432000;
-  let magic: number | undefined;
-  try {
-    const genesis = await provider.get("genesis");
-    if (Number(genesis?.slot_length) > 0) slotLengthMs = Number(genesis.slot_length) * 1000;
-    if (Number(genesis?.epoch_length) > 0) epochLength = Number(genesis.epoch_length);
-    if (Number.isSafeInteger(genesis?.network_magic)) magic = genesis.network_magic;
-  } catch {
-    // No genesis endpoint (Yaci Store): keep the devnet default of 1 s slots.
-  }
-  const block = await provider.get("blocks/latest");
-  const slot = Number(block?.slot);
-  const time = Number(block?.time);
-  if (!Number.isFinite(slot) || !Number.isFinite(time)) {
-    throw new Error("The devnet returned no latest block to derive its slot timing");
-  }
-  return customNetwork({
-    name: "devnet",
-    magic,
-    systemStart: time * 1000 - slot * slotLengthMs,
-    slotLengthMs,
-    epochLength,
-  });
+  return env.provider.kind === "yaci" ? resolveDevnetNetwork(provider) : env.network;
 }
 
-/**
- * Where the Settings deployment is persisted. It names public chain data (a
- * seed UTxO and a key hash), so committing it is safe; it is per network, and
- * a reset devnet needs a fresh `just settings-init`.
- */
-export const DEPLOYMENT_FILE = "settings.json";
+export const DEPLOYMENT_FILE = "deployment.json";
 
-export function loadDeployment(path = DEPLOYMENT_FILE): SettingsDeployment | null {
+export function loadDeployment(path = DEPLOYMENT_FILE): MarketDeployment | null {
   if (!existsSync(path)) return null;
-  return JSON.parse(readFileSync(path, "utf-8")) as SettingsDeployment;
+  return JSON.parse(readFileSync(path, "utf-8")) as MarketDeployment;
 }
 
-export function saveDeployment(
-  deployment: SettingsDeployment,
-  path = DEPLOYMENT_FILE,
-): void {
-  writeFileSync(path, `${JSON.stringify(deployment, null, 2)}\n`);
+export function saveDeployment(deployment: MarketDeployment, path = DEPLOYMENT_FILE): void {
+  writeFileSync(path, `${JSON.stringify(deployment, null, 2)}\n`, {
+    flag: "wx",
+  });
 }
 
 /**
  * Wire up a provider (Yaci devnet or Demeter, per the environment) and a
  * mnemonic-backed MeshWallet. The wallet is initialized and ready to use.
  */
-export async function createWalletFromEnv(env: GiftCardEnv): Promise<{
+export async function createWalletFromEnv(env: DweltEnv): Promise<{
   wallet: MeshWallet;
   provider: ChainProvider;
 }> {
@@ -199,33 +167,11 @@ export async function createWalletFromEnv(env: GiftCardEnv): Promise<{
   return { wallet, provider };
 }
 
-/**
- * Wire up the provider, the wallet, the Settings instance in `deployment`, and
- * a GiftCardContract gated by it. Backend convenience; a frontend constructs
- * ProtocolSettings / GiftCardContract directly with its own wallet.
- */
-export async function createGiftCardContractFromEnv(options: {
-  env: GiftCardEnv;
-  deployment: SettingsDeployment;
-}): Promise<{
-  contract: GiftCardContract;
-  settings: ProtocolSettings;
-  wallet: MeshWallet;
-  provider: ChainProvider;
-}> {
-  const { env, deployment } = options;
+export async function connectMarket(env: DweltEnv, deployment: MarketDeployment) {
   const { wallet, provider } = await createWalletFromEnv(env);
   const network = await resolveNetwork(env, provider);
-
-  const settings = new ProtocolSettings({ provider, wallet, network, deployment });
-  const contract = new GiftCardContract({
-    provider,
-    network,
-    wallet,
-    settings: settings.ref,
-  });
-
-  return { contract, settings, wallet, provider };
+  const market = new DweltMarket({ provider, wallet, network, deployment });
+  return { market, network, wallet, provider };
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -260,6 +206,13 @@ export async function waitForTx(
   throw new Error(`tx ${txHash} was not confirmed in time`);
 }
 
+export async function submitConfirmed(provider: ChainProvider, built: BuiltTx, outputLabel?: string): Promise<string> {
+  const txHash = await signAndSubmit(built);
+  const address = outputLabel === undefined ? undefined : built.outputs.find((item) => item.label === outputLabel)?.address;
+  await waitForTx(provider, txHash, address);
+  return txHash;
+}
+
 /**
  * Wait until the chain (its latest block) reaches `time` (POSIX ms), so a
  * validity range starting there is accepted.
@@ -291,9 +244,22 @@ export async function topupOnDevnet(
   address: string,
   ada: string,
 ): Promise<boolean> {
-  if (provider instanceof YaciProvider) {
-    await provider.addressTopup(address, ada);
-    return true;
+  if (!(provider instanceof YaciProvider)) return false;
+  if (!/^\d+$/.test(ada) || BigInt(ada) <= 0n) {
+    throw new Error("The devnet faucet amount must be a positive whole number of ADA.");
   }
-  return false;
+  const lovelace = (BigInt(ada) * 1_000_000n).toString();
+  const existing = new Set((await provider.fetchAddressUTxOs(address)).map((utxo) => utxo.input.txHash));
+  await provider.addressTopup(address, ada);
+  const deadline = Date.now() + 180_000;
+  while (Date.now() < deadline) {
+    const funded = (await provider.fetchAddressUTxOs(address)).some((utxo) =>
+      !existing.has(utxo.input.txHash) && utxo.output.amount.some(
+        (asset) => asset.unit === "lovelace" && asset.quantity === lovelace,
+      ),
+    );
+    if (funded) return true;
+    await wait(2000);
+  }
+  throw new Error("The devnet faucet funding did not appear in the wallet in time.");
 }

@@ -1,7 +1,7 @@
 {
   "name": "dwelt-off-chain",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard + contracts-library Settings bindings for dwelt — importable as a library",
+  "description": "Wallet and transaction bindings for the Dwelt price feed and isolated perpetual market",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -29,19 +29,26 @@
     "pretypecheck": "npm run bundle-blueprint",
     "typecheck": "tsc --noEmit",
     "prestart": "npm run bundle-blueprint",
-    "start": "tsx src/cli.ts",
+    "start": "node --import tsx src/cli.ts",
     "pretest": "npm run bundle-blueprint",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
   },
   "dependencies": {
     "@contracts-library/meshjs": "0.2.0",
     "@meshsdk/core": "2.0.1",
-    "dotenv": "^16.4.0"
+    "dotenv": "^16.4.0",
+    "lightweight-charts": "^5.2.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
     "tsx": "^4.0.0",
     "typescript": "^5.0.0",
-    "vitest": "^2.0.0"
+    "vite": "^8.4.2",
+    "vite-plugin-node-polyfills": "^0.28.0",
+    "vitest": "^4.1.12"
   }
 }
