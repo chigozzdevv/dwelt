@@ -5,14 +5,13 @@
 //   node scripts/set-env.mjs            # write the devnet connection details
 //   node scripts/set-env.mjs --clear    # blank them out again (used by `clean`)
 //
-// The write is idempotent: existing keys are replaced in place (no duplicate
-// lines accumulate across repeated `just dev` runs); every other line in the
-// .env — CARDANO_NETWORK, comments, blanks — is preserved untouched.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+// Updating the devnet keys leaves unrelated configuration in place.
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// This script lives at test/scripts/; the project root is two levels up.
+// This script lives at devnet/scripts/; the project root is two levels up.
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const envPath = resolve(projectRoot, ".env");
 
@@ -27,38 +26,41 @@ const SET = {
   YACI_ADMIN_URL: "http://localhost:10000",
 };
 
-// On clear: blank the contract keys; drop the Yaci-specific admin key entirely.
-const updates = clear
-  ? { INDEXER_URL: "", INDEXER_PORT: "" }
-  : SET;
-const removeKeys = clear ? new Set(["YACI_ADMIN_URL"]) : new Set();
-
 const original = existsSync(envPath) ? readFileSync(envPath, "utf-8") : "";
-const lines = original.length > 0 ? original.split("\n") : [];
+const newline = original.includes("\r\n") ? "\r\n" : "\n";
+const lines = original.length > 0 ? original.split(/\r?\n/) : [];
+if (lines.at(-1) === "") lines.pop();
 
-const pending = new Set(Object.keys(updates));
-const out = [];
+const pending = new Set(clear ? [] : Object.keys(SET));
+const publishedLines = new Set(Object.entries(SET).map(([key, value]) => `${key}=${value}`));
+const updated = [];
+
 for (const line of lines) {
-  const match = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(line);
-  const key = match?.[1];
-  if (key && removeKeys.has(key)) continue; // drop this line
-  if (key && pending.has(key)) {
-    out.push(`${key}=${updates[key]}`);
-    pending.delete(key);
-  } else {
-    out.push(line);
+  if (clear) {
+    if (!publishedLines.has(line)) updated.push(line);
+    continue;
+  }
+  const key = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line)?.[1];
+  if (!Object.hasOwn(SET, key)) updated.push(line);
+  else if (pending.delete(key)) updated.push(`${key}=${SET[key]}`);
+}
+for (const key of pending) updated.push(`${key}=${SET[key]}`);
+
+const text = clear && updated.length === lines.length
+  ? original
+  : updated.length > 0 ? `${updated.join(newline)}${newline}` : "";
+if (text !== original) {
+  const tempPath = `${envPath}.dwelt-${randomUUID()}`;
+  try {
+    writeFileSync(tempPath, text, { flag: "wx", mode: 0o600 });
+    renameSync(tempPath, envPath);
+  } finally {
+    rmSync(tempPath, { force: true });
   }
 }
-// Append any keys that weren't already present.
-for (const key of pending) out.push(`${key}=${updates[key]}`);
-
-// Normalize to a single trailing newline (LF).
-let text = out.join("\n").replace(/\n+$/, "");
-if (text.length > 0) text += "\n";
-writeFileSync(envPath, text);
 
 if (clear) {
-  console.log(`Cleared Yaci connection details from ${envPath}`);
+  if (text !== original) console.log(`Cleared Yaci connection details from ${envPath}`);
 } else {
   console.log(`Wrote Yaci connection details to ${envPath}:`);
   for (const [k, v] of Object.entries(SET)) console.log(`  ${k}=${v}`);

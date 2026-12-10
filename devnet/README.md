@@ -13,15 +13,19 @@ It is a development/testing tool, never deployed, which is why it fills the
 
 | Command | What it does |
 |---|---|
-| `just test` | **Self-contained.** Spins up a throwaway devnet, runs the integration test against it, then tears it down — one command, no `just dev` first. If `yaci-devkit` isn't installed, it skips and passes (so CI without it stays green). |
-| `just dev` | Start a **persistent** devnet (for iterating on transactions with the off-chain `create`/`redeem`) and write its connection details into `../.env`. Long-running — Ctrl-C to stop. |
-| `just clean` | Stop the devnet and clear the connection details from `../.env`. |
+| `just test` | Start a throwaway devnet, verify the indexer and its latest block, then shut it down. If `yaci-devkit` is missing, the test reports a skip. Set `CARDANO_INIT_REQUIRE_DEVNET=1` to require a live run. |
+| `just dev` | Start a foreground devnet and publish its connection details to `../.env` once it is ready. Press Ctrl-C to stop the devnet and clear the published endpoints. |
+| `just clean` | Clear stale endpoints published by this devnet after it stops. |
 | `just build` | No-op (a devnet has nothing to build). |
 
 `just test` drives the devnet lifecycle in `scripts/devnet-test.sh` (start →
 wait until the chain is advancing and the faucet can fund an address → run
-`integration.test.mjs` → always tear down). `just dev` is only for interactive
-work where you want a devnet to stay up.
+`integration.test.mjs` → shut down). From the repository root, `just test-integration`
+also runs the oracle and perp transaction suite against the same temporary devnet.
+The runner refuses to start while the default ports or another Yaci process are
+in use. It keeps its chain data and downloaded components in `.yaci-runtime/`
+unless `YACI_CLI_HOME` is set. If the launcher was killed and left an empty `.yaci-devnet.lock` directory,
+remove that directory once its processes have stopped.
 
 ## How off-chain connects to it
 
@@ -33,39 +37,29 @@ INDEXER_PORT=8080
 YACI_ADMIN_URL=http://localhost:10000
 ```
 
-Off-chain components read `INDEXER_URL` and, when it is set, talk to this local
-devnet (MeshJS uses its `YaciProvider`); when it is absent they fall back to a
-public provider (Demeter's Blockfrost-compatible API). Nothing about the off-chain code is
-Yaci-specific — it just reacts to the presence of `INDEXER_URL`. This is the
-interface contract's connection seam, owned by whichever component provisions a
-local endpoint.
+The off-chain toolkit selects its local provider when it finds `INDEXER_URL`.
+With a blank or absent `INDEXER_URL`, it uses Demeter's Blockfrost-compatible
+API and requires a Demeter key.
 
 ## Installing Yaci DevKit
 
-`just dev` uses the npm-distributed CLI:
+The recipes use Node.js 22+ and the npm-distributed CLI. The devnet smoke test
+is dependency-free once those tools are installed.
 
 ```bash
-npm install -g @bloxbean/yaci-devkit
+npm install -g @bloxbean/yaci-devkit@0.12.0
 ```
 
-Prefer the Docker distribution? Download it and replace the last line of the
-`dev` recipe with the devkit directory's `./bin/devkit.sh start`. See the
-[DevKit docs](https://devkit.yaci.xyz/introduction) for both paths.
+See the [DevKit docs](https://devkit.yaci.xyz/getting-started/npm) for platform
+requirements and first-run downloads.
 
 ## Funding test wallets
 
-Inside the running devnet shell you can top up any address:
-
-```
-devnet:default> topup addr_test1... 1000
-```
-
-or fund programmatically from off-chain via the admin API at `YACI_ADMIN_URL`
-(MeshJS: `await provider.addressTopup(address, lovelace)`).
+Fund a wallet through the admin endpoint at `YACI_ADMIN_URL`.
+In MeshJS, `await provider.addressTopup(address, "1000")` funds 1,000 ADA.
 
 ## Extending the test
 
-`integration.test.mjs` is dependency-free (Node's built-in `fetch`). It checks
-that the devnet serves protocol parameters and that the on-chain blueprint (if
-built) loads. Grow it into real deploy/spend round-trips as your protocol takes
-shape — add a `package.json` and a richer test runner if you outgrow plain Node.
+`integration.test.mjs` checks that the indexer serves a well-formed latest block
+and loads `blueprint/plutus.json` when it is available. The market lifecycle
+test is maintained in `off-chain/`.

@@ -1,7 +1,7 @@
 // Integration smoke test for the local Yaci DevKit devnet.
 //
 // Standalone by design: no npm install, no dependencies — just Node's built-in
-// fetch (Node 18+). It exercises the seam the rest of the project relies on:
+// fetch (Node 22+). It exercises the seam the rest of the project relies on:
 // the Blockfrost-compatible API that off-chain components talk to.
 //
 // Behaviour (per the interface contract's graceful-degradation rule for devnet
@@ -13,27 +13,17 @@
 //   • Devnet reachable but serving wrong/blank data
 //        → FAIL (exit 1). That is a real, actionable problem.
 //   • Devnet reachable and healthy
-//        → assert protocol parameters look sane, report the bundled blueprint
+//        → assert the latest block looks sane, report the bundled blueprint
 //          (if on-chain has been built), and PASS.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseEnv } from "node:util";
 
-// This file lives at test/; the project root is one level up.
+// This file lives at devnet/; the project root is one level up.
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const envPath = resolve(projectRoot, ".env");
 const blueprintPath = resolve(projectRoot, "blueprint", "plutus.json");
-
-/** Minimal .env reader: `KEY=value` lines, last wins, no interpolation. */
-function readEnv(path) {
-  const env = {};
-  if (!existsSync(path)) return env;
-  for (const line of readFileSync(path, "utf-8").split("\n")) {
-    const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
-    if (match) env[match[1]] = match[2].trim();
-  }
-  return env;
-}
 
 function pass(msg) {
   console.log(`✓ ${msg}`);
@@ -51,7 +41,7 @@ function fail(msg) {
 // `just test` (scripts/devnet-test.sh) starts an ephemeral devnet and passes
 // INDEXER_URL via the environment; otherwise we read the shared ../.env (e.g. a
 // persistent devnet started with `just dev`). The environment wins.
-const fileEnv = readEnv(envPath);
+const fileEnv = existsSync(envPath) ? parseEnv(readFileSync(envPath, "utf8")) : {};
 const indexerUrl = (process.env.INDEXER_URL ?? fileEnv.INDEXER_URL ?? "").trim();
 
 // When set, a devnet is mandatory: every graceful skip below becomes a hard
@@ -106,7 +96,9 @@ async function main() {
   //    reliable liveness + correctness check on a fresh devnet. A well-formed
   //    response proves the Yaci Store indexer is serving the chain.
   const block = await getJson("blocks/latest");
-  if (typeof block.hash !== "string" || typeof block.slot !== "number") {
+  if (!/^[\da-f]{64}$/i.test(block?.hash) ||
+      !Number.isSafeInteger(block.slot) || block.slot < 0 ||
+      !Number.isSafeInteger(block.height) || block.height < 0) {
     fail(`Latest block missing expected fields: ${JSON.stringify(block).slice(0, 200)}`);
   }
   pass(`Indexer serving the chain (latest block: hash=${block.hash}, height=${block.height}, slot=${block.slot}).`);
