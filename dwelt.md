@@ -16,6 +16,8 @@ The demo runs one ADA-quoted market. Margin, LP reserves, and payouts use ADA. T
 
 The position holds the trader's margin and the full LP reserve. Size uses the base asset's smallest unit, and price uses lovelace per base unit multiplied by 10¹². A long's raw P&L is `size × (exit price − entry price) / 10¹²`. A short reverses the price delta. P&L rounds toward zero, with the maximum loss capped at margin and the maximum profit capped at the LP reserve. Trader payout is margin plus P&L. LP payout is reserve minus P&L. Transaction fees are funded separately.
 
+Effective entry leverage is the position value at entry divided by the trader's posted margin. The validator requires positive margin and caps entry exposure at the reserve of the selected LP offer. It has no configured leverage multiple or maintenance-margin threshold. Adding margin keeps the size and entry price fixed.
+
 The testnet market uses isolated offers and trader-initiated settlement. Its LP reserve remains locked until the trader closes with a fresh feed. Production use requires an explicit recovery and liquidation design and evidence that the source and keeper cadence suit the market.
 
 ## Oracle
