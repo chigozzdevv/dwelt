@@ -24,8 +24,7 @@ pub type PoolSpend {
   SetReserves { out_ix: Int }
 }
 
-/// Owner-controlled integration fixture using the Minswap V2 datum format.
-/// The reserve balances are explicit test inputs and do not implement a DEX.
+/// Local test pool with owner-set reserves and a Minswap V2 datum.
 validator fixture_pool(owner: VerificationKeyHash, seed: OutputReference) {
   mint(action: PoolMint, policy: PolicyId, tx: Transaction) {
     let Bootstrap { out_ix } = action
