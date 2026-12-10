@@ -28,24 +28,28 @@ test-off-chain:
     @echo '{{BOLD + CYAN}}▶ off-chain · testing · MeshJS{{NORMAL}}'
     @just -f off-chain/Justfile test
 
+frontend:
+    @just -f off-chain/Justfile frontend
+
 # --- Devnet (Yaci DevKit) ---
-test-integration:
+build-devnet:
+    @just -f devnet/Justfile build
+
+test-integration: build-on-chain
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
-    @just -f devnet/Justfile test
+    @just -f devnet/Justfile -- test just -f ../off-chain/Justfile test-integration
 
 # --- Aggregate tasks ---
-build: build-on-chain build-off-chain
+build: build-on-chain build-off-chain build-devnet
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
 
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run
-# each component's tests in role order. A fullstack `protocol` component is the
-# blueprint producer, so it builds and tests first.
+# each component's tests in role order.
 test: build-on-chain test-on-chain test-off-chain test-integration
-    @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
+    @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  Test commands completed  {{NORMAL}}'
 
 clean:
+    just -f devnet/Justfile clean
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean
-    just -f devnet/Justfile clean
-    rm -f blueprint/plutus.json
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'

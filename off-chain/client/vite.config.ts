@@ -1,0 +1,102 @@
+import { readFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { fileURLToPath } from "node:url";
+import { parse } from "dotenv";
+import { defineConfig, type Connect } from "vite";
+import { nodePolyfills } from "vite-plugin-node-polyfills";
+
+const root = new URL("./", import.meta.url);
+const chainPrefix = "/api/demo/chain/";
+
+function readFile(path: string): string {
+  try {
+    return readFileSync(new URL(path, root), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw error;
+  }
+}
+
+function connection() {
+  const env = { ...parse(readFile("../../.env")), ...parse(readFile("../.env.local")), ...process.env };
+  const indexer = env.INDEXER_URL?.trim();
+  if (indexer) return { network: "devnet", kind: "yaci", url: indexer, key: undefined };
+
+  const network = env.CARDANO_NETWORK?.trim() || "preview";
+  if (network !== "preprod" && network !== "preview") throw new Error("Select Preprod or Preview for the demo.");
+  const key = env.BLOCKFROST_PROJECT_ID?.trim();
+  const demeter = env.DEMETER_API_KEY?.trim();
+  const url = key ? `https://cardano-${network}.blockfrost.io/api/v0/`
+    : demeter ? `https://${demeter}.cardano-${network}.blockfrost-m1.demeter.run/api/v0/` : undefined;
+  return { network, kind: "blockfrost", url, key };
+}
+
+function json(res: ServerResponse, status: number, data: unknown) {
+  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+  res.end(JSON.stringify(data));
+}
+
+async function requestBody(req: IncomingMessage) {
+  const buffers: Buffer[] = [];
+  let length = 0;
+  for await (const chunk of req) {
+    const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    length += data.length;
+    if (length > 128 * 1024) throw new RangeError("Request exceeds the demo transaction limit.");
+    buffers.push(data);
+  }
+  return Buffer.concat(buffers);
+}
+
+const chainRead = /^(?:addresses\/[a-z_0-9]+\/utxos(?:\/[a-f0-9]+)?|assets\/[a-f0-9]+\/(?:addresses|transactions)|blocks\/latest|epochs\/(?:latest|\d+)\/parameters|genesis|scripts\/[a-f0-9]+(?:\/cbor)?|txs\/[a-f0-9]+(?:\/utxos)?)$/;
+const chainWrite = /^(?:tx\/submit|utils\/txs\/evaluate(?:\/utxos)?)$/;
+
+const demoApi: Connect.NextHandleFunction = (req, res, next) => {
+  const path = new URL(req.url ?? "/", "http://localhost");
+  if (path.pathname !== "/api/demo/config" && !path.pathname.startsWith(chainPrefix)) return next();
+
+  void (async () => {
+    const active = connection();
+    if (path.pathname === "/api/demo/config" && req.method === "GET") {
+      const saved = readFile("../deployment.json");
+      return json(res, 200, {
+        network: active.network, kind: active.kind, connected: Boolean(active.url),
+        deployment: saved ? JSON.parse(saved) : null,
+      });
+    }
+    if (!active.url) return json(res, 503, { message: "Configure a Cardano provider for the demo." });
+
+    const endpoint = path.pathname.slice(chainPrefix.length);
+    if (!(req.method === "GET" && chainRead.test(endpoint)) && !(req.method === "POST" && chainWrite.test(endpoint))) {
+      return json(res, 404, { message: "Endpoint unavailable." });
+    }
+
+    const headers: Record<string, string> = { accept: "application/json" };
+    if (active.key) headers.project_id = active.key;
+    if (req.headers["content-type"]) headers["content-type"] = req.headers["content-type"];
+    const target = new URL(`${endpoint}${path.search}`, `${active.url.replace(/\/+$/, "")}/`);
+    const response = await fetch(target, {
+      method: req.method, headers, body: req.method === "POST" ? await requestBody(req) : undefined,
+      signal: AbortSignal.timeout(20_000), redirect: "error",
+    });
+    res.writeHead(response.status, {
+      "Content-Type": response.headers.get("content-type") ?? "application/json",
+      "Cache-Control": "no-store",
+    });
+    res.end(Buffer.from(await response.arrayBuffer()));
+  })().catch((error: unknown) => {
+    if (res.headersSent) return res.end();
+    const invalid = error instanceof RangeError || (error instanceof Error && error.message.startsWith("Select "));
+    json(res, invalid ? 400 : 502, { message: invalid && error instanceof Error ? error.message : "The demo provider is unavailable." });
+  });
+};
+
+export default defineConfig({
+  root: fileURLToPath(root),
+  build: { outDir: "../dist/client", emptyOutDir: true },
+  plugins: [nodePolyfills({ include: ["buffer", "crypto", "events", "process", "stream", "string_decoder", "util"] }), {
+    name: "dwelt-demo",
+    configureServer(server) { server.middlewares.use(demoApi); },
+    configurePreviewServer(server) { server.middlewares.use(demoApi); },
+  }],
+});
