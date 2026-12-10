@@ -44,6 +44,10 @@ CARDANO_NETWORK=preprod just frontend
 
 Use the `status` recipe to print the deployed feed and perp addresses. Keep those, the feed policy and NFT, and the market config with the deployment record.
 
+### Check ADA price sources
+
+Run `just -f off-chain/Justfile cli inspect-preprod` for a read-only check against public Preprod. It works without a wallet, deployment, or API key. The report shows the Minswap tADA/tUSDM spot and the confirmation time of its pool output, plus the last published Charli3 ADA/USD quote and its validity status. An expired quote remains visible with its expiry. A failed lookup reports an error for that source and sets a nonzero exit code. See the [source observations](dwelt.md#preprod-ada-price-sources).
+
 ## Project layout
 
 - `on-chain/` builds the Aiken validators into `blueprint/plutus.json`.
