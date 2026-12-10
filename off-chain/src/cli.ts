@@ -10,6 +10,7 @@ import {
 } from "./node.js";
 import { type FeedConfig, fixtureMarketConfig, type MarketConfig, type MarketDeployment, registerFeed } from "./oracle.js";
 import { bootstrapFixture, setFixtureReserves } from "./pool.js";
+import { inspectPreprod } from "./preprod.js";
 import { DEFAULT_PARAMS, FIXTURE_PARAMS, launchSettings, ProtocolSettings, readSettings } from "./settings.js";
 
 const decimal = (n: unknown) => typeof n === "bigint" ? n.toString() : n;
@@ -98,6 +99,12 @@ function quantity(value: string | undefined, label: string): bigint {
 
 async function main() {
   const [command = "status", ...args] = process.argv.slice(2);
+  if (command === "inspect-preprod") {
+    const report = await inspectPreprod();
+    show(report);
+    if (!report.lookupsComplete) process.exitCode = 1;
+    return;
+  }
   if (command === "deploy-fixture" || command === "deploy") {
     await deploy(command === "deploy-fixture" ? "fixture" : "dex", args[0]);
     return;
@@ -189,7 +196,7 @@ async function main() {
       return;
     }
     default:
-      throw new Error("Use status | deploy-fixture | deploy | observe | keeper | list | offer | withdraw | open | margin | close | fixture-reserves | pause | unpause | apply-settings.");
+      throw new Error("Use status | inspect-preprod | deploy-fixture | deploy | observe | keeper | list | offer | withdraw | open | margin | close | fixture-reserves | pause | unpause | apply-settings.");
   }
 }
 

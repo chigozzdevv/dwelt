@@ -3,6 +3,7 @@ import { deserializeDatum } from "@meshsdk/core";
 export type PlutusData = {
   constructor?: number | bigint;
   fields?: PlutusData[];
+  map?: { k: PlutusData; v: PlutusData }[];
   list?: PlutusData[];
   int?: number | bigint;
   bytes?: string;
