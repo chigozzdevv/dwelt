@@ -1,6 +1,16 @@
 # Dwelt
 
-Dwelt builds on-chain price history from authenticated Cardano pools. Its ADA/USD perpetual demo combines a pool time-weighted average price (TWAP) with a dated stablecoin/USD report. The market validator recomputes the settlement price from both inputs in the spending transaction.
+Dwelt publishes Cardano price feeds. The primary ADA/USD perpetual market reads Dwelt's signed spot report for settlement. Dwelt also maintains time-weighted price history from Cardano pools and supports a separate pool-derived market.
+
+## Direct ADA/USD market
+
+Dwelt reads executed fiat ADA/USD trades from Coinbase, Bitstamp and Kraken. At least two venues must provide observations no more than 120 seconds old. The full set of included prices must agree within 50 basis points. The publisher uses the midpoint of two prices, rounded to microdollars, or the median of three. The oldest original observation timestamp sets the 120-second expiry. Every included venue's trade ID, timestamp and microdollar price is retained in the inline report. The publisher signs the market observations. Aiken verifies the publisher signature and the report transition, while exchange evidence is collected and checked off-chain.
+
+The publisher's one-shot `AD` token identifies the authenticated report. Updates preserve the token and ADA deposit, require a strictly newer original observation, and have transaction validity bounded by the report's freshness. The market pins the reference output's exact script and token, checks that the report covers the entire trading transaction, and converts microdollars to its 12-decimal settlement scale. Its effective expiry is the earlier of the publisher's expiry and the market's maximum observation age. The existing size, leverage, maintenance and ADA settlement rules apply. After a provable outage, either participant can refund posted collateral using the canonical expired report. The Cardano comparison is informational and displays its own denomination, timestamp and output reference.
+
+The UI loads recent chart points from confirmed publications of the pinned `AD` token and tracks subsequent reports. Each point uses the original source time. The earlier pool-derived deployments retain their original script addresses and can be accessed with `/demo?market=pool`.
+
+In the 24 hours ending December 11, 2026 at 02:50 WAT, both Coinbase and Bitstamp recorded a trade in 1,153 of 1,440 minutes, and both had traded in at least one of the two preceding completed minutes at 1,349 of 1,439 minute boundaries. With Kraken included over its available 719 closed minutes, at least two venues had trades in 680 minutes. These are historical market-activity measurements. Publisher uptime depends on delivery, exact trade agreement, and on-chain confirmation. [Coinbase candles](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles) · [Bitstamp API](https://www.bitstamp.net/api/) · [Kraken OHLC](https://docs.kraken.com/api-reference/market-data/get-ohlc-data)
 
 ## Market
 
