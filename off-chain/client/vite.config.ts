@@ -4,14 +4,13 @@ import { fileURLToPath } from "node:url";
 import { parse } from "dotenv";
 import { defineConfig, type Connect } from "vite";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
-import { readMainnetPoolComparison } from "../src/chain-reads.js";
+import { isMarketInterval, marketCandleCache } from "../src/market-history.js";
 import { loadActiveDeployment, loadDeployment, publicProvider } from "../src/node.js";
 
 const root = new URL("./", import.meta.url);
 const chainPrefix = "/api/demo/chain/";
-const poolPath = "/api/demo/cardano-pool";
-let poolSnapshot: { until: number; request: ReturnType<typeof readMainnetPoolComparison> } | undefined;
-let lastPoolSnapshot: Awaited<ReturnType<typeof readMainnetPoolComparison>> | undefined;
+const candlesPath = "/api/demo/market-candles";
+const readMarketCandles = marketCandleCache();
 
 function readFile(path: string): string {
   try {
@@ -55,21 +54,25 @@ const chainWrite = /^(?:tx\/submit|utils\/txs\/evaluate(?:\/utxos)?)$/;
 
 const demoApi: Connect.NextHandleFunction = (req, res, next) => {
   const path = new URL(req.url ?? "/", "http://localhost");
-  if (path.pathname !== "/api/demo/config" && path.pathname !== poolPath && !path.pathname.startsWith(chainPrefix)) return next();
+  if (path.pathname !== "/api/demo/config" && path.pathname !== candlesPath &&
+      !path.pathname.startsWith(chainPrefix)) return next();
 
   void (async () => {
-    if (path.pathname === poolPath && req.method === "GET") {
-      if (!poolSnapshot || poolSnapshot.until <= Date.now()) {
-        const request = readMainnetPoolComparison().then((snapshot) => {
-          lastPoolSnapshot = snapshot;
-          return snapshot;
-        }).catch((error: unknown) => {
-          if (!lastPoolSnapshot) throw error;
-          return lastPoolSnapshot;
-        });
-        poolSnapshot = { until: Date.now() + 30_000, request };
+    if (path.pathname === candlesPath) {
+      if (req.method !== "GET") {
+        res.setHeader("Allow", "GET");
+        return json(res, 405, { message: "Use GET for market candles." });
       }
-      return json(res, 200, await poolSnapshot.request);
+      const requested = path.searchParams.getAll("interval");
+      const interval = Number(requested[0]);
+      if (requested.length !== 1 || String(interval) !== requested[0] || !isMarketInterval(interval)) {
+        return json(res, 400, { message: "Choose a candle interval of 60, 300, 900 or 3600 seconds." });
+      }
+      try {
+        return json(res, 200, await readMarketCandles(interval));
+      } catch {
+        return json(res, 503, { message: "Coinbase ADA/USD chart data is temporarily unavailable." });
+      }
     }
     const active = connection();
     if (path.pathname === "/api/demo/config" && req.method === "GET") {
