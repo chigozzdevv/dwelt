@@ -1,18 +1,27 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-type="software">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#101114" />
+    <meta name="theme-color" content="#090e10" />
+    <meta name="page-type" content="software" />
+    <meta name="site-kind" content="software" />
     <meta name="description" content="Dwelt is a trust-minimized TWAP oracle for Cardano DeFi." />
-    <link rel="icon" href="data:," />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600&display=swap" />
+    <meta property="og:title" content="Dwelt" />
+    <meta property="og:description" content="Dwelt gives Cardano tokens a price that DeFi protocols can build on." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23090e10' rx='7'/%3E%3Cpath fill='%2374e0bb' d='M4 24L10 8h6l-6 16zm12 0 6-16h6l-6 16z'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/theme.css" />
     <title>Dwelt</title>
   </head>
   <body>
-    <div id="root"></div>
+    <a class="skip-link" href="#content">Skip to content</a>
+    <div id="root">
+      <div class="boot" role="status">
+        <span class="brand"><span class="brand-mark" aria-hidden="true"></span><strong>Dwelt</strong></span>
+        <span>Loading…</span>
+      </div>
+    </div>
+    <noscript><style>.boot { display: none; }</style>Enable JavaScript to use Dwelt.</noscript>
     <script type="module" src="/main.tsx"></script>
   </body>
 </html>
