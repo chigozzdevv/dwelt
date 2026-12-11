@@ -1,31 +1,27 @@
 # Dwelt
 
-Dwelt is an on-chain Cardano price feed and a demo perpetual market that settles positions using that feed. A keeper submits pool observations. The Aiken oracle validator checks the source, timing, and state transition. The perp validator reads the resulting time-weighted average price (TWAP) directly.
+Dwelt builds on-chain price history from authenticated Cardano pools. Its ADA/USD perpetual demo combines a pool time-weighted average price (TWAP) with a dated stablecoin/USD report. The market validator recomputes the settlement price from both inputs in the spending transaction.
 
 ## Market
 
-The demo runs one ADA-quoted market. Margin, LP reserves, and payouts use ADA. Testnet trading can use the provided pool fixture. A Minswap V2 market uses a separately verified pool with the same datum layout.
+The ADA/USD market prices ADA in US dollars. Size, collateral, LP reserves, transaction fees and payouts are denominated in ADA. Every open consumes one LP offer. Margin belongs to that position. The local deployment uses a simulated six-decimal quote token and a simulated stablecoin/USD publisher. A public deployment requires an independently identified source for each leg on its own network.
 
-| Action | On-chain rule |
-|---|---|
-| Add liquidity | Lock an ADA-only offer with the LP's payment key. Each offer can back one position. |
-| Withdraw an offer | The LP signs and receives the full unfilled reserve. |
-| Open long or short | The trader signs, consumes an offer, and adds margin. The validator reads the pinned feed for the entry price. The notional is at least one lovelace and at most the offer's reserve. |
-| Add margin | The trader signs and increases margin. The rest of the position stays fixed. This action works while the feed is stale. |
-| Close | The trader signs. The validator reads the same feed for the exit price and checks both payouts in the transaction. |
+### Price and risk
 
-The position holds the trader's margin and the full LP reserve. Size uses the base asset's smallest unit, and price uses lovelace per base unit multiplied by 10¹². A long's raw P&L is `size × (exit price − entry price) / 10¹²`. A short reverses the price delta. P&L rounds toward zero, with the maximum loss capped at margin and the maximum profit capped at the LP reserve. Trader payout is margin plus P&L. LP payout is reserve minus P&L. Transaction fees are funded separately.
+1. Read the Dwelt time-weighted average price from the pinned ADA/stablecoin pool feed. Both assets have six decimal places. Track the reference to the pool output, the sampled reserve ratio and the depth. A change to the pool output **and** its ratio or depth establishes that the reserves changed after the previous observation. Registration cannot establish that time. A keeper observing an idle pool cannot renew it.
+2. Read the stablecoin/USD observation from the configured enterprise script address and singleton feed NFT. The market creator must verify the publisher binds that feed to the exact six-decimal quote token. The report gives microdollars per token, its original publication time and its expiry. Read both price legs in the same transaction. The pool observation, the witnessed reserve change and the USD report must all satisfy the configured age limits through the transaction validity interval.
+3. Calculate USD per ADA as `floor(poolTWAP × stableUsdMicros / 1,000,000)`, retaining 12 decimal places. Size is in lovelace. The dollar P&L of a long is its ADA size times the change in USD per ADA. Convert that amount to ADA at the exit price. In integer arithmetic, lovelace P&L is `size × (exit − entry) / exit`, rounded toward zero. Reverse the sign for a short. Cap a loss at deposited margin and a gain at the isolated LP reserve. Pay margin plus bounded P&L to the trader and reserve minus bounded P&L to the LP.
+4. Entry requires a trader signature, size no greater than the LP reserve, and size no greater than margin times the configured maximum leverage. Opening equity must exceed maintenance. The trader can close at a fresh mark or add ADA margin while stale. Any signer can liquidate when equity reaches the configured maintenance fraction of position size. Liquidation uses the same settlement and pays the same parties. The caller pays transaction fees.
+5. The trader and LP can jointly refund the posted margin and reserve. Either participant can claim the same refund if the tracked feed's last observation upper bound, its last witnessed reserve change bound, or the FX publisher's stated expiry is at least one outage delay in the past. This emergency rule forfeits unrealized P&L for both sides. At least one canonical source output must remain available to prove the outage.
 
-Effective entry leverage is the position value at entry divided by the trader's posted margin. The validator requires positive margin and caps entry exposure at the reserve of the selected LP offer. It has no configured leverage multiple or maintenance-margin threshold. Adding margin keeps the size and entry price fixed.
-
-The testnet market uses isolated offers and trader-initiated settlement. Its LP reserve remains locked until the trader closes with a fresh feed. Production use requires an explicit recovery and liquidation design and evidence that the source and keeper cadence suit the market.
+The local demo allows up to 10× entry leverage, uses 5% maintenance, and permits unilateral refunds after the configured 15-minute outage delay. Liquidation requires someone to submit a transaction. The demo has no funding payments or shared LP pool. Older token/ADA deployments retain their original contract and settlement rules.
 
 ## Oracle
 
-1. **Register.** A one-shot seed identifies the feed NFT. Settings identifies the accepted pool credential and validity asset, and registration pins the pair and pool marker. The feed starts with one authenticated observation.
+1. **Register.** A one-shot seed identifies the feed NFT. The feed script parameters pin the pool credential, authentication token, asset pair and Settings identity. Registration checks the pool and creates the first observation.
 2. **Observe.** Anyone can submit a transaction using the selected pool and Settings as reference inputs. The transaction preserves the feed NFT and commits the exact recalculated state. Its earliest validity time must be at least one observation gap after the previous observation's latest validity time.
 3. **Record history.** Accumulate the previous confirmed price over elapsed time. The median of that price, the previous sample, and the new spot sample supplies the target. Clamp each update, store the new sample, and keep bounded checkpoints. A long observation gap starts a new history and warm-up period.
-4. **Read.** The market pins the exact feed NFT. Entry and exit require positive ADA-quoted TWAP data, sufficient history and observations, and freshness through the end of the transaction's validity range. Return the effective duration of the chosen checkpoint. An older checkpoint may give a longer average up to twice the requested window.
+4. **Read.** The market pins the exact feed NFT. Entry and exit require positive TWAP data in the configured quote asset, sufficient history and observations, and freshness through the end of the transaction's validity range. Return the effective duration of the chosen checkpoint. An older checkpoint may give a longer average up to twice the requested window.
 
 An observation reads one pool state. It establishes a price history for that pool, with freshness subject to keeper availability and chain confirmation. The dashboard displays pool spot and Dwelt's mark separately. The position price changes when a new Dwelt reading becomes available. The settlement transaction always recomputes its own mark against the read rules.
 
@@ -41,13 +37,13 @@ ContractsLibrary Settings governs observation limits and can pause feed registra
 | off-chain/client | The /demo app with Trade, LP, and Oracle views and CIP-30 wallet signing |
 | devnet | Yaci lifecycle and indexer endpoints written to the shared .env |
 
-The chart uses checkpoint history for historical candles and the current pool spot as a separate quote. The browser requests chain data through the demo server, which keeps provider credentials on the server. Wallets sign locally. The chain stores market state.
+The ADA/USD chart uses composite marks observed during the current browser session. Its candles require observations of both legs. Legacy token/ADA charts use the feed's checkpoints. The browser reads chain data through the demo server, which keeps provider credentials server-side. Wallets sign locally. The chain stores market state.
 
 ## Testnet proof
 
-Prefund separate LP and trader test wallets. Register and warm a feed, add an ADA offer from the LP, and use the trader wallet to open one position. Confirm another eligible observation, inspect the new mark and unrealized P&L, and close. Check both payout amounts on chain. In the integration suite, check stale entry and settlement, margin top-ups, direction, bounded profit and loss, and value conservation.
+The devnet integration test funds separate LP, trader and liquidator wallets. It opens a 50 ADA long with 5 ADA margin and a 60 ADA LP reserve at $0.98. A simulated stablecoin depeg lowers the mark to $0.92. A third wallet liquidates the long. The confirmed transaction pays 1.739131 ADA to the trader and 63.260869 ADA to the LP. A profitable short closes voluntarily. A separate position receives extra margin through an outage, then refunds its posted balances after the delay.
 
-The Preprod manifest records the feed and market identity and price settings. Use a verified Minswap V2 pool when available. Label the fixture source when its owner supplies test reserves. [Minswap V2 specification](https://github.com/minswap/minswap-dex-v2/blob/main/amm-v2-docs/amm-v2-specs.md)
+For a live ADA/USD deployment, the read-only `price-proof` command returns the price the market can use over a specific transaction validity interval. It checks the sampled pool's archived output against the stored reserves-derived spot and depth, and reports the tracked feed and FX output references, both publication bounds and the fixed-point scale. Public deployment additionally requires network-matched source identities, a funded operator and a compatible chain provider. The checked-in Preprod configuration is for MIN/ADA. [Minswap V2 specification](https://github.com/minswap/minswap-dex-v2/blob/main/amm-v2-docs/amm-v2-specs.md)
 
 ### Preprod ADA price sources
 
@@ -55,7 +51,7 @@ On December 11, 2026 (Lagos), the authenticated Minswap V2 pool held 382,972.082
 
 The documented Charli3 push feed still held its ADA/USD NFT. Its last price was 0.407740 USD per ADA, published December 14, 2025 at 10:17:39.510 UTC and expired 30 minutes later. Later activity at the same address included node updates. The aggregate price has its own timestamp and expiry. Charli3 reports that it ceased operations in May 2026. [Feed registry](https://docs.charli3.io/oracles/resources/networks/preprod#adausd) · [Aggregate output](https://preprod.cardanoscan.io/transaction/6f518a1d46d9bcb00ca0a62cf467e111fe27a66deaf294db4472b0fe46014f52) · [Operator notice](https://charli3.io/)
 
-The tUSDM pool establishes a test-token exchange rate. A dollar-denominated settlement market requires a fresh, verifiable USD input. Pyth Pro offers an external signed ADA/USD feed (ID 16) with a Preprod verifier. The consumer must check the signed timestamp. Reading its state NFT alone supplies no quote. Using Pyth would introduce a publisher dependency into Dwelt's pool-derived design. [Pyth Cardano integration](https://docs.pyth.network/pro/use-prices-on-blockchain/cardano) · [Verifier deployments](https://docs.pyth.network/pro/contract-addresses#cardano)
+The tUSDM pool establishes a test-token exchange rate. The Charli3 USDM/USD publisher configuration identifies a different token on mainnet. Its newer Preprod report expired September 15, 2025. Using that report for this test token would assign its USD value to the wrong asset. The public ADA/USD market remains undeployed. [Publisher configuration](https://github.com/Charli3-Official/charli3-node-operator-setup/blob/main/preprod/usdm_usd_v3_config.yml) · [USDM/USD report](https://preprod.cardanoscan.io/transaction/457f788528f4e51a4bb045b89237a3b93574c707f4604e6b153a0336faef0e90)
 
 ## Product hypothesis
 
