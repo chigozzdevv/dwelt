@@ -21,11 +21,12 @@ import {
 
 import { scriptFromBlueprint } from "./blueprint.js";
 import { asBytes, asInt, constructorOf, decodeData, fieldsOf } from "./data.js";
+import { DirectOracle, type DirectPriceReading } from "./direct-oracle.js";
 import { fxScriptHash } from "./fx.js";
 import { activeSigner, lovelace, type MarketInput, outRef, type Signer, type Validity } from "./ledger.js";
-import { DweltOracle, type MarketDeployment } from "./oracle.js";
+import { DweltOracle, isDirectMarket, type DirectMarketDeployment, type MarketDeployment, type PoolMarketDeployment, type PoolPriceReading, type PriceReading } from "./oracle.js";
 import { ADA, PRICE_SCALE, sameAsset } from "./pool.js";
-import { isLiquidatable, type MarketPricing, usdPnlNumerator } from "./pricing.js";
+import { isLiquidatable, type MarketPricing, usdPnlNumerator, validateUsdRisk } from "./pricing.js";
 
 export type Side = "long" | "short";
 export type Offer = { utxo: UTxO; owner: string; reserve: bigint };
@@ -95,54 +96,69 @@ function pricingParts(reading: MarketPricing & { range: Validity }): TxPart[] {
     ...(reading.fxUtxo ? [referenceInput({ utxo: reading.fxUtxo })] : [])];
 }
 
-export class DweltMarket {
-  readonly oracle: DweltOracle;
+type MarketOracle<D extends MarketDeployment> = D extends DirectMarketDeployment ? DirectOracle : DweltOracle;
+
+function marketOracle<D extends MarketDeployment>(deployment: D, input: MarketInput): MarketOracle<D>;
+function marketOracle(deployment: MarketDeployment, input: MarketInput) {
+  return isDirectMarket(deployment) ? new DirectOracle({ ...input, deployment }) : new DweltOracle({ ...input, deployment });
+}
+
+export class DweltMarket<D extends MarketDeployment = MarketDeployment> {
+  readonly oracle: MarketOracle<D>;
   readonly address: string;
-  readonly deployment: MarketDeployment;
+  readonly deployment: D;
   private readonly builder: TxBuilder;
   private readonly script;
   private readonly networkId: 0 | 1;
 
-  constructor(private readonly input: MarketInput & { deployment: MarketDeployment }) {
+  constructor(private readonly input: MarketInput & { deployment: D }) {
     const { network, deployment } = input;
-    if (![deployment.windowMs, deployment.maxStalenessMs, deployment.warmup].every((v) =>
-      Number.isSafeInteger(v) && v > 0) || deployment.warmup > 36) {
-      throw new Error("Invalid market price window, maximum staleness, or warm-up.");
-    }
     this.deployment = deployment;
     this.networkId = networkConfig(network).networkId;
     this.builder = new TxBuilder(input);
-    this.oracle = new DweltOracle(input);
-    const usd = deployment.usd;
-    if (usd) {
-      const { source } = deployment;
-      if (!sameAsset(source.base, ADA) || !/^[0-9a-f]{56}$/.test(source.quote.policyId) ||
-        !usd.fx?.stableAsset || !sameAsset(source.quote, usd.fx.stableAsset) || deployment.baseDecimals !== 6) {
-        throw new Error("The USD market needs an ADA base, a six-decimal stable quote, and its matching stable/USD oracle.");
-      }
-      if (![usd.maxLeverage, usd.maintenanceBps, usd.outageMs].every((v) => Number.isSafeInteger(v) && v > 0) ||
-        usd.maintenanceBps > 10_000 || usd.outageMs <= Math.max(deployment.maxStalenessMs, usd.fx.maxAgeMs)) {
-        throw new Error("Invalid USD market leverage, maintenance, or outage delay.");
-      }
-      this.script = scriptFromBlueprint("dollar.spend", [mConStr0([
-        this.oracle.policyId, deployment.feedName, source.quote.policyId, source.quote.tokenName,
-        fxScriptHash(usd.fx, network), usd.fx.policyId, usd.fx.tokenName, deployment.windowMs,
-        deployment.maxStalenessMs, deployment.warmup, usd.fx.maxAgeMs, usd.maxLeverage,
-        usd.maintenanceBps, usd.outageMs,
+    this.oracle = marketOracle(deployment, input);
+    if (isDirectMarket(deployment)) {
+      const { feed, usd } = deployment;
+      this.script = scriptFromBlueprint("spot_perp.spend", [mConStr0([
+        fxScriptHash(feed, network), feed.policyId, feed.tokenName, feed.maxAgeMs,
+        usd.maxLeverage, usd.maintenanceBps, usd.outageMs,
       ])]);
     } else {
-      this.script = scriptFromBlueprint("perp.spend", [
-        this.oracle.policyId, deployment.feedName, deployment.windowMs, deployment.maxStalenessMs, deployment.warmup,
-      ]);
+      if (![deployment.windowMs, deployment.maxStalenessMs, deployment.warmup].every((v) =>
+        Number.isSafeInteger(v) && v > 0) || deployment.warmup > 36) {
+        throw new Error("Invalid market price window, maximum staleness, or warm-up.");
+      }
+      const { usd, source } = deployment;
+      if (usd) {
+        if (!sameAsset(source.base, ADA) || !/^[0-9a-f]{56}$/.test(source.quote.policyId) ||
+          !usd.fx?.stableAsset || !sameAsset(source.quote, usd.fx.stableAsset) || deployment.baseDecimals !== 6) {
+          throw new Error("The USD market needs an ADA base, a six-decimal stable quote, and its matching stable/USD oracle.");
+        }
+        validateUsdRisk(usd, Math.max(deployment.maxStalenessMs, usd.fx.maxAgeMs));
+        this.script = scriptFromBlueprint("dollar.spend", [mConStr0([
+          this.oracle.policyId, deployment.feedName, source.quote.policyId, source.quote.tokenName,
+          fxScriptHash(usd.fx, network), usd.fx.policyId, usd.fx.tokenName, deployment.windowMs,
+          deployment.maxStalenessMs, deployment.warmup, usd.fx.maxAgeMs, usd.maxLeverage,
+          usd.maintenanceBps, usd.outageMs,
+        ])]);
+      } else {
+        this.script = scriptFromBlueprint("perp.spend", [
+          this.oracle.policyId, deployment.feedName, deployment.windowMs, deployment.maxStalenessMs, deployment.warmup,
+        ]);
+      }
     }
     this.address = this.builder.scriptAddress(this.script);
   }
 
-  readPrice() {
+  readPrice(this: DweltMarket<DirectMarketDeployment>): Promise<DirectPriceReading>;
+  readPrice(this: DweltMarket<PoolMarketDeployment>): Promise<PoolPriceReading>;
+  readPrice(): Promise<PriceReading>;
+  readPrice(): Promise<PriceReading> {
     return this.oracle.read();
   }
 
-  observe(): Promise<BuiltTx> {
+  async observe(): Promise<BuiltTx> {
+    if (this.oracle instanceof DirectOracle) throw new Error("ADA/USD reports are published by the designated publisher.");
     return this.oracle.observe();
   }
 

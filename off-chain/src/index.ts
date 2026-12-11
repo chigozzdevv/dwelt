@@ -1,4 +1,5 @@
 export * from "./blueprint.js";
+export * from "./direct-oracle.js";
 export * from "./fx.js";
 export * from "./ledger.js";
 export * from "./market.js";

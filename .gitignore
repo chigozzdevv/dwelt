@@ -21,6 +21,8 @@ node_modules/
 /.env.dwelt-*
 /off-chain/deployment.json
 /off-chain/usd-publisher.json
+/off-chain/ada-publisher.json
+/off-chain/ada-market.json
 
 # IDE
 .idea/

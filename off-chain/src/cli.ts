@@ -1,20 +1,24 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { BuiltTx, NetworkInput } from "@meshsdk/core";
 
 import { hasBundledBlueprint } from "./blueprint.js";
-import { chainTime, outRef } from "./ledger.js";
+import { chainTime, type MarketInput, outRef } from "./ledger.js";
 import { DweltMarket, type Side } from "./market.js";
 import {
-  connectMarket, createProvider, createWalletFromEnv, DEPLOYMENT_FILE, loadDeployment, loadEnv,
+  ADA_MARKET_FILE, connectMarket, createProvider, createWalletFromEnv, DEPLOYMENT_FILE, loadActiveDeployment, loadDeployment, loadEnv,
   providerError, resolveNetwork, saveDeployment, submitConfirmed, topupOnDevnet, waitUntil,
 } from "./node.js";
-import { type FeedConfig, fixtureMarketConfig, type MarketConfig, type MarketDeployment, registerFeed } from "./oracle.js";
+import { type DirectMarketDeployment, DweltOracle, type FeedConfig, fixtureMarketConfig, isDirectMarket,
+  type MarketConfig, type PoolMarketDeployment, registerFeed } from "./oracle.js";
 import { ADA, bootstrapFixture, invertPoolSource, poolSample, readPool, sameAsset, setFixtureReserves } from "./pool.js";
-import { bootstrapFixtureFx, findFxOracle, fxReportStatus, updateFixtureFx, validateFxOracle, verifyStableDecimals } from "./fx.js";
+import { bootstrapFixtureFx, findFxOracle, type FxOracle, type FxReading, type FxReport, fxReportStatus,
+  updateFixtureFx, validateFxOracle, verifyStableDecimals } from "./fx.js";
 import { inspectPreprod } from "./preprod.js";
 import { DEFAULT_PARAMS, FIXTURE_PARAMS, launchSettings, ProtocolSettings, readSettings } from "./settings.js";
-import { buildUsdPublication, createPublisher, publisherOracle, readPublisherEvidence, USD_REFERENCE_ASSET, type UsdPublisher } from "./usd-publisher.js";
-import { readLiveUsdQuote } from "./usd-source.js";
+import { adaPublisherOracle, buildAdaPublication, buildUsdPublication, createAdaPublisher, createPublisher,
+  readAdaPublisherEvidence, publisherOracle, readPublisherEvidence, USD_REFERENCE_ASSET, type AdaPublisher } from "./usd-publisher.js";
+import { readLiveAdaQuote, readLiveUsdQuote } from "./usd-source.js";
 
 const decimal = (n: unknown) => typeof n === "bigint" ? n.toString() : n;
 function show(value: unknown): void {
@@ -31,50 +35,79 @@ function environment(requireWallet = true, allowMainnet = false) {
   return result.env;
 }
 
-const USD_PUBLISHER_FILE = "usd-publisher.json";
+const ADA_PUBLISHER_FILE = "ada-publisher.json";
 const USD_REFERENCE = "USDCx redemption in USDC";
+const ADA_REFERENCE = "ADA/USD spot";
+const adaPublisher = {
+  file: ADA_PUBLISHER_FILE, reference: ADA_REFERENCE, output: "ada", intervalMs: 10_000,
+  create: createAdaPublisher, oracle: adaPublisherOracle, quote: readLiveAdaQuote,
+  build: buildAdaPublication, evidence: readAdaPublisherEvidence,
+};
+const usdPublisher = {
+  file: "usd-publisher.json", reference: USD_REFERENCE, output: "fx", intervalMs: 15_000,
+  create: createPublisher, oracle: publisherOracle, quote: readLiveUsdQuote,
+  build: buildUsdPublication, evidence: readPublisherEvidence,
+};
+type PublisherAction = "init" | "publish" | "keeper" | "status";
 
-async function runUsdPublisher(command: "usd-init" | "usd-publish" | "usd-keeper" | "usd-status") {
-  const saved = existsSync(USD_PUBLISHER_FILE);
-  if (!saved && command !== "usd-init") throw new Error("Initialize the USD publisher with usd-init first.");
-  const env = environment(command !== "usd-status", true);
-  const client = command === "usd-status"
+async function runPublisher<
+  D extends { network: string },
+  Q extends { report: FxReport; observations: readonly { observedAtMs: bigint }[] },
+>(kind: "ada" | "usd", action: PublisherAction, ops: {
+  file: string; reference: string; output: string; intervalMs: number;
+  create(input: MarketInput): Promise<D>;
+  oracle(deployment: D, network: NetworkInput): FxOracle;
+  quote(options: { maxAgeMs: number; notAfterMs?: number }): Promise<Q>;
+  build(input: MarketInput, deployment: D, quote: Q, current?: FxReading): Promise<BuiltTx>;
+  evidence(reading: FxReading): unknown;
+}) {
+  const saved = existsSync(ops.file);
+  if (!saved && action !== "init") throw new Error(`Initialize the publisher with ${kind}-init first.`);
+  const env = environment(action !== "status", true);
+  const client = action === "status"
     ? { provider: createProvider(env.provider), wallet: undefined }
     : await createWalletFromEnv(env);
   const input = { ...client, network: await resolveNetwork(env, client.provider) };
   const { provider } = input;
-  const deployment = saved
-    ? JSON.parse(readFileSync(USD_PUBLISHER_FILE, "utf8")) as UsdPublisher
-    : await createPublisher(input);
-  const oracle = publisherOracle(deployment, input.network);
+  if (kind === "ada" && !saved && env.provider.kind === "yaci" && env.provider.adminUrl && client.wallet) {
+    const address = await client.wallet.getChangeAddress();
+    if ((await provider.fetchAddressUTxOs(address)).length === 0) {
+      await topupOnDevnet(provider, address, "10");
+      await topupOnDevnet(provider, address, "200");
+    }
+  }
+  const deployment = saved ? JSON.parse(readFileSync(ops.file, "utf8")) as D : await ops.create(input);
+  const oracle = ops.oracle(deployment, input.network);
 
   async function tick() {
     const current = await findFxOracle(provider, oracle);
-    if (command === "usd-status" || (command === "usd-init" && current)) {
+    const identity = { network: deployment.network, oracle, reference: ops.reference };
+    if (action === "status" || (action === "init" && current)) {
       const status = current
         ? fxReportStatus(current.report, oracle.maxAgeMs, BigInt(await chainTime(provider))) : "missing";
       return {
-        network: deployment.network, oracle, reference: USD_REFERENCE, status,
-        ...current && { output: outRef(current.utxo), report: current.report, observations: readPublisherEvidence(current) },
+        ...identity, status,
+        ...current && { output: outRef(current.utxo), report: current.report, observations: ops.evidence(current) },
       };
     }
-    if (!current && command !== "usd-init") throw new Error("The publisher output is missing. Run usd-init to recover initialization.");
-    const quote = await readLiveUsdQuote({ maxAgeMs: oracle.maxAgeMs });
+    if (!current && action !== "init") throw new Error(`The publisher output is missing. Run ${kind}-init to recover initialization.`);
+    const notAfterMs = kind === "ada" ? await chainTime(provider) : undefined;
+    const quote = await ops.quote({ maxAgeMs: oracle.maxAgeMs, notAfterMs });
     if (current && current.report.observedAtMs >= quote.report.observedAtMs) {
-      return { oracle, output: outRef(current.utxo), updated: false, report: current.report };
+      return { ...identity, output: outRef(current.utxo), updated: false, report: current.report };
     }
     const observed = Math.max(...quote.observations.map((trade) => Number(trade.observedAtMs)));
     const expiry = Number(quote.report.expiresAtMs);
     await waitUntil(provider, observed, Math.max(0, Math.min(60_000, expiry - Date.now())));
-    const built = await buildUsdPublication(input, deployment, quote, current);
+    const built = await ops.build(input, deployment, quote, current);
     if (!saved) {
-      writeFileSync(USD_PUBLISHER_FILE, `${JSON.stringify(deployment, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+      writeFileSync(ops.file, `${JSON.stringify(deployment, null, 2)}\n`, { flag: "wx", mode: 0o600 });
     }
-    const txHash = await submitConfirmed(provider, built, "fx");
-    return { network: deployment.network, oracle, reference: USD_REFERENCE, txHash, updated: true, ...quote };
+    const txHash = await submitConfirmed(provider, built, ops.output);
+    return { ...identity, txHash, updated: true, ...quote };
   }
 
-  if (command !== "usd-keeper") {
+  if (action !== "keeper") {
     show(await tick());
     return;
   }
@@ -85,21 +118,33 @@ async function runUsdPublisher(command: "usd-init" | "usd-publish" | "usd-keeper
     } catch (error) {
       console.error(providerError(error));
     }
-    await sleep(15_000);
+    await sleep(ops.intervalMs);
   }
 }
 
-function deployment() {
-  const active = loadDeployment();
-  if (!active) throw new Error(`No ${DEPLOYMENT_FILE}. Deploy with deploy-fixture or deploy first.`);
-  return active;
+async function deployAda() {
+  if (loadDeployment(ADA_MARKET_FILE)) throw new Error(`${ADA_MARKET_FILE} already exists. Keep its identity if the market has funds.`);
+  if (!existsSync(ADA_PUBLISHER_FILE)) throw new Error("Run ada-init to publish the first ADA/USD report.");
+  const env = environment(false);
+  const provider = createProvider(env.provider);
+  const network = await resolveNetwork(env, provider);
+  const publisher = JSON.parse(readFileSync(ADA_PUBLISHER_FILE, "utf8")) as AdaPublisher;
+  const feed = adaPublisherOracle(publisher, network);
+  const market: DirectMarketDeployment = {
+    kind: "direct", network: publisher.network, baseSymbol: "ADA", baseDecimals: 6, feed,
+    usd: { maxLeverage: 10, maintenanceBps: 500, outageMs: 900_000 },
+  };
+  const contract = new DweltMarket({ provider, network, deployment: market });
+  await contract.oracle.tradingPrice();
+  saveDeployment(market, ADA_MARKET_FILE);
+  show({ network: publisher.network, market: contract.address, feed, deployment: ADA_MARKET_FILE });
 }
 
 type SourceConfig = Omit<FeedConfig, "settings"> & MarketConfig & {
   baseSymbol: string;
   baseDecimals: number;
   applyDelay?: number;
-  usd?: MarketDeployment["usd"];
+  usd?: PoolMarketDeployment["usd"];
 };
 
 async function deploy(mode: "fixture" | "dex", sourcePath?: string) {
@@ -178,7 +223,7 @@ async function deploy(mode: "fixture" | "dex", sourcePath?: string) {
       maxLeverage: 10, maintenanceBps: 500, outageMs: 900_000 };
   }
   const { built: registration, feedName } = await registerFeed(input, { settings, source, poolAddress, tracked: !!usd });
-  const market: MarketDeployment = {
+  const market: PoolMarketDeployment = {
     settings, source, poolAddress, feedName,
     ...fixtureMarketConfig(),
     ...(manifest && { windowMs: manifest.windowMs, maxStalenessMs: manifest.maxStalenessMs, warmup: manifest.warmup }),
@@ -197,13 +242,24 @@ function quantity(value: string | undefined, label: string): bigint {
 }
 
 async function main() {
-  const [command = "status", ...args] = process.argv.slice(2);
-  if (command === "usd-quote") {
-    show({ asset: USD_REFERENCE_ASSET, reference: USD_REFERENCE, ...await readLiveUsdQuote() });
+  const [entry = "status", ...tail] = process.argv.slice(2);
+  const explicitPool = entry === "pool";
+  const [command = "status", ...args] = explicitPool ? tail : [entry, ...tail];
+  if (command === "usd-quote" || command === "ada-quote") {
+    show(command === "ada-quote"
+      ? { asset: ADA, reference: ADA_REFERENCE, ...await readLiveAdaQuote() }
+      : { asset: USD_REFERENCE_ASSET, reference: USD_REFERENCE, ...await readLiveUsdQuote() });
     return;
   }
-  if (command === "usd-init" || command === "usd-publish" || command === "usd-keeper" || command === "usd-status") {
-    await runUsdPublisher(command);
+  const publisher = /^(ada|usd)-(init|publish|keeper|status)$/.exec(command);
+  if (publisher) {
+    const action = publisher[2] as PublisherAction;
+    if (publisher[1] === "ada") await runPublisher("ada", action, adaPublisher);
+    else await runPublisher("usd", action, usdPublisher);
+    return;
+  }
+  if (command === "deploy-ada") {
+    await deployAda();
     return;
   }
   if (command === "inspect-preprod") {
@@ -216,14 +272,22 @@ async function main() {
     await deploy(command === "deploy-fixture" ? "fixture" : "dex", args[0]);
     return;
   }
-  if (command === "status" && (!hasBundledBlueprint() || !loadDeployment())) {
-    console.log(!hasBundledBlueprint() ? "No blueprint bundled. Run `just build-on-chain` first."
-      : `No market deployment saved. See deploy-fixture or deploy.`);
+  const readOnly = command === "price-proof" || command === "status" || command === "list";
+  if (command === "status" && !hasBundledBlueprint()) {
+    console.log("No blueprint bundled. Run `just build-on-chain` first.");
     return;
   }
-  const config = deployment();
-  if (command === "price-proof" || command === "status" || command === "list") {
-    const env = environment(false);
+  if (command === "status" && !existsSync(DEPLOYMENT_FILE) && !existsSync(ADA_MARKET_FILE)) {
+    console.log("No market deployment saved. Run deploy-ada or deploy-fixture first.");
+    return;
+  }
+  const env = environment(!readOnly);
+  const networkName = env.provider.kind === "yaci" ? "devnet" : env.network;
+  const poolCommand = explicitPool || ["observe", "keeper", "fixture-keeper", "fixture-reserves", "fixture-fx",
+    "pause", "unpause", "apply-settings"].includes(command);
+  const config = poolCommand ? loadDeployment() : loadActiveDeployment(networkName);
+  if (!config) throw new Error("No market deployed on the selected network.");
+  if (readOnly) {
     const provider = createProvider(env.provider);
     const market = new DweltMarket({ provider, network: await resolveNetwork(env, provider), deployment: config });
     if (command === "price-proof") show(await market.oracle.priceProof());
@@ -231,9 +295,9 @@ async function main() {
     else show({ offers: await market.listOffers(), positions: await market.listPositions() });
     return;
   }
-  const env = environment();
   const context = await connectMarket(env, config);
   const { market, provider } = context;
+  const pool = isDirectMarket(config) ? null : config;
   const offer = async (id: string) => {
     const result = (await market.listOffers()).find((value) => outRef(value.utxo) === id);
     if (!result) throw new Error(`Open LP offer ${id} was not found.`);
@@ -250,31 +314,33 @@ async function main() {
       return;
     case "keeper":
     case "fixture-keeper": {
+      if (!pool) throw new Error("The pool keeper needs a pool deployment.");
+      const oracle = new DweltOracle({ ...context, deployment: pool });
       const simulate = command === "fixture-keeper";
-      if (simulate && (env.provider.kind !== "yaci" || !config.fixture || !config.usd?.fixtureFx)) {
+      if (simulate && (env.provider.kind !== "yaci" || !pool.fixture || !pool.usd?.fixtureFx)) {
         throw new Error("The fixture keeper requires a local ADA/USD simulation.");
       }
       const stableReserves = [505n, 516n, 527n, 512n, 501n, 492n];
-      const maxValidityMs = simulate ? Math.floor(config.windowMs / 2) : undefined;
+      const maxValidityMs = simulate ? Math.floor(pool.windowMs / 2) : undefined;
       let step = 0;
       for (;;) {
         try {
           const [{ datum }, settings] = await Promise.all([
-            market.oracle.current(), readSettings(provider, market.oracle.settings),
+            oracle.current(), readSettings(provider, oracle.settings),
           ]);
           if (settings.params.paused) {
             await sleep(5_000);
             continue;
           }
-          if (simulate && config.fixture && config.usd?.fixtureFx) {
+          if (simulate && pool.fixture && pool.usd?.fixtureFx) {
             const stableReserve = stableReserves[step % stableReserves.length] * 1_000_000n;
-            await submitConfirmed(provider, await setFixtureReserves(context, config.fixture, config.source,
-              config.poolAddress, 1_000_000_000n, stableReserve), "pool");
-            await submitConfirmed(provider, await updateFixtureFx(context, config.usd.fixtureFx, 980_000n), "fx");
+            await submitConfirmed(provider, await setFixtureReserves(context, pool.fixture, pool.source,
+              pool.poolAddress, 1_000_000_000n, stableReserve), "pool");
+            await submitConfirmed(provider, await updateFixtureFx(context, pool.usd.fixtureFx, 980_000n), "fx");
             step++;
           }
           await waitUntil(provider, Number(datum.lastObservationUpperMs) + settings.params.minGapMs);
-          console.log(`Published ${await submitConfirmed(provider, await market.oracle.observe(maxValidityMs), "feed")}`);
+          console.log(`Published ${await submitConfirmed(provider, await oracle.observe(maxValidityMs), "feed")}`);
         } catch (error) {
           console.error(providerError(error));
           await sleep(5_000);
@@ -305,20 +371,21 @@ async function main() {
       console.log(await submitConfirmed(provider, await market.exitOnOutage(await position(args[0]))));
       return;
     case "fixture-fx":
-      if (env.provider.kind !== "yaci" || !config.usd?.fixtureFx) throw new Error("The fixture FX command needs a local USD market.");
+      if (env.provider.kind !== "yaci" || !pool?.usd?.fixtureFx) throw new Error("The fixture FX command needs a local USD market.");
       console.log(await submitConfirmed(provider, await updateFixtureFx(
-        context, config.usd.fixtureFx, quantity(args[0], "Microdollars per test quote token")), "fx"));
+        context, pool.usd.fixtureFx, quantity(args[0], "Microdollars per test quote token")), "fx"));
       return;
     case "fixture-reserves":
-      if (!config.fixture || env.provider.kind !== "yaci") throw new Error("Fixture reserves can only change on a local fixture market.");
+      if (!pool?.fixture || env.provider.kind !== "yaci") throw new Error("Fixture reserves can only change on a local fixture market.");
       console.log(await submitConfirmed(provider, await setFixtureReserves(
-        context, config.fixture, config.source, config.poolAddress,
+        context, pool.fixture, pool.source, pool.poolAddress,
         quantity(args[0], "Base reserve"), quantity(args[1], "Quote reserve"),
       ), "pool"));
       return;
     case "pause":
     case "unpause": {
-      const settings = new ProtocolSettings({ ...context, deployment: config.settings });
+      if (!pool) throw new Error("Settings apply to pool deployments.");
+      const settings = new ProtocolSettings({ ...context, deployment: pool.settings });
       const { params, datum } = await settings.read();
       const paused = command === "pause";
       if (params.paused === paused) throw new Error(`The current pause flag is already ${paused}.`);
@@ -328,12 +395,13 @@ async function main() {
       return;
     }
     case "apply-settings": {
-      const settings = new ProtocolSettings({ ...context, deployment: config.settings });
+      if (!pool) throw new Error("Settings apply to pool deployments.");
+      const settings = new ProtocolSettings({ ...context, deployment: pool.settings });
       console.log(await submitConfirmed(provider, await settings.apply(), "settings"));
       return;
     }
     default:
-      throw new Error("Use status | price-proof | usd-quote | usd-init | usd-publish | usd-keeper | usd-status | inspect-preprod | deploy-fixture | deploy | observe | keeper | list | offer | withdraw | open | margin | close | liquidate | outage-refund | fixture-keeper | fixture-reserves | fixture-fx | pause | unpause | apply-settings.");
+      throw new Error("Use status | price-proof | ada-quote | ada-init | ada-publish | ada-keeper | ada-status | deploy-ada | usd-quote | usd-init | usd-publish | usd-keeper | usd-status | inspect-preprod | deploy-fixture | deploy | observe | keeper | list | offer | withdraw | open | margin | close | liquidate | outage-refund | fixture-keeper | fixture-reserves | fixture-fx | pause | unpause | apply-settings.");
   }
 }
 

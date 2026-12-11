@@ -11,7 +11,7 @@ import {
 
 import { chainTime, resolveDevnetNetwork, signAndSubmit } from "./ledger.js";
 import { DweltMarket } from "./market.js";
-import { type MarketDeployment } from "./oracle.js";
+import { isDirectMarket, type MarketDeployment } from "./oracle.js";
 
 const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
 export type Network = keyof typeof NETWORK_IDS;
@@ -117,10 +117,17 @@ export async function resolveNetwork(
 }
 
 export const DEPLOYMENT_FILE = "deployment.json";
+export const ADA_MARKET_FILE = "ada-market.json";
 
 export function loadDeployment(path = DEPLOYMENT_FILE): MarketDeployment | null {
   if (!existsSync(path)) return null;
   return JSON.parse(readFileSync(path, "utf-8")) as MarketDeployment;
+}
+
+export function loadActiveDeployment(network: string, fromDirectory = "."): MarketDeployment | null {
+  const direct = loadDeployment(`${fromDirectory}/${ADA_MARKET_FILE}`);
+  if (direct && isDirectMarket(direct) && direct.network === network) return direct;
+  return loadDeployment(`${fromDirectory}/${DEPLOYMENT_FILE}`);
 }
 
 export function saveDeployment(deployment: MarketDeployment, path = DEPLOYMENT_FILE): void {
@@ -148,7 +155,7 @@ export async function createWalletFromEnv(env: DweltEnv): Promise<{
   return { wallet, provider };
 }
 
-export async function connectMarket(env: DweltEnv, deployment: MarketDeployment) {
+export async function connectMarket<D extends MarketDeployment>(env: DweltEnv, deployment: D) {
   const { wallet, provider } = await createWalletFromEnv(env);
   const network = await resolveNetwork(env, provider);
   const market = new DweltMarket({ provider, wallet, network, deployment });

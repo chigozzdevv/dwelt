@@ -19,11 +19,12 @@ import {
 
 import { scriptFromBlueprint } from "./blueprint.js";
 import { asBytes, asInt, decodeData, fieldsOf, type PlutusData } from "./data.js";
-import { fxReportStatus, readFxOracle } from "./fx.js";
+import { type FxOracle, fxReportStatus, readFxOracle } from "./fx.js";
+import type { DirectPriceReading } from "./direct-oracle.js";
 import { chainTime, hasAsset, lovelace, type MarketInput, outRef, type Validity, validityAtTip } from "./ledger.js";
 import { type AssetId, assetData, decodeAsset, type FixtureDeployment, poolSample, type PoolSource, poolSourceData,
   PRICE_SCALE, readPool, samplePoolReserves } from "./pool.js";
-import { type MarketPricing, readUsdPrice, stablePriceToUsd, type UsdConfig, type UsdReading } from "./pricing.js";
+import { type MarketPricing, readUsdPrice, stablePriceToUsd, type UsdConfig, type UsdReading, type UsdRisk } from "./pricing.js";
 import { type DweltParams, readSettings, settingsRefFor, type SettingsDeployment } from "./settings.js";
 
 export type MarketConfig = { windowMs: number; maxStalenessMs: number; warmup: number };
@@ -32,13 +33,31 @@ export type FeedConfig = {
   source: PoolSource;
   poolAddress: string;
 };
-export type MarketDeployment = FeedConfig & MarketConfig & {
+export type PoolMarketDeployment = FeedConfig & MarketConfig & {
+  kind?: "pool";
   feedName: string;
   baseSymbol: string;
   baseDecimals: number;
   fixture?: FixtureDeployment;
   usd?: UsdConfig;
 };
+export type PoolComparison = Pick<FeedConfig, "poolAddress" | "source"> & {
+  quoteSymbol: string;
+  quoteDecimals: number;
+};
+export type DirectMarketDeployment = {
+  kind: "direct";
+  network?: string;
+  baseSymbol: "ADA";
+  baseDecimals: 6;
+  feed: FxOracle;
+  usd: UsdRisk;
+  comparison?: PoolComparison;
+};
+export type MarketDeployment = PoolMarketDeployment | DirectMarketDeployment;
+export function isDirectMarket(market: MarketDeployment): market is DirectMarketDeployment {
+  return market.kind === "direct";
+}
 export type Checkpoint = { time: bigint; cumulative: bigint };
 export type FeedDatum = {
   base: AssetId;
@@ -52,7 +71,8 @@ export type FeedDatum = {
   depth: bigint;
   checkpoints: Checkpoint[];
 };
-export type PriceReading = {
+export type PoolPriceReading = {
+  kind?: "pool";
   status: "live" | "paused" | "warming" | "stale" | "thin";
   price: bigint;
   twap: bigint | null;
@@ -70,6 +90,7 @@ export type PriceReading = {
   changedAfter?: bigint;
   usd?: UsdReading;
 };
+export type PriceReading = PoolPriceReading | DirectPriceReading;
 
 export type PriceProof = {
   price: bigint;
@@ -249,7 +270,7 @@ export class DweltOracle {
   private readonly script;
   private readonly unit: string;
 
-  constructor(private readonly input: MarketInput & { deployment: MarketDeployment }) {
+  constructor(private readonly input: MarketInput & { deployment: PoolMarketDeployment }) {
     const networkId = networkConfig(input.network).networkId;
     this.builder = new TxBuilder(input);
     this.script = feedScript(input.deployment, networkId, Boolean(input.deployment.usd));
@@ -268,7 +289,7 @@ export class DweltOracle {
     return this.input.deployment.usd ? { utxo, ...decodeTrackedFeed(data) } : { utxo, datum: decodeFeed(data) };
   }
 
-  async read(): Promise<PriceReading> {
+  async read(): Promise<PoolPriceReading> {
     const { provider, deployment } = this.input;
     const [{ utxo, datum, poolRef, changedAfter }, settings, now, pool, fx] = await Promise.all([
       this.current(), readSettings(provider, this.settings), chainTime(provider),
@@ -281,7 +302,7 @@ export class DweltOracle {
     const sourceStale = changedAfter !== undefined && changedAfter > 0n &&
       time - changedAfter > BigInt(deployment.maxStalenessMs);
     const sourceWarming = changedAfter === 0n;
-    let status: PriceReading["status"] = "live";
+    let status: PoolPriceReading["status"] = "live";
     if (settings.params.paused) status = "paused";
     else if (sourceStale || time - lastObservationMs > BigInt(deployment.maxStalenessMs)) status = "stale";
     else if (depth < BigInt(settings.params.minDepth)) status = "thin";

@@ -4,14 +4,24 @@ import { type FixtureFx, type FxOracle, type FxReading, type FxStatus, fxReportS
 import { outRef } from "./ledger.js";
 import { type Position } from "./market.js";
 
-export type UsdConfig = {
-  fx: FxOracle;
+export type UsdRisk = {
   maxLeverage: number;
   maintenanceBps: number;
   outageMs: number;
+};
+
+export type UsdConfig = UsdRisk & {
+  fx: FxOracle;
   stableSymbol?: string;
   fixtureFx?: FixtureFx;
 };
+
+export function validateUsdRisk(usd: UsdRisk, maxAgeMs: number) {
+  if (!usd || ![usd.maxLeverage, usd.maintenanceBps, usd.outageMs].every((v) => Number.isSafeInteger(v) && v > 0) ||
+    usd.maintenanceBps > 10_000 || usd.outageMs <= maxAgeMs) {
+    throw new Error("Invalid USD market leverage, maintenance, or outage delay.");
+  }
+}
 
 export type UsdReading = {
   status: FxStatus;

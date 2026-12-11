@@ -1,10 +1,11 @@
-import { customNetwork, mConStr0, scriptAddress, serializeAddressObj, serializeData, type UTxO } from "@meshsdk/core";
+import { customNetwork, mConStr0, mConStr2, scriptAddress, serializeAddressObj, serializeData, type UTxO } from "@meshsdk/core";
 import { expect, it, vi } from "vitest";
 
 import { hasBundledBlueprint } from "./blueprint.js";
+import { DirectOracle } from "./direct-oracle.js";
 import { fxReportData } from "./fx.js";
 import { type MarketInput } from "./ledger.js";
-import { DweltOracle, type MarketDeployment } from "./oracle.js";
+import { DweltOracle, type DirectMarketDeployment, type MarketDeployment } from "./oracle.js";
 import { ADA, assetData, PRICE_SCALE } from "./pool.js";
 
 const now = 1_800_000_000_000n;
@@ -88,4 +89,102 @@ it.runIf(hasBundledBlueprint())("requires an archival output whose reserves matc
   await expect(oracle.priceProof()).rejects.toThrow(/do not match the tracked observation/);
   fetchUTxOs.mockResolvedValueOnce([]);
   await expect(oracle.priceProof()).rejects.toThrow(/exact sampled pool output/);
+});
+
+function directFixture() {
+  const deployment: DirectMarketDeployment = {
+    kind: "direct", network: "devnet", baseSymbol: "ADA", baseDecimals: 6,
+    feed: { address: fxAddress, policyId: fxPolicy, tokenName: "4144", stableAsset: ADA, maxAgeMs: 30_000 },
+    usd: { maxLeverage: 10, maintenanceBps: 500, outageMs: 100_000 },
+  };
+  const report = { stableUsdMicros: 124_579n, observedAtMs: now - 2_000n, expiresAtMs: now + 80_000n };
+  const output: UTxO = { input: { txHash: fxHash, outputIndex: 2 }, output: {
+    address: fxAddress, amount: [{ unit: "lovelace", quantity: "4000000" }, { unit: fxPolicy + "4144", quantity: "1" }],
+    plutusData: serializeData(fxReportData(report), "Mesh"),
+  } };
+  const tip = { time: Number(now / 1000n), slot: 120 };
+  const fetchAddressUTxOs = vi.fn(async () => [output]);
+  const provider = { fetchAddressUTxOs, get: async () => tip } as unknown as MarketInput["provider"];
+  const network = customNetwork({ name: "devnet", systemStart: Number(now) - 120_000,
+    slotLengthMs: 1000, epochLength: 432_000 });
+  const oracle = new DirectOracle({ network, provider, deployment });
+  return { oracle, deployment, output, report, provider, network, fetchAddressUTxOs, tip };
+}
+
+it("uses the direct ADA report and clips the entire trade interval to the consumer's maximum age", async () => {
+  const { oracle, report, fetchAddressUTxOs } = directFixture();
+  const [price, proof, reading] = await Promise.all([oracle.tradingPrice(), oracle.priceProof(), oracle.read()]);
+  expect(price.price).toBe(124_579_000_000n);
+  expect(proof.price).toBe(price.price);
+  expect(proof.range).toEqual({ from: Number(now), until: Number(now + 28_000n) });
+  expect(proof.feed).toMatchObject({ outRef: `${fxHash}#2`, observedAtMs: report.observedAtMs,
+    reportedExpiresAtMs: report.expiresAtMs, expiresAtMs: now + 28_000n, evidenceStatus: "absent" });
+  expect(reading).toMatchObject({ kind: "direct", status: "live", mark: proof.price, comparison: null });
+  expect(fetchAddressUTxOs).toHaveBeenCalledWith(fxAddress, fxPolicy + "4144");
+});
+
+it("rejects a different market identity, a mismatched policy and an output without the AD singleton", async () => {
+  const { oracle, deployment, provider, network, output } = directFixture();
+  for (const change of [{ stableAsset: quote }, { policyId: poolPolicy }, { tokenName: "4658" }, { address: poolAddress }]) {
+    expect(() => new DirectOracle({ provider, network, deployment: { ...deployment, feed: { ...deployment.feed, ...change } } }))
+      .toThrow(/AD singleton/);
+  }
+  output.output.amount[1].unit = fxPolicy + "4658";
+  await expect(oracle.priceProof()).rejects.toThrow(/singleton/);
+});
+
+it("retains expired report provenance and permits outage refunds only after effective expiry plus the delay", async () => {
+  const { oracle, tip, fetchAddressUTxOs } = directFixture();
+  tip.time += 127; tip.slot += 127;
+  expect(await oracle.read()).toMatchObject({ mark: null, status: "expired", feed: { usdMicros: 124_579n } });
+  await expect(oracle.outageProof()).rejects.toThrow(/not yet/);
+  tip.time++; tip.slot++;
+  expect((await oracle.outageProof()).range.from).toBe(Number(now + 128_000n));
+  fetchAddressUTxOs.mockResolvedValue([]);
+  expect(await oracle.read()).toMatchObject({ status: "missing", mark: null, feed: null });
+  await expect(oracle.outageProof()).rejects.toThrow(/missing/);
+});
+
+it("requires six-decimal precision and a plain reference output for every directly consumable report", async () => {
+  const { oracle, report, output } = directFixture();
+  output.output.scriptHash = poolPolicy;
+  await expect(oracle.tradingPrice()).rejects.toThrow(/reference script/);
+  delete output.output.scriptHash;
+  output.output.plutusData = serializeData(mConStr0([mConStr2([new Map([
+    [0n, report.stableUsdMicros], [1n, report.observedAtMs], [2n, report.expiresAtMs],
+  ])])]), "Mesh");
+  await expect(oracle.priceProof()).rejects.toThrow(/precision/);
+});
+
+it("identifies when the reported venue trades reproduce the direct ADA mark", async () => {
+  const { oracle, output, report } = directFixture();
+  const bytes = (text: string) => Buffer.from(text).toString("hex");
+  const evidence = ["coinbase", "kraken"].map((venue, index) => mConStr0([
+    bytes(venue), bytes("ADA/USD"), bytes(String(index + 1)), report.observedAtMs, report.stableUsdMicros,
+  ]));
+  output.output.plutusData = serializeData(fxReportData(report, evidence), "Mesh");
+  expect((await oracle.priceProof()).feed).toMatchObject({ evidenceStatus: "verified",
+    observations: [{ venue: "coinbase", pair: "ADA/USD", tradeId: "1" }, { venue: "kraken", pair: "ADA/USD", tradeId: "2" }] });
+  output.output.plutusData = serializeData(fxReportData({ ...report, stableUsdMicros: 1n }, evidence), "Mesh");
+  expect((await oracle.priceProof()).feed).toMatchObject({ evidenceStatus: "invalid", observations: [] });
+});
+
+it("charts only archived AD singleton outputs at their original source times", async () => {
+  const { deployment, output, network, report } = directFixture();
+  const hashes = Array.from({ length: 40 }, (_, n) => (n + 1).toString(16).padStart(64, "0"));
+  const fetchUTxOs = vi.fn(async (hash: string) => {
+    const index = hashes.indexOf(hash);
+    if (index === 0) throw new Error("Archived outputs unavailable");
+    if (index > 3) return [output]; // The provider returned an unrelated transaction.
+    const archived = { ...output.output, address: index === 3 ? poolAddress : fxAddress,
+      plutusData: serializeData(fxReportData({ ...report, observedAtMs: now - BigInt(index * 1000) }), "Mesh") };
+    return [{ input: { txHash: hash, outputIndex: 2 }, output: archived }];
+  });
+  const get = vi.fn(async () => hashes.map((tx_hash) => ({ tx_hash })));
+  const oracle = new DirectOracle({ deployment, network, provider: {get, fetchUTxOs} as unknown as MarketInput["provider"] });
+  expect(await oracle.history()).toEqual([
+    { at: now - 2000n, value: 124_579_000_000n }, { at: now - 1000n, value: 124_579_000_000n },
+  ]);
+  expect(fetchUTxOs).toHaveBeenCalledTimes(36);
+  expect(get).toHaveBeenCalledWith(`assets/${fxPolicy}4144/transactions?order=desc&count=36`);
 });
