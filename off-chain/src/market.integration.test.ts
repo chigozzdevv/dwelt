@@ -1,19 +1,22 @@
 import { existsSync } from "node:fs";
 
 import { config as dotenv } from "dotenv";
-import { deserializeAddress, MeshWallet, YaciProvider } from "@meshsdk/core";
+import { type BuiltTx, deserializeAddress, MeshWallet, YaciProvider } from "@meshsdk/core";
 import { expect, it } from "vitest";
 
 import { bootstrapFixtureFx, fxReportStatus, readFxOracle, updateFixtureFx } from "./fx.js";
 import { hasBundledBlueprint } from "./blueprint.js";
-import { chainTime, resolveDevnetNetwork } from "./ledger.js";
+import { chainTime, lovelace, outRef, resolveDevnetNetwork } from "./ledger.js";
 import { DweltMarket } from "./market.js";
 import { submitConfirmed, topupOnDevnet, waitUntil } from "./node.js";
-import { fixtureMarketConfig, type MarketDeployment, registerFeed } from "./oracle.js";
+import { type DirectMarketDeployment, fixtureMarketConfig, type MarketDeployment, registerFeed } from "./oracle.js";
 import { bootstrapFixture, invertPoolSource, PRICE_SCALE, setFixtureReserves } from "./pool.js";
 import { FIXTURE_PARAMS, launchSettings } from "./settings.js";
-import { buildUsdPublication, createPublisher, publisherOracle, readPublisherEvidence } from "./usd-publisher.js";
-import type { LiveUsdQuote } from "./usd-source.js";
+import {
+  adaPublisherOracle, buildAdaPublication, buildUsdPublication, createAdaPublisher, createPublisher,
+  publisherOracle, readAdaPublisherEvidence, readPublisherEvidence,
+} from "./usd-publisher.js";
+import { type AdaTradeObservation, type LiveUsdQuote, reportFromAdaTrades } from "./usd-source.js";
 
 if (existsSync("../.env")) dotenv({ path: "../.env", override: false });
 const indexer = process.env.INDEXER_URL?.trim();
@@ -234,3 +237,101 @@ it.runIf(canRun)("settles and liquidates an ADA/USD market using two timestamped
   await submitConfirmed(provider, recovery);
   expect(await market.listPositions()).toHaveLength(0);
 }, 480_000);
+
+it.runIf(canRun)("settles and recovers direct ADA/USD positions against the published AD report on the devnet", async () => {
+  const provider = new YaciProvider(indexer!, admin!);
+  const publisher = await fundedWallet(provider, "200");
+  const lp = await fundedWallet(provider, "200");
+  const trader = await fundedWallet(provider, "200");
+  const network = await resolveDevnetNetwork(provider);
+  const publisherInput = { provider, network, wallet: publisher };
+  const publisherDeployment = await createAdaPublisher(publisherInput);
+  const feed = adaPublisherOracle(publisherDeployment, network);
+  const usd = { maxLeverage: 4, maintenanceBps: 1_000, outageMs: 46_000 };
+  const deployment: DirectMarketDeployment = {
+    kind: "direct", baseSymbol: "ADA", baseDecimals: 6, feed: { ...feed, maxAgeMs: 45_000 }, usd,
+  };
+  const market = new DweltMarket({ provider, network, wallet: lp, deployment });
+  const trading = new DweltMarket({ provider, network, wallet: trader, deployment });
+  const reserve = 60_000_000n;
+  const size = 20_000_000n;
+  const margin = 10_000_000n;
+
+  const publish = async (usdMicros: bigint, lifetimeMs: number, previous?: Awaited<ReturnType<typeof market.oracle.current>>) => {
+    const observedAtMs = BigInt(await chainTime(provider)) - 1_000n;
+    const observations: AdaTradeObservation[] = [
+      { venue: "coinbase", pair: "ADA/USD", tradeId: "1", observedAtMs, usdMicros: usdMicros - 100n },
+      { venue: "kraken", pair: "ADA/USD", tradeId: "2", observedAtMs: observedAtMs + 1n, usdMicros: usdMicros + 100n },
+    ];
+    const report = reportFromAdaTrades(observations, lifetimeMs);
+    const built = await buildAdaPublication(publisherInput, publisherDeployment, { report, observations }, previous);
+    const hash = await submitConfirmed(provider, built, "ada");
+    const current = await market.oracle.current();
+    expect(current.utxo.input.txHash).toBe(hash);
+    expect(current.utxo.output.amount).toContainEqual({ unit: feed.policyId + "4144", quantity: "1" });
+    expect(current.report).toEqual(report);
+    expect(readAdaPublisherEvidence(current)).toEqual(observations);
+    return current;
+  };
+  const assertReference = (built: BuiltTx, expectedRef: string) => {
+    expect(built.referenceInputs.map(({ txHash, outputIndex }) => `${txHash}#${outputIndex}`)).toEqual([expectedRef]);
+  };
+  const assertPayouts = async (built: BuiltTx, expected: Record<string, bigint>) => {
+    const hash = await submitConfirmed(provider, built);
+    const payoutIndexes = new Set(built.outputs.filter(({ change }) => !change).map(({ outputIndex }) => outputIndex));
+    const payouts = (await provider.fetchUTxOs(hash))
+      .filter(({ input }) => payoutIndexes.has(input.outputIndex))
+      .map((utxo) => [deserializeAddress(utxo.output.address).pubKeyHash, lovelace(utxo)]);
+    expect(Object.fromEntries(payouts)).toEqual(expected);
+  };
+
+  for (const _ of [0, 1]) {
+    await submitConfirmed(provider, await market.createOffer(reserve), "offer");
+  }
+  const [longOffer, shortOffer] = await market.listOffers();
+  const first = await publish(500_000n, 38_000);
+  const firstRef = outRef(first.utxo);
+  expect(await market.readPrice()).toMatchObject({
+    kind: "direct", status: "live", mark: 500_000_000_000n, comparison: null,
+    feed: { outRef: firstRef, evidenceStatus: "verified" },
+  });
+
+  const openLong = await trading.openPosition(longOffer, { side: "long", size, margin });
+  assertReference(openLong, firstRef);
+  await submitConfirmed(provider, openLong, "position");
+  const openShort = await trading.openPosition(shortOffer, { side: "short", size, margin });
+  assertReference(openShort, firstRef);
+  await submitConfirmed(provider, openShort, "position");
+  const positions = await trading.listPositions();
+  expect(positions).toHaveLength(2);
+  const long = positions.find(({ side }) => side === "long")!;
+  const short = positions.find(({ side }) => side === "short")!;
+  expect(long.trader).toBe(deserializeAddress(await trader.getChangeAddress()).pubKeyHash);
+  expect(long.lp).toBe(deserializeAddress(await lp.getChangeAddress()).pubKeyHash);
+  expect(long.trader).not.toBe(long.lp);
+  expect(long.entryPrice).toBe(500_000_000_000n);
+  expect(short.entryPrice).toBe(long.entryPrice);
+
+  await waitUntil(provider, Number(first.report.expiresAtMs) + 1_000);
+  expect(await market.readPrice()).toMatchObject({ status: "expired", mark: null });
+  await expect(trading.closePosition(long)).rejects.toThrow(/validity window|validity interval/);
+  await expect(market.exitOnOutage(short)).rejects.toThrow(/configured duration/);
+  const topUp = await trading.addMargin(short, 3_000_000n);
+  expect(topUp.referenceInputs).toHaveLength(0);
+  const updatedHash = await submitConfirmed(provider, topUp, "position");
+  const updated = (await trading.listPositions()).find(({ utxo }) => utxo.input.txHash === updatedHash)!;
+  expect(updated).toMatchObject({ margin: 13_000_000n, entryPrice: short.entryPrice, reserve });
+
+  const second = await publish(625_000n, 35_000, first);
+  const secondRef = outRef(second.utxo);
+  expect(secondRef).not.toBe(firstRef);
+  const close = await trading.closePosition(long);
+  assertReference(close, secondRef);
+  await assertPayouts(close, { [long.trader]: 14_000_000n, [long.lp]: 56_000_000n });
+
+  await waitUntil(provider, Number(second.report.expiresAtMs) + usd.outageMs + 1_000);
+  const recovery = await market.exitOnOutage(updated);
+  assertReference(recovery, secondRef);
+  await assertPayouts(recovery, { [updated.trader]: 13_000_000n, [updated.lp]: reserve });
+  expect(await trading.listPositions()).toHaveLength(0);
+}, 300_000);
