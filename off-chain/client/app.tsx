@@ -251,7 +251,7 @@ function App() {
 
   return <>
     <header className="app-header">
-      <a className="brand" href="/demo" aria-label="Dwelt Trade"><span className="brand-mark" aria-hidden="true" /><strong>Dwelt</strong></a>
+      <a className="brand" href="/" aria-label="Dwelt home"><span className="brand-mark" aria-hidden="true" /><strong>Dwelt</strong></a>
       <nav aria-label="Demo navigation">{Object.entries(pages).map(([id, name]) =>
         <a key={id} href={`#${id}`} aria-current={page === id ? "page" : undefined}>{name}</a>,
       )}</nav>
@@ -268,5 +268,4 @@ function App() {
   </>;
 }
 
-if (window.location.pathname === "/") window.history.replaceState(null, "", `/demo${window.location.search}${window.location.hash}`);
 createRoot(document.getElementById("root")!).render(<App />);
