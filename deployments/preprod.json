@@ -1,0 +1,39 @@
+{
+  "settings": {
+    "seedUtxo": {
+      "txHash": "f07337fdd8c2c67cf65ae1071b9569ff488e3572f97ccb683d1609e625403beb",
+      "outputIndex": 0
+    },
+    "authKeyHash": "8a267c7a9defff1d4a85ccb38ee85648f680d84d9b537c4f677d33a5",
+    "applyDelay": 3600000
+  },
+  "source": {
+    "poolScriptHash": "d6ba9b7509eac866288ff5072d2a18205ac56f744bc82dcd808cb8fe",
+    "authPolicy": "d6aae2059baee188f74917493cf7637e679cd219bdfbbf4dcbeb1d0b",
+    "authName": "4d5350",
+    "lpName": "6c3ea488e6ff940bb6fb1b18fd605b5931d9fefde6440117015ba484cf321200",
+    "base": {
+      "policyId": "e16c2dc8ae937e8d3790c7fd7168d7b994621ba14ca11415f39fed72",
+      "tokenName": "4d494e"
+    },
+    "quote": {
+      "policyId": "",
+      "tokenName": ""
+    }
+  },
+  "poolAddress": "addr_test1zrtt4xm4p84vse3g3l6swtf2rqs943t0w39ustwdszxt3l5rajt8r8wqtygrfduwgukk73m5gcnplmztc5tl5ngy0upqhns793",
+  "baseSymbol": "tMIN",
+  "baseDecimals": 0,
+  "quoteSymbol": "ADA",
+  "quoteDecimals": 6,
+  "windowMs": 1800000,
+  "maxStalenessMs": 360000,
+  "warmup": 5,
+  "feedVersion": "native",
+  "feedName": "f9e524c1f215fd93408a393a6dab77096c1ee2cd4e5758b53e79640b",
+  "registrationSeed": {
+    "txHash": "f07337fdd8c2c67cf65ae1071b9569ff488e3572f97ccb683d1609e625403beb",
+    "outputIndex": 1
+  },
+  "network": "preprod"
+}

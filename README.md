@@ -1,6 +1,81 @@
 # Dwelt
 
-Dwelt publishes a direct ADA/USD price oracle from timestamped trades on Coinbase, Bitstamp and Kraken. The perpetual market reads Dwelt's confirmed report when it opens, closes or liquidates a position. Traders post margin in ADA and receive payouts in ADA. Dwelt also builds price history from authenticated Cardano DEX pools.
+Dwelt builds time-weighted price feeds from Cardano DEX pools. The validator authenticates the pool, reads its reserves and computes the observation transition on-chain. Any funded wallet can submit an update. Contracts pin a feed NFT and read its TWAP through a reference input.
+
+[Build specification](dwelt.md) · [Native implementation rules](spec/README.md#native-oracle-implementation)
+
+## Use the native pool oracle
+
+```bash
+just build
+cd off-chain
+CARDANO_NETWORK=preprod CARDANO_PROVIDER=koios node dist/cli.js feed-read ../deployments/preprod.json
+```
+
+The [public manifest](deployments/preprod.json) identifies the exact network, Settings identity, pool and singleton. The reader derives the feed address and policy from the blueprint and prints both. It works without a signing wallet. A Demeter or Blockfrost credential can be supplied through the standard environment keys when operating a keeper.
+
+Native Preprod registration confirmed in [transaction `0eb58bc3…`](https://preprod.cardanoscan.io/transaction/0eb58bc3fd8e1f816f07ef8e41404953458a230268abed16cd498451aea215dc). Its policy is `394ad4015adafaaa412b22faf700bdb98d902da5a3d2e7f5a07bbf0b` and its token name is `f9e524c1f215fd93408a393a6dab77096c1ee2cd4e5758b53e79640b`. The keeper runs on the VPS with independent read-only monitoring. The native perpetual consumer has a [100 test ADA LP offer](https://preprod.cardanoscan.io/transaction/844f22037a499eeb5b59571d52c7b139a177cc7e157ce965046177d846683aec).
+
+The Preprod source is a Minswap V2 **tMIN/ADA testnet pool**. Its reserve ratio prices test tokens in test ADA. The token has no published decimal metadata. The configuration displays one raw token unit using `baseDecimals: 0`. Production token prices require a deployment against a verified mainnet pool. The default consumer demo at `/demo` selects a native feed for its configured network. `/feeds` shows its state, depth, cost estimates and TWAP checkpoints without connecting a wallet.
+
+### Register and operate a feed
+
+Use a dedicated funded testnet wallet in a private working directory. `INDEXER_URL` selects an existing local devnet when populated. On Preprod, supply `CARDANO_NETWORK=preprod`, `MNEMONIC`, and the standard provider credential in the private environment.
+
+```bash
+node /path/to/dwelt/off-chain/dist/cli.js feed-register /path/to/dwelt/off-chain/preprod-source.json native-feed.json
+node /path/to/dwelt/off-chain/dist/cli.js feed-read native-feed.json
+node /path/to/dwelt/off-chain/dist/cli.js feed-observe native-feed.json
+node /path/to/dwelt/off-chain/dist/cli.js feed-keeper native-feed.json
+```
+
+Registration initializes Settings when the source has none. Publication uses the pool reference and Settings reference, and the validator computes the next state. A keeper pays transaction fees but has no authorized price-signing role. Each feed's pending signed transaction and manifest must be kept on persistent storage for restart recovery.
+
+The default native Settings use a two-minute minimum sampling gap, a two-minute maximum validity width, a 50-basis-point movement limit per minute after warm-up, 50,000 ADA minimum quote depth, five-minute checkpoints, 36 retained checkpoints and five warm-up confirmations. The Preprod reader requests a 30-minute window, which starts after warm-up. Actual usable history takes time to accumulate from registration. An observation records the currently authenticated pool, which can retain unchanged reserves during an idle period.
+
+```bash
+node /path/to/dwelt/off-chain/dist/cli.js feed-pause native-feed.json
+node /path/to/dwelt/off-chain/dist/cli.js feed-apply-settings native-feed.json
+node /path/to/dwelt/off-chain/dist/cli.js feed-unpause native-feed.json
+```
+
+Apply the pending Settings proposal after its delay. Unpausing also requires applying the proposal.
+
+### Read from a Cardano contract
+
+```aiken
+use reader.{anchor_ok, cost_to_move, read}
+
+let reading = read(tx, feed_policy, feed_name, window_ms, max_staleness_ms, warmup)
+expect reading.depth >= required_depth
+expect anchor_ok(reported_price, reading, max_deviation_bps)
+let round_cost = cost_to_move(reading.depth, 1000)
+```
+
+The reader verifies the exact feed address and NFT, warm-up, available checkpoints and freshness across the consumer transaction. Prices use a scale of `10^12` quote atomic units per base atomic unit. Depth and cost use quote atomic units. The cost formula estimates one arbitrage round for a constant-product pool, excludes fees and assumes arbitrage restores the reference price after a push. It provides no guaranteed total attack cost.
+
+Native on-chain history starts at registration and resets after an excessive gap. The UI reconstructs averages from genuine on-chain checkpoints. It cannot reconstruct observations that were never published. The chart identifies those values as TWAP checkpoints.
+
+### Archive published native observations
+
+```bash
+CARDANO_NETWORK=preprod CARDANO_PROVIDER=koios node off-chain/scripts/backfill-feed.mjs --manifest deployments/preprod.json --state "$HOME/.local/share/dwelt/native"
+CARDANO_NETWORK=preprod CARDANO_PROVIDER=koios node off-chain/scripts/backfill-feed.mjs --manifest deployments/preprod.json --state "$HOME/.local/share/dwelt/native" --status
+CARDANO_NETWORK=preprod CARDANO_PROVIDER=koios node off-chain/scripts/backfill-feed.mjs --manifest deployments/preprod.json --state "$HOME/.local/share/dwelt/native" --export
+```
+
+The worker waits for 12 additional blocks, verifies that registration consumes the declared seed and each subsequent update consumes the previous exact feed output. It checks the feed assets, datum, block confirmation and recorded validity interval. It writes bounded history segments and an atomic cursor, then resumes after a restart. A changed checkpoint stops advancement and preserves the saved history. Export includes actual prices, pending samples, depth, usable averages and explicit reset or freshness gaps.
+
+The Compose `native` profile runs the keeper, independent monitor and native backfill worker. Place the funded keeper's private `.env` and manifest under `native/`, the provider-only environment under `monitor-demeter/`, and writable archive storage under `native-archive/`. The monitor and archive receive the manifest read-only and have no signing wallet.
+
+```bash
+docker compose --profile native up -d native native-monitor native-backfill
+```
+
+## Additional signed feed services
+
+The exchange publishers and cross-network pool reports below require an authorized Dwelt publisher for each feed. Their reports use a separate trust model from the native same-chain pool oracle. The explicit `/demo?market=direct` path opens the existing signed ADA/USD experiment. `/demo?market=pool` opens the earlier pool-plus-USD fixture configuration.
+
 
 ## Read the public ADA/USD feed
 
@@ -45,11 +120,9 @@ node off-chain/scripts/read-feed.mjs BTC/USD
 node off-chain/scripts/read-feed.mjs NIGHT/ADA
 ```
 
-The reader uses public Preprod data and needs no signing wallet. Set `DEMETER_API_KEY` to use a Preprod Demeter port for reads. Integer `price` values use the `decimals` from the catalog. BTC/USD and ETH/USD read fiat spot trades. NIGHT/ADA and USDCx/USD use signed mainnet pool observations, and the latter uses Dwelt ADA/USD to convert the pool ratio into dollars. [Publication and freshness rules](dwelt.md#additional-preprod-feeds)
+The reader uses public Preprod data and needs no signing wallet. Set `DEMETER_API_KEY` to use a Preprod Demeter port for reads. Integer `price` values use the `decimals` from the catalog. BTC/USD and ETH/USD read fiat spot trades. NIGHT/ADA and USDCx/USD use signed mainnet pool observations, and the latter uses Dwelt ADA/USD to convert the pool ratio into dollars. [Publication and freshness rules](spec/README.md#additional-preprod-feeds)
 
 ## Local development
-
-[Trade and LP](http://127.0.0.1:5173/demo) run on a local Cardano devnet with live exchange observations. Separate fixture deployments use controlled test prices for repeatable settlement tests.
 
 Install [just](https://just.systems), [Aiken v1.1.24](https://aiken-lang.org/installation-instructions), Node.js 22.12+ with npm, and [Yaci DevKit 0.12.0](https://devkit.yaci.xyz/getting-started/npm).
 
@@ -58,13 +131,37 @@ just build
 CARDANO_INIT_REQUIRE_DEVNET=1 just test
 ```
 
-For an interactive demo, start a persistent devnet in one terminal.
+For an interactive native demo, start a persistent devnet in one terminal.
 
 ```sh
 just -f devnet/Justfile dev
 ```
 
-Copy `off-chain/.env.example` to `off-chain/.env.local` and set `MNEMONIC` to a dedicated local publisher wallet. Initialization can fund an empty wallet through the local faucet. Run the publisher and create the market from its first confirmed report.
+Copy `off-chain/.env.example` to `off-chain/.env.local` and set `MNEMONIC` to a dedicated local wallet. The fixture registration funds it through the local faucet, deploys Settings and an economic constant-product test pool, and records its native feed identity.
+
+```sh
+just -f off-chain/Justfile cli feed-register fixture
+just -f off-chain/Justfile cli feed-keeper
+```
+
+Run `just frontend` in another terminal. Open `/feeds` for the oracle and `/demo` for its Trade and LP consumer.
+
+1. On **LP**, connect a funded devnet wallet and post an ADA offer.
+2. On **Trade**, connect another funded wallet. Choose long or short, enter ADA margin, and select leverage or enter a native-token size. The ticket calculates exposure from the fresh Dwelt TWAP and matches an LP reserve covering its entry value.
+3. Open a position after warm-up and history collection. Its entry is computed against the pinned feed. The native consumer supports adding margin and closing against a fresh TWAP. Settlement bounds profit by the LP reserve and loss by the trader's margin.
+
+The native ticket offers leverage presets through 10× and manual size entry. These controls calculate exposure. The native contract's economic bound is its funded LP reserve. Each position consumes one LP offer.
+
+```sh
+just -f off-chain/Justfile cli feed-read
+just -f off-chain/Justfile cli feed-swap native-feed.json ada 250000000
+```
+
+The test pool applies a 0.3% swap fee and preserves its constant-product invariant. The devnet integration test executes a spike and reversal, a sustained move, an authorized off-anchor report, Settings pause/resume, and native perp entry/settlement. It verifies warm and stale prices are refused. On-chain checkpoints and the archive record prices only after actual observations are published.
+
+### Signed ADA/USD experiment
+
+The separate exchange-publisher demonstration uses the explicit `/demo?market=direct` URL. Its source observations and authorization are specified in [the signed feed rules](spec/README.md#direct-adausd-market).
 
 ```sh
 just -f off-chain/Justfile cli ada-init
@@ -72,23 +169,7 @@ just -f off-chain/Justfile cli deploy-ada
 just -f off-chain/Justfile cli ada-keeper
 ```
 
-Run `just frontend` in a third terminal and open `/demo` at the printed URL. `ada-quote` reads the exchanges without a wallet, `ada-publish` publishes once and `ada-status` reads the current on-chain report. The keeper needs two agreeing trades within the 120-second age limit.
-
-1. On **LP**, connect a funded devnet wallet and post an ADA offer.
-2. On **Trade**, connect a second funded wallet. Choose long or short, enter ADA margin, and select leverage. For example, 5 ADA of margin at 10× opens a 50 ADA position and requires an LP offer of at least 50 ADA. Review the estimated entry and liquidation prices before signing. Traders can add margin or close. Anyone can submit a liquidation if equity reaches maintenance.
-3. On **Trade**, the step chart shows when each Dwelt mark became usable on Cardano. A step starts when the report is confirmed and ends at replacement or expiry. If a report expires before the next confirmation, the line breaks. Switch to candles to see the first, highest, lowest and last marks that were usable at confirmation in each 5-minute, 15-minute or hourly interval. If the current report expires, the ticket keeps its last known mark visible and waits for a fresh report. Use `ada-status` to inspect the trades underlying that mark.
-
-Each position uses one LP reserve. The local defaults are 10× maximum leverage, 5% maintenance and a 15-minute outage delay. Stale prices block opening, ordinary settlement and liquidation. Traders can still add margin. After an extended, provable outage either participant can recover posted collateral, forfeiting unrealized P&L. Shared LP liquidity and funding payments are outside the current market.
-
-Read the active deployment without a signing wallet.
-
-```sh
-just -f off-chain/Justfile cli status
-just -f off-chain/Justfile cli list
-just -f off-chain/Justfile cli price-proof
-```
-
-For direct ADA/USD, `price-proof` prints the exact Dwelt report output, price scale, validity interval and venue evidence for a transaction. Keep `off-chain/ada-publisher.json` and `off-chain/ada-market.json` with the operator configuration. Earlier pool and fixture markets use `off-chain/deployment.json`. Open them through `/demo?market=pool` or use the `pool` CLI prefix, for example `cli pool list`. Their fixture commands are `deploy-fixture` and `fixture-keeper`.
+Its `ada-quote` command reads exchanges, `ada-publish` publishes once and `ada-status` reads the on-chain report. `price-proof` returns that report's output, validity interval and venue evidence. Keep `ada-publisher.json` and `ada-market.json` with the operator configuration. Earlier composite pool and fixture markets use `deployment.json`, the `pool` CLI prefix and `/demo?market=pool`.
 
 ## Publish Dwelt's USD reference
 
@@ -103,7 +184,7 @@ just -f off-chain/Justfile cli usd-status
 
 Build the blueprint and use a dedicated, funded publisher wallet with a separate ADA collateral output for transactions. The CLI locks 4 ADA in the publisher state and saves its identity to `off-chain/usd-publisher.json`. Keep that file with the operator configuration. The root `.env` supplies the local devnet endpoint. Public networks use the selected `CARDANO_NETWORK` and a configured chain provider when the local endpoint is blank.
 
-The publisher reports the redemption-based USD value of the exact mainnet USDCx asset. The fixture market continues to use its simulated token. A USD perp that uses this publisher must pin its reported oracle identity and an eligible ADA/USDCx pool on the same network. [Publisher specification](dwelt.md#dwelt-usd-publisher)
+The publisher reports the redemption-based USD value of the exact mainnet USDCx asset. The fixture market continues to use its simulated token. A USD perp that uses this publisher must pin its reported oracle identity and an eligible ADA/USDCx pool on the same network. [Publisher specification](spec/README.md#dwelt-usd-publisher)
 
 ## Operate the ADA/USD feed on Preprod
 
@@ -177,7 +258,7 @@ Keep one writer and one state directory per feed. The `*-publisher.json` file pi
 
 ## Pool-derived feeds on Preprod
 
-Run `just -f off-chain/Justfile cli inspect-preprod` for a read-only check of the public Minswap tADA/tUSDM pool and the historical Charli3 ADA/USD reference. It works without a wallet, deployment or provider key. The date and expiry belong to the reported observation. [Public source checks](dwelt.md#preprod-ada-price-sources)
+Run `just -f off-chain/Justfile cli inspect-preprod` for a read-only check of the public Minswap tADA/tUSDM pool and the historical Charli3 ADA/USD reference. It works without a wallet, deployment or provider key. The date and expiry belong to the reported observation. [Public source checks](spec/README.md#preprod-ada-price-sources)
 
 The pool-derived setup requires an active pool and a verified conversion report for the exact quote token. The existing Preprod tUSDM pool and the historical Charli3 report do not satisfy those requirements together.
 
