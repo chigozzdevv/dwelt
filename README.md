@@ -193,6 +193,6 @@ CARDANO_NETWORK=preprod just frontend
 
 - `on-chain/` builds the Aiken validators into the generated `blueprint/plutus.json`.
 - `off-chain/src/` contains the CLI, oracle, market transaction builders and tests.
-- `off-chain/client/` contains the React demo, chart and CIP-30 wallet integration.
+- `off-chain/client/` contains the landing page at `/` and the React demo at `/demo`, with its chart and CIP-30 wallet integration.
 - `devnet/` runs Yaci and publishes its connection values to the root `.env`.
 - [Protocol specification](dwelt.md)

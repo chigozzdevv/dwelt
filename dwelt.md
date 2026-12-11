@@ -65,7 +65,7 @@ Initialization consumes the owner's seed and creates one `FX` token in a script 
 | on-chain | Aiken feed, pool fixture, and perp validators with unit tests |
 | blueprint | Generated CIP-57 script and parameter definitions |
 | off-chain | Mesh transaction builders, deployment and keeper commands, and devnet lifecycle tests |
-| off-chain/client | The /demo app with Trade and LP views and CIP-30 wallet signing |
+| off-chain/client | The landing page at / and the /demo app with Trade and LP views and CIP-30 wallet signing |
 | devnet | Yaci lifecycle and indexer endpoints written to the shared .env |
 
 The pool-derived ADA/USD chart uses composite marks observed during the current browser session. Its candles require observations of both legs. Legacy token/ADA charts use the feed's checkpoints. The browser reads chain data through the demo server, which keeps provider credentials server-side. Wallets sign locally. The chain stores market state.
