@@ -76,7 +76,7 @@ function DirectOraclePage({ reading, marks, view, network, enabled }: {
       </table></div> : feed && <div className="empty-panel">Venue evidence {feed.evidenceStatus === "invalid" ? "could not be verified" : "unavailable"}</div>}
     </section>
     <CardanoComparison />
-    <PriceChart reading={reading} pair={view.pair} baseDecimals={6} windowMs={view.windowMs} observedMarks={marks} />
+    <PriceChart direct reading={reading} pair={view.pair} baseDecimals={6} windowMs={view.windowMs} observedMarks={marks} />
   </main>;
 }
 

@@ -8,7 +8,7 @@ Dwelt reads executed fiat ADA/USD trades from Coinbase, Bitstamp and Kraken. At 
 
 The publisher's one-shot `AD` token identifies the authenticated report. Updates preserve the token and ADA deposit, require a strictly newer original observation, and have transaction validity bounded by the report's freshness. The market pins the reference output's exact script and token, checks that the report covers the entire trading transaction, and converts microdollars to its 12-decimal settlement scale. Its effective expiry is the earlier of the publisher's expiry and the market's maximum observation age. The existing size, leverage, maintenance and ADA settlement rules apply. After a provable outage, either participant can refund posted collateral using the canonical expired report. The Cardano comparison is informational and displays its own denomination, timestamp and output reference.
 
-The UI loads recent chart points from confirmed publications of the pinned `AD` token and tracks subsequent reports. Each point uses the original source time. The earlier pool-derived deployments retain their original script addresses and can be accessed with `/demo?market=pool`.
+The Trade and Oracle charts load confirmed publications of the pinned `AD` token and track subsequent reports. Five-minute candles group marks by their original source timestamps. The open and close are the first and last reported marks in the interval. The high and low are the extremes among those reports. The chart shows the report count for each candle and leaves intervals without reports empty. The earlier pool-derived deployments retain their original script addresses and can be accessed with `/demo?market=pool`.
 
 In the 24 hours ending December 11, 2026 at 02:50 WAT, both Coinbase and Bitstamp recorded a trade in 1,153 of 1,440 minutes, and both had traded in at least one of the two preceding completed minutes at 1,349 of 1,439 minute boundaries. With Kraken included over its available 719 closed minutes, at least two venues had trades in 680 minutes. These are historical market-activity measurements. Publisher uptime depends on delivery, exact trade agreement, and on-chain confirmation. [Coinbase candles](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles) · [Bitstamp API](https://www.bitstamp.net/api/) · [Kraken OHLC](https://docs.kraken.com/api-reference/market-data/get-ohlc-data)
 
@@ -55,7 +55,7 @@ Initialization consumes the owner's seed and creates one `FX` token in a script 
 | off-chain/client | The /demo app with Trade, LP, and Oracle views and CIP-30 wallet signing |
 | devnet | Yaci lifecycle and indexer endpoints written to the shared .env |
 
-The ADA/USD chart uses composite marks observed during the current browser session. Its candles require observations of both legs. Legacy token/ADA charts use the feed's checkpoints. The browser reads chain data through the demo server, which keeps provider credentials server-side. Wallets sign locally. The chain stores market state.
+The pool-derived ADA/USD chart uses composite marks observed during the current browser session. Its candles require observations of both legs. Legacy token/ADA charts use the feed's checkpoints. The browser reads chain data through the demo server, which keeps provider credentials server-side. Wallets sign locally. The chain stores market state.
 
 ## Testnet proof
 

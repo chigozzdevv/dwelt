@@ -68,7 +68,7 @@ function Trade({ data, view, owner, busy, enabled, now, run, openWallet }: {
           <Metric label={view.direct ? "Report observed" : "Pool observed"}>{observed == null ? "—" : relativeTime(observed, now)}</Metric>
         </div>
       </div>
-      <PriceChart key={view.pair} reading={reading} pair={view.pair} baseDecimals={view.decimals} windowMs={view.windowMs} observedMarks={usd ? data.marks : undefined} />
+      <PriceChart key={view.pair} reading={reading} pair={view.pair} direct={view.direct} baseDecimals={view.decimals} windowMs={view.windowMs} observedMarks={usd ? data.marks : undefined} />
     </section>
 
     <TradeTicket key={view.pair} view={view} offers={offers} mark={mark} owner={owner} busy={busy} enabled={enabled} run={run} openWallet={openWallet} />
@@ -124,7 +124,7 @@ function App() {
   const [refresh, refreshMarket] = useState(0);
   const [now, setNow] = useState(Date.now);
   const submitting = useRef(false);
-  const history = useRef<{ market: string; marks: MarkPoint[] }>({ market: "", marks: [] });
+  const history = useRef({ market: "", marks: [] as MarkPoint[], loaded: false });
 
   useEffect(() => {
     const handlePage = () => setPage(currentPage());
@@ -153,21 +153,41 @@ function App() {
   }, [session]);
 
   useEffect(() => {
+    if (!connection) return;
+    const { market } = connection;
+    const key = `${connection.network}/${market.address}`;
+    if (history.current.market !== key) history.current = { market: key, marks: [], loaded: false };
+    const archive = history.current;
+    const oracle = market.oracle;
+    if (!(oracle instanceof DirectOracle) || archive.loaded) return;
+
+    const controller = new AbortController();
+    let timer: number;
+    let retryMs = 8_000;
+    function append(published: MarkPoint[]) {
+      const byTime = new Map(archive.marks.map(point => [point.at, point]));
+      for (const point of published) byTime.set(point.at, point);
+      if (byTime.size === archive.marks.length) return;
+      archive.marks = [...byTime.values()].sort((a, b) => Number(a.at - b.at)).slice(-1440);
+      setData(data => ({ ...data, marks: archive.marks }));
+    }
+    async function load(oracle: DirectOracle) {
+      const points = await oracle.history(append, controller.signal).catch(() => []);
+      if (controller.signal.aborted) return;
+      if (points.length) { archive.loaded = true; return; }
+      timer = window.setTimeout(() => void load(oracle), retryMs);
+      retryMs = Math.min(retryMs * 2, 60_000);
+    }
+    void load(oracle);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [connection]);
+
+  useEffect(() => {
     if (!connection) { setData(emptyMarket); return; }
     let active = true;
     let timer: number;
     const market = connection.market;
-    const marketKey = `${connection.network}/${market.address}`;
-    if (history.current.market !== marketKey) history.current = { market: marketKey, marks: [] };
     const view = marketView(market.deployment);
-    if (market.oracle instanceof DirectOracle && history.current.marks.length < 2) {
-      void market.oracle.history().then((published) => {
-        if (!active || history.current.market !== marketKey) return;
-        const byTime = new Map([...published, ...history.current.marks].map((point) => [point.at, point]));
-        history.current.marks = [...byTime.values()].sort((a, b) => Number(a.at - b.at));
-        setData((data) => ({ ...data, marks: history.current.marks }));
-      }).catch(() => undefined);
-    }
     async function poll() {
       const state = await Promise.allSettled([market.readPrice(), market.listOffers(), market.listPositions()]);
       if (!active) return;
