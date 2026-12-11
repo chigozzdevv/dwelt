@@ -51,6 +51,18 @@ it("keeps address lookup errors distinct from an empty address", async () => {
   expect(request).toHaveBeenCalledWith("address_info", { _addresses: ["addr_test"] });
 });
 
+it("restricts the optional TLS transport to the official Koios Preprod hostname", async () => {
+  vi.stubEnv("DWELT_CHAIN_DOH", "1");
+  const provider = new KoiosPreprodProvider();
+  const { defaults } = Object.getOwnPropertyDescriptor(provider, "_axiosInstance")!.value;
+  expect(defaults.maxRedirects).toBe(0);
+  expect(defaults.httpsAgent.options.rejectUnauthorized).toBe(true);
+  const rejected = await new Promise<NodeJS.ErrnoException>(resolve => {
+    defaults.httpsAgent.options.lookup("example.com", { family: 4 }, resolve);
+  });
+  expect(rejected.code).toBe("ENOTFOUND");
+});
+
 it("allows explicit Koios access on Preprod with a blank local indexer", () => {
   vi.stubEnv("INDEXER_URL", "");
   vi.stubEnv("CARDANO_PROVIDER", "koios");

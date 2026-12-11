@@ -1,6 +1,9 @@
+import { Agent } from "node:https";
 import { core, KoiosProvider, type PlutusScript, type UTxO } from "@meshsdk/core";
+import { publisherDnsLookup } from "./venue-fetch.js";
 
 const REQUEST_TIMEOUT_MS = 8_000;
+const KOIOS_HOST = "preprod.koios.rest";
 
 type AddressOutput = {
   tx_hash: string;
@@ -46,6 +49,20 @@ export class KoiosPreprodProvider extends KoiosProvider {
       throw new Error("This Mesh version cannot configure Koios request deadlines.");
     }
     transport.defaults.timeout = REQUEST_TIMEOUT_MS;
+    if (process.env.DWELT_CHAIN_DOH === "1") {
+      const lookup = publisherDnsLookup();
+      transport.defaults.httpsAgent = new Agent({
+        keepAlive: true, rejectUnauthorized: true,
+        lookup(hostname, options, callback) {
+          if (hostname !== KOIOS_HOST) {
+            callback(Object.assign(new Error("DNS over HTTPS is only available for Koios Preprod."), { code: "ENOTFOUND" }), "");
+            return;
+          }
+          lookup(hostname, options, callback);
+        },
+      });
+      transport.defaults.maxRedirects = 0;
+    }
     transport.interceptors.request.use((request: { signal?: AbortSignal }) => {
       request.signal ??= AbortSignal.timeout(REQUEST_TIMEOUT_MS);
       return request;
@@ -72,7 +89,7 @@ export class KoiosPreprodProvider extends KoiosProvider {
       return { slot: tip.abs_slot, time: tip.block_time };
     }
 
-    const url = new URL(path, "https://preprod.koios.rest/");
+    const url = new URL(path, `https://${KOIOS_HOST}/`);
     const asset = /^\/assets\/([0-9a-f]{56})([0-9a-f]{0,64})\/transactions$/.exec(url.pathname);
     if (!asset) return super.get(path);
 

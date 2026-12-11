@@ -7,7 +7,10 @@ const RESOLVER = "https://dns.google/resolve";
 const RESOLVER_ADDRESSES = ["8.8.8.8", "8.8.4.4"].map(address => ({ address, family: 4 }));
 const RESOLVER_TIMEOUT_MS = 2_500;
 const MAX_TTL_SECONDS = 300;
-type FetchDispatcher = NonNullable<RequestInit["dispatcher"]>;
+
+function fetchWithAgent(input: Parameters<typeof fetch>[0], init: RequestInit | undefined, dispatcher: Agent) {
+  return fetch(input, { ...init, dispatcher } as unknown as RequestInit);
+}
 
 function addressLookup(resolve: (hostname: string) => Promise<LookupAddress[]>): LookupFunction {
   return (hostname, options, callback) => {
@@ -64,22 +67,29 @@ export function createVenueLookup(request: typeof fetch, now = Date.now): Lookup
   });
 }
 
+let dnsLookup: LookupFunction | undefined;
+
+export function publisherDnsLookup(): LookupFunction {
+  if (dnsLookup) return dnsLookup;
+
+  const resolver = new Agent({ connect: {
+    rejectUnauthorized: true,
+    lookup: addressLookup(async hostname => hostname === "dns.google" ? RESOLVER_ADDRESSES : []),
+  }, autoSelectFamily: true });
+  dnsLookup = createVenueLookup((input, init) => fetchWithAgent(input, init, resolver));
+  return dnsLookup;
+}
+
 let exchangeTransport: typeof fetch | undefined;
 
 export function publisherExchangeFetch(): typeof fetch | undefined {
   if (process.env.DWELT_EXCHANGE_DOH !== "1") return undefined;
   if (exchangeTransport) return exchangeTransport;
 
-  const resolver = new Agent({ connect: {
-    rejectUnauthorized: true,
-    lookup: addressLookup(async hostname => hostname === "dns.google" ? RESOLVER_ADDRESSES : []),
-  }, autoSelectFamily: true });
   const exchange = new Agent({
     connect: {
       rejectUnauthorized: true,
-      lookup: createVenueLookup((input, init) => {
-        return fetch(input, { ...init, dispatcher: resolver as unknown as FetchDispatcher });
-      }),
+      lookup: publisherDnsLookup(),
     },
     autoSelectFamily: true,
     keepAliveTimeout: 5_000,
@@ -88,7 +98,7 @@ export function publisherExchangeFetch(): typeof fetch | undefined {
   exchangeTransport = async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
     if (!isTradeSourceUrl(url)) throw new TypeError("DNS over HTTPS is only available for configured price venues.");
-    return fetch(input, { ...init, redirect: "error", dispatcher: exchange as unknown as FetchDispatcher });
+    return fetchWithAgent(input, { ...init, redirect: "error" }, exchange);
   };
   return exchangeTransport;
 }
