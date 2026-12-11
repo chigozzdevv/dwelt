@@ -274,9 +274,8 @@ export class NativeFeedArchive {
     let count = 0;
     let last: PublishedState | undefined;
     for (let index = 1; index <= cursor.segmentCount; index++) {
-      const segment = await readJson<Segment>(join(this.directory, segmentName(index)));
-      if (!segment || segment.index !== index || segment.previousHash !== (last?.block.hash ?? null) ||
-          !Array.isArray(segment.states) || segment.states.length < 1 || segment.states.length > BATCH) {
+      const segment = await this.segment(index);
+      if (segment.previousHash !== (last?.block.hash ?? null)) {
         throw new Error(`Missing or inconsistent native archive segment ${index}.`);
       }
       for (const state of segment.states) {
@@ -292,6 +291,48 @@ export class NativeFeedArchive {
         (last?.output ?? null) !== (cursor.latest?.output ?? null)) {
       throw new Error("The native archive segments do not match their cursor.");
     }
+  }
+
+  async tail(maxPoints: number, cursor: Cursor): Promise<PublishedState[]> {
+    if (!Number.isSafeInteger(maxPoints) || maxPoints < 0) throw new RangeError("Invalid native archive tail length.");
+    const limit = Math.min(maxPoints, cursor.stateCount);
+    const result: PublishedState[] = [];
+    let expectedHash = cursor.checkpoint?.hash ?? null;
+    let newer: PublishedState | undefined;
+    let visited = 0;
+    for (let index = cursor.segmentCount; index > 0 && result.length < limit; index--) {
+      const segment = await this.segment(index);
+      const last = segment.states[segment.states.length - 1];
+      if (last.block.hash !== expectedHash || (!newer &&
+          (last.output !== cursor.latest?.output || last.block.height !== cursor.checkpoint?.height))) {
+        throw new Error(`Missing or inconsistent native archive segment ${index}.`);
+      }
+      for (let position = segment.states.length - 1; position >= 0; position--) {
+        const state = segment.states[position];
+        if (newer && (newer.previousOutput !== state.output || newer.block.height <= state.block.height)) {
+          throw new Error(`The native states in segment ${index} are out of order.`);
+        }
+        if (result.length < limit) result.push(state);
+        newer = state;
+        visited++;
+      }
+      expectedHash = segment.previousHash;
+      if (index === 1 ? expectedHash !== null || newer?.previousOutput !== null || visited !== cursor.stateCount
+        : expectedHash === null || !HASH.test(expectedHash) || visited + index - 1 > cursor.stateCount) {
+        throw new Error("The native archive segments do not match their cursor.");
+      }
+    }
+    if (result.length !== limit) throw new Error("The native archive segments do not match their cursor.");
+    return result.reverse();
+  }
+
+  private async segment(index: number): Promise<Segment> {
+    const segment = await readJson<Segment>(join(this.directory, segmentName(index)));
+    if (!segment || segment.index !== index || !Array.isArray(segment.states) ||
+        segment.states.length < 1 || segment.states.length > BATCH) {
+      throw new Error(`Missing or inconsistent native archive segment ${index}.`);
+    }
+    return segment;
   }
 
   // The worker holds an exclusive lock for this directory.

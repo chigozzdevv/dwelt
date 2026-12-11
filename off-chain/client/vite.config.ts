@@ -6,14 +6,18 @@ import { defineConfig, type Connect } from "vite";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
 import { dweltHistoryCache } from "../src/chart-history.js";
 import { resolveDevnetNetwork } from "../src/ledger.js";
+import { nativeChartCache } from "../src/native-chart.js";
+import { nativeHistoryIdentity, nativeHistoryProvider } from "../src/native-history.js";
 import { createProvider, loadActiveDeployment, loadDeployment, publicProvider } from "../src/node.js";
-import { DweltOracle, isDirectMarket } from "../src/oracle.js";
+import { DweltOracle, isDirectMarket, type NativeFeedDeployment } from "../src/oracle.js";
 
 const root = new URL("./", import.meta.url);
 const chainPrefix = "/api/demo/chain/";
 const historyPath = "/api/demo/dwelt-history";
+const nativeHistoryPath = "/api/demo/native-history";
 const deploymentFolder = fileURLToPath(new URL("../", root));
 let chartHistory: { identity: string; read: ReturnType<typeof dweltHistoryCache> } | undefined;
+let nativeChartHistory: { identity: string; ready: Promise<ReturnType<typeof nativeChartCache>> } | undefined;
 
 function readFile(path: string): string {
   try {
@@ -40,13 +44,14 @@ function json(res: ServerResponse, status: number, data: unknown) {
   res.end(JSON.stringify(data, (_key, value) => typeof value === "bigint" ? value.toString() : value));
 }
 
-function nativeDeployment(network: string) {
+function nativeDeployment(network: string): NativeFeedDeployment | null {
   const paths = ["../native-feed.json", "../../deployments/preprod.json"];
   for (const path of paths) {
     const deployment = loadDeployment(fileURLToPath(new URL(path, root)));
-    if (deployment && !isDirectMarket(deployment) &&
-        "feedVersion" in deployment && deployment.feedVersion === "native" &&
-        "network" in deployment && deployment.network === network) return deployment;
+    if (deployment && !isDirectMarket(deployment) && !deployment.usd &&
+        deployment.feedVersion === "native" && deployment.network === network) {
+      return { ...deployment, feedVersion: "native", network };
+    }
   }
   return null;
 }
@@ -69,7 +74,7 @@ const chainWrite = /^(?:tx\/submit|utils\/txs\/evaluate(?:\/utxos)?)$/;
 const demoApi: Connect.NextHandleFunction = (req, res, next) => {
   const path = new URL(req.url ?? "/", "http://localhost");
   if (path.pathname !== "/api/feeds" && path.pathname !== "/api/demo/config" && path.pathname !== historyPath &&
-      !path.pathname.startsWith(chainPrefix)) return next();
+      path.pathname !== nativeHistoryPath && !path.pathname.startsWith(chainPrefix)) return next();
 
   void (async () => {
     const active = connection();
@@ -89,6 +94,41 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
         identity: { address: oracle.address, policyId: oracle.policyId, tokenName: deployment.feedName },
         reading: await oracle.read(),
       });
+    }
+    if (path.pathname === nativeHistoryPath) {
+      if (req.method !== "GET") {
+        res.setHeader("Allow", "GET");
+        return json(res, 405, { message: "Use GET for native feed history." });
+      }
+      if (path.search) return json(res, 400, { message: "Native history uses the active native market." });
+      const deployment = nativeDeployment(active.network);
+      if (!deployment || (!active.url && active.network !== "preprod")) {
+        return json(res, 503, { message: "The active native feed history is unavailable." });
+      }
+      const config = active.url ? { kind: active.kind, url: active.url, projectId: active.key }
+        : { kind: "koios" as const };
+      const cacheKey = JSON.stringify([config, deployment]);
+      if (nativeChartHistory?.identity !== cacheKey) {
+        const previous = nativeChartHistory;
+        if (previous) void previous.ready.then(cache => cache.close(), () => {});
+        const ready = (async () => {
+          const provider = createProvider(config);
+          const transport = Object.getOwnPropertyDescriptor(provider, "_axiosInstance")?.value;
+          if (transport?.defaults) transport.defaults.timeout = 8_000;
+          const network = active.network === "devnet" ? await resolveDevnetNetwork(provider) : active.network;
+          const identity = nativeHistoryIdentity({ network, provider }, deployment);
+          const spacingMs = config.kind === "blockfrost" ? 100 : undefined;
+          return nativeChartCache(identity, nativeHistoryProvider(provider, config.kind, identity, spacingMs));
+        })();
+        nativeChartHistory = { identity: cacheKey, ready };
+      }
+      const entry = nativeChartHistory;
+      try {
+        return json(res, 200, (await entry.ready).read());
+      } catch {
+        if (nativeChartHistory === entry) nativeChartHistory = undefined;
+        return json(res, 503, { message: "The active native feed history could not be initialized." });
+      }
     }
     if (path.pathname === historyPath) {
       if (req.method !== "GET") {

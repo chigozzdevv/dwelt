@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mConStr0, serializeData, type UTxO } from "@meshsdk/core";
@@ -73,6 +73,34 @@ it("waits for finality and resumes from its verified cursor without fabricating 
   expect(history.map(entry => entry.transaction)).toEqual([hex(100), hex(101)]);
   expect(history[1].previousOutput).toBe(history[0].output);
   expect(chain.source.outputs.mock.calls).toEqual([[hex(100)], [hex(101)]]);
+}));
+
+it("reads the ordered tail across variable segment sizes without opening older segments", () => withArchive(async (archive, directory) => {
+  const chain = ledger([100, 101, 102, 103, 104], 113);
+  await archive.sync(chain.source);
+  chain.setTip(115);
+  await archive.sync(chain.source);
+  chain.setTip(116);
+  await archive.sync(chain.source);
+  const cursor = await archive.status();
+  expect((await archive.tail(20, cursor)).map(state => state.transaction)).toEqual([100, 101, 102, 103, 104].map(hex));
+  await rm(join(directory, "native-states-00000001.json"));
+  expect((await archive.tail(2, cursor)).map(state => state.transaction)).toEqual([103, 104].map(hex));
+  await expect(archive.tail(4, cursor)).rejects.toThrow(/missing or inconsistent native archive segment 1/i);
+}));
+
+it("checks the cursor and links between the segments included in the tail", () => withArchive(async (archive, directory) => {
+  const chain = ledger([100, 101], 112);
+  await archive.sync(chain.source);
+  chain.setTip(113);
+  await archive.sync(chain.source);
+  const cursor = await archive.status();
+  const latestPath = join(directory, "native-states-00000002.json");
+  const latest = JSON.parse(await readFile(latestPath, "utf8"));
+  latest.previousHash = hex(99);
+  await writeFile(latestPath, JSON.stringify(latest));
+  await expect(archive.tail(2, cursor)).rejects.toThrow(/missing or inconsistent native archive segment 1/i);
+  await expect(archive.tail(1, { ...cursor, checkpoint: block(99) })).rejects.toThrow(/missing or inconsistent native archive segment 2/i);
 }));
 
 it("refuses a foreign or corrupt output without advancing the durable cursor", () => withArchive(async (archive) => {
