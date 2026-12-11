@@ -119,7 +119,7 @@ If the host's DNS resolver cannot reach the exchange domains, set `DWELT_EXCHANG
 
 ### Keep the publisher running
 
-Build the container from the compiled off-chain package and deploy [the Compose configuration](off-chain/compose.yaml) alongside private `state/` and `monitor/` directories writable by container UID 1000. The keeper's `state/` directory holds its private `.env` and publisher identity. Start the services with `docker compose up -d`. The monitor has its own volume and uses a read-only chain connection without access to the signing key.
+Build the container from the compiled off-chain package and deploy [the Compose configuration](off-chain/compose.yaml) alongside private `state/` and `monitor/` directories writable by container UID 1000. The keeper's `state/` directory holds its private `.env` and publisher identity. Start these services with `docker compose up -d keeper monitor`. The monitor has its own volume and uses a read-only chain connection without access to the signing key.
 
 ```sh
 docker build -t dwelt-offchain:preprod off-chain
@@ -128,6 +128,19 @@ docker compose exec monitor node /app/scripts/monitor-ada.mjs --summary --state 
 ```
 
 The monitor records freshness, unobserved time, chain-provider failures and source-to-confirmation delay. To send alerts on state changes, set `DWELT_MONITOR_WEBHOOK_URL` to an approved HTTPS endpoint in the Compose environment. For an independent datum-capable backup, provision and verify a Preprod provider port first. A configured Demeter port can read or publish through the same feed identity. For the keeper, remove `CARDANO_PROVIDER=koios` and set `DEMETER_API_KEY` to that port's key in its private environment before restarting it. `DWELT_CHAIN_DOH=1` enables the scoped DNS-over-HTTPS route for Koios when the host resolver fails.
+
+### Archive confirmed reports
+
+Create a private `backfill/` directory writable by container UID 1000 alongside `state/` and `monitor/`. The `backfill` Compose service reads public Preprod data independently of the signer. It starts at Dwelt's first report, saves verified publications to its mounted directory, and resumes from the saved position after a restart.
+
+```sh
+docker compose up -d --no-deps backfill
+docker compose logs --tail=20 backfill
+docker compose exec -T backfill node /app/scripts/backfill-ada.mjs --state /archive --status
+docker compose exec -T backfill node /app/scripts/backfill-ada.mjs --state /archive --export > dwelt-ada-preprod.json
+```
+
+The archive waits for 12 additional blocks before recording a report and rechecks its last saved block before adding more. A mismatch stops advancement and appears in the worker logs for investigation. The live reader can show recent reports before the archive reaches them. Keep the archive directory on persistent storage. The exchange candle export stays separate from confirmed Dwelt reports.
 
 ## Pool-derived feeds on Preprod
 

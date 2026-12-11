@@ -35,3 +35,14 @@ services:
       - ./monitor:/monitor
     cpus: 0.25
     mem_limit: 256m
+
+  backfill:
+    <<: *runtime
+    command: [node, /app/scripts/backfill-ada.mjs, --state, /archive]
+    environment:
+      KOIOS_API_TOKEN: ${KOIOS_API_TOKEN:-}
+      DWELT_CHAIN_DOH: ${DWELT_CHAIN_DOH:-}
+    volumes:
+      - ./backfill:/archive
+    cpus: 0.25
+    mem_limit: 256m
