@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { LENDING_RISK, quoteWithdrawal } from "../src/lending.js";
-import { enableWallet, explorer, markText, relativeTime, sameWalletAccount, shorten, units, wallets, type DemoNetwork, type Session } from "./market";
+import { explorer, markText, relativeTime, shorten, units, type DemoNetwork } from "./market";
+import { enableWallet, sameWalletAccount, wallets, type Session } from "./wallet";
 import { adaText, message, ratio, useLending, type LendingView, type Submit, type TicketProps } from "./lending-market";
 import { BorrowTicket, SupplyTicket } from "./lending-ticket";
 import { LoanList } from "./loan-list";
@@ -16,37 +17,51 @@ function currentPage(): Page {
   return hash === "borrow" ? "borrow" : hash === "supply" || hash === "lp" ? "supply" : "markets";
 }
 
-function WalletMenu({ session, shown, show, onConnect, onDisconnect }: {
-  session: Session | null; shown: boolean; show: (open: boolean) => void; onConnect: (name: string) => void; onDisconnect: () => void;
+function WalletMenu({ session, shown, show, onConnect, onDisconnect, connecting }: {
+  session: Session | null; shown: boolean; show: (open: boolean) => void;
+  onConnect: (name: string) => void; onDisconnect: () => void; connecting: boolean;
 }) {
-  const trigger = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (shown) list.current?.focus(); }, [shown]);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (shown) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [shown]);
   const available = shown ? wallets() : [];
-  return <div className="wallet-menu">
-    <button ref={trigger} className="wallet-button" type="button" aria-controls="wallet-options" aria-expanded={shown} onClick={() => show(!shown)}>
-      <span className="wallet-icon" aria-hidden="true">◫</span>{session ? shorten(session.address) : "Connect wallet"}
+  return <>
+    <button className="wallet-button" type="button" aria-haspopup="dialog" disabled={connecting} onClick={() => show(true)}>
+      <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7">
+        <path d="M19 8V4L5 6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16V8H5a2 2 0 0 1-2-1" />
+        <path d="M21 12h-5a2 2 0 0 0 0 4h5" />
+      </svg>
+      {connecting ? "Connecting…" : session ? shorten(session.address) : "Connect wallet"}
     </button>
-    {shown && <div id="wallet-options" className="wallet-list" ref={list} tabIndex={-1} aria-label="Wallet options" role="region" onKeyDown={(event) => {
-      if (event.key === "Escape") { show(false); trigger.current?.focus(); }
-    }}>
-      {session ? <button type="button" onClick={() => { onDisconnect(); show(false); }}>Disconnect wallet</button>
-        : available.length ? available.map((option) => <button key={option.id} type="button" onClick={() => { onConnect(option.id); show(false); }}>
-          {option.icon && <img src={option.icon} alt="" />}{option.name}</button>)
-          : <p>No Cardano wallet detected.</p>}
-    </div>}
-  </div>;
+    <dialog ref={dialog} className="wallet-list" aria-labelledby="wallet-title" onCancel={() => show(false)}
+      onClick={event => { if (event.target === dialog.current) show(false); }}>
+      <div>
+        <div className="section-heading"><h2 id="wallet-title">{session ? "Wallet" : "Connect wallet"}</h2>
+          <button type="button" className="close-wallet" aria-label="Close wallet options" onClick={() => show(false)}>×</button>
+        </div>
+        {session ? <button type="button" onClick={() => { onDisconnect(); show(false); }}>Disconnect wallet</button>
+          : available.length ? available.map(option => <button key={option.id} type="button" onClick={() => {
+            show(false);
+            onConnect(option.id);
+          }}>{option.icon && <img src={option.icon} alt="" />}{option.name}</button>)
+            : <p>No Cardano wallet detected.</p>}
+      </div>
+    </dialog>
+  </>;
 }
 
 function FeedDetails({ view }: { view: LendingView }) {
-  const status = view.status;
-  const state = status === "live" ? "Live" : status === "warming" ? "Warming up" : status === "thin" ? "Low liquidity"
-    : status ? status[0].toUpperCase() + status.slice(1) : !view.config && !view.error ? "Loading" : "Unavailable";
+  const { reading, status } = view;
+  const amount = reading?.twap ?? reading?.price;
+  const basis = status === "live" ? "TWAP" : reading?.twap != null ? "Last verified TWAP" : "Last confirmed price";
   return <section className="panel feed-summary">
-    <div className="section-heading"><h2>Collateral oracle</h2><span className={status === "live" ? "feed-state live-state" : "feed-state"}>{state}</span></div>
-    <div className="feed-quote"><strong>{view.reading?.twap != null ? markText(view.reading.twap, view.decimals) : "—"}</strong><span>ADA / {view.token}</span></div>
+    <div className="section-heading"><h2>Collateral oracle</h2><span className={status === "live" ? "feed-state live-state" : "feed-state"}>{view.statusLabel}</span></div>
+    <div className="feed-quote" aria-busy={status === "loading"}><strong>{markText(amount, view.decimals, view.feed?.quoteDecimals)}</strong><span>ADA / {view.token}{reading && ` · ${basis}`}</span></div>
     <div className="detail-rows"><Metric label="Price window">{view.feed ? `${view.feed.windowMs / 60_000} min TWAP` : "—"}</Metric>
       <Metric label="Last observation">{view.reading ? relativeTime(view.reading.lastObservationMs, view.now) : "—"}</Metric></div>
+    {view.feedError && <p className="field-note" role="status">{view.feedError}</p>}
     <a className="inline-link" href="/feeds">View feed ↗</a>
   </section>;
 }
@@ -63,11 +78,12 @@ function Terms() {
 }
 
 function Markets({ view }: { view: LendingView }) {
-  const [history, setHistory] = useState(false);
-  const { pool, feed, token } = view;
+  const [history, setHistory] = useState(true);
+  const { feed, token } = view;
+  const pool = view.pool ?? view.lastPool;
   const utilization = pool ? pool.cash + pool.debt === 0n ? "0%" : ratio(pool.debt, pool.cash + pool.debt) : "—";
   return <>
-    <div className="market-stats">
+    <div className="market-stats" aria-busy={view.poolLoading}>
       <Metric label="Available liquidity">{adaText(pool?.cash)}</Metric>
       <Metric label="Total borrowed">{adaText(pool?.debt)}</Metric>
       <Metric label="Pool utilization">{utilization}</Metric>
@@ -87,7 +103,7 @@ function Markets({ view }: { view: LendingView }) {
     </div>
     {feed && view.nativeIdentity && <section className="panel history-panel">
       <button className="disclosure" type="button" aria-expanded={history} onClick={() => setHistory(!history)}>
-        <span>{token}/ADA price history</span><span aria-hidden="true">{history ? "−" : "+"}</span></button>
+        <span>{token}/ADA price history</span><span aria-hidden="true" className="caret" /></button>
       {history && <div className="feed-chart"><PriceChart pair={`${token}/ADA`} nativeIdentity={view.nativeIdentity}
         baseDecimals={view.decimals} quoteDecimals={feed.quoteDecimals} windowMs={feed.windowMs} /></div>}
     </section>}
@@ -95,7 +111,7 @@ function Markets({ view }: { view: LendingView }) {
 }
 
 function Supplied({ view, session }: TicketProps) {
-  const mine = view.receipts?.filter(item => view.ownerKeys.has(item.lender));
+  const mine = view.balances && view.receipts?.filter(item => view.ownerKeys.has(item.lender));
   const pool = view.pool;
   const claim = pool && mine && session ? mine.reduce((total, receipt) => total + quoteWithdrawal(pool, receipt.shares), 0n) : null;
   return <section className="panel"><div className="section-heading"><h2>Your supply</h2></div>
@@ -128,6 +144,7 @@ function App() {
   const [page, setPage] = useState<Page>(currentPage);
   const [session, setSession] = useState<Session | null>(null);
   const [walletMenu, setWalletMenu] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const [revision, setRevision] = useState(0);
   const view = useLending(session, revision);
   const [signing, setSigning] = useState(false);
@@ -138,7 +155,10 @@ function App() {
   const [notice, setNotice] = useState<{ label: string; hash?: string; error?: boolean } | undefined>(() => pending
     ? { label: `Checking ${pending.network} transaction confirmation`, hash: pending.hash } : undefined);
   useEffect(() => {
-    const navigate = () => setPage(currentPage());
+    const navigate = () => {
+      setPage(currentPage());
+      window.scrollTo(0, 0);
+    };
     window.addEventListener("hashchange", navigate);
     return () => window.removeEventListener("hashchange", navigate);
   }, []);
@@ -188,9 +208,16 @@ function App() {
     return () => { abort.abort(); window.clearTimeout(timer); };
   }, [pending, view.connection]);
 
+  useEffect(() => {
+    document.title = `${page === "markets" ? "Lending markets" : pages[page]} · Dwelt`;
+  }, [page]);
+
   async function connect(name: string) {
+    if (connecting) return;
+    setConnecting(true);
     try { setSession(await enableWallet(name)); if (!busy) setNotice(undefined); }
     catch (error) { if (!busy) setNotice({ label: message(error), error: true }); }
+    finally { setConnecting(false); }
   }
 
   const submit: Submit = async (build, done) => {
@@ -229,22 +256,28 @@ function App() {
     }
   };
 
-  const props: TicketProps = { view, busy, session, submit, connect: () => setWalletMenu(true) };
+  const props: TicketProps = { view, busy: busy || connecting, session, submit, connect: () => setWalletMenu(true) };
   const network = view.config?.network;
   const txUrl = notice?.hash ? explorer(pending?.network ?? network, notice.hash) ?? `/api/demo/chain/txs/${notice.hash}` : null;
   return <>
     <header className="app-header lending-header">
-      <a className="brand" href="/" aria-label="Dwelt home"><span className="brand-mark" aria-hidden="true" /><strong>Dwelt</strong></a>
-      <nav aria-label="Lending navigation">{Object.entries(pages).map(([id, name]) =>
-        <a key={id} href={`#${id}`} aria-current={page === id ? "page" : undefined}>{name}</a>)}</nav>
-      <div className="header-actions"><WalletMenu session={session} shown={walletMenu} show={setWalletMenu}
-        onConnect={connect} onDisconnect={() => setSession(null)} /></div>
+      <div className="wrap">
+        <a className="brand" href="/" aria-label="Dwelt home"><span className="brand-mark" aria-hidden="true" /><strong>Dwelt</strong></a>
+        <nav aria-label="Lending navigation">{Object.entries(pages).map(([id, name]) =>
+          <a key={id} href={`#${id}`} aria-current={page === id ? "page" : undefined}>{name}</a>)}</nav>
+        <div className="header-actions"><WalletMenu connecting={connecting} session={session} shown={walletMenu} show={setWalletMenu}
+          onConnect={connect} onDisconnect={() => setSession(null)} /></div>
+      </div>
     </header>
-    <main className="lending-workspace">
-      <div className="lending-title"><h1>{page === "markets" ? "Lending markets" : page === "borrow" ? "Borrow" : "Supply"}</h1>
-        {network && <span className="network-label">{network === "devnet" ? "Local devnet" : network === "preprod" ? "Preprod" : "Preview"}</span>}</div>
+    <main className="lending-workspace" id="content" tabIndex={-1}>
+      <div className="lending-title">
+        <h1>{page === "markets" ? "Lending markets" : pages[page]}</h1>
+        <span className="network-label" role="status">
+          {network === "devnet" ? "Local devnet" : network ?? (view.error ? "" : "Loading…")}
+        </span>
+      </div>
       {view.error ? <p className="lending-notice" role="status">{view.error}</p>
-        : !view.config ? <p className="loading-note" role="status">Loading lending market…</p>
+        : !view.config ? null
         : !view.config.connected ? <p className="lending-notice" role="status">The chain provider is unavailable.</p>
         : !view.config.deployment && <p className="lending-notice" role="status">The lending pool has not been deployed on this network.</p>}
       {page === "markets" ? <Markets view={view} /> : page === "borrow" ? <>

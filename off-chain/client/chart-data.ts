@@ -1,13 +1,15 @@
 import type { UTCTimestamp } from "lightweight-charts";
 import { useEffect, useState } from "react";
+import { displayPrice, PRICE_SCALE } from "../src/price-scale.js";
 import type { NativeChartSnapshot } from "../src/native-chart.js";
-import { displayPrice } from "./market";
+import { units } from "./market";
 
 const maxBuckets = 1440;
+const archiveScale = PRICE_SCALE.toString();
 const positiveInteger = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 const seconds = (ms: number) => Math.floor(ms / 1_000) as UTCTimestamp;
 
-export type NativeIdentity = { policyId: string; feedName: string };
+export type NativeIdentity = { network: "devnet" | "preprod" | "preview"; policyId: string; feedName: string };
 export type NativeObservation = {
   confirmedAtMs: number; observedAtMs: number; price: bigint; samplePrice: bigint;
   twapAtConfirmation: bigint | null; effectiveWindowMs: number | null; output: string;
@@ -15,16 +17,19 @@ export type NativeObservation = {
 };
 export type NativeSnapshot = NativeIdentity & {
   status: NativeChartSnapshot["status"]; points: readonly NativeObservation[]; maxStalenessMs: number;
+  fetchedAtMs: number | null;
+  retryAtMs?: number;
 };
 const integerText = (value: unknown): value is string => typeof value === "string" && /^[1-9]\d{0,77}$/.test(value);
-const timestamp = (value: unknown): value is string => integerText(value) && positiveInteger(Number(value));
+const timestamp = (value: unknown): value is string => integerText(value) && positiveInteger(Number(value)) && Number(value) <= 8.64e15;
 
 export function nativeSnapshot(payload: unknown, identity: NativeIdentity): NativeSnapshot {
   const data = payload as NativeChartSnapshot | null;
-  if (data?.kind !== "dwelt-native-history" || !["devnet", "preprod", "preview"].includes(data.network) ||
+  if (data?.kind !== "dwelt-native-history" || data.network !== identity.network ||
       !/^[0-9a-f]{56}$/.test(data.policyId) || !/^[0-9a-f]{56}$/.test(data.feedName) ||
-      data.policyId !== identity.policyId || data.feedName !== identity.feedName || data.scale !== "1000000000000" ||
-      !["loading", "live", "stale", "unavailable"].includes(data.status) || !timestamp(data.maxStalenessMs) ||
+      data.policyId !== identity.policyId || data.feedName !== identity.feedName || data.scale !== archiveScale ||
+      !["loading", "empty", "live", "stale", "unavailable"].includes(data.status) || !timestamp(data.maxStalenessMs) ||
+      (data.retryAtMs !== undefined && !timestamp(data.retryAtMs)) ||
       (data.fetchedAtMs !== null && !timestamp(data.fetchedAtMs)) || !Array.isArray(data.points) || data.points.length > maxBuckets) {
     throw new Error("Invalid native Dwelt history.");
   }
@@ -33,7 +38,7 @@ export function nativeSnapshot(payload: unknown, identity: NativeIdentity): Nati
   const points = data.points.map(point => {
     const gap = point?.freshnessGapBefore;
     if (!point || !timestamp(point.confirmedAtMs) || !timestamp(point.observedAtMs) ||
-        Number(point.confirmedAtMs) <= confirmed || Number(point.observedAtMs) <= observed ||
+        seconds(Number(point.confirmedAtMs)) <= seconds(confirmed) || Number(point.observedAtMs) <= observed ||
         Number(point.observedAtMs) > Number(point.confirmedAtMs) || !integerText(point.price) || !integerText(point.samplePrice) ||
         (point.twapAtConfirmation !== null && !integerText(point.twapAtConfirmation)) ||
         (point.effectiveWindowMs !== null && !timestamp(point.effectiveWindowMs)) ||
@@ -51,28 +56,38 @@ export function nativeSnapshot(payload: unknown, identity: NativeIdentity): Nati
       effectiveWindowMs: point.effectiveWindowMs === null ? null : Number(point.effectiveWindowMs),
       freshnessGapBefore: gap === null ? null : { fromMs: Number(gap.fromMs), toMs: Number(gap.toMs) } };
   });
-  return { policyId: data.policyId, feedName: data.feedName, status: data.status, points,
-    maxStalenessMs: Number(data.maxStalenessMs) };
+  return { network: identity.network, policyId: data.policyId, feedName: data.feedName, status: data.status, points,
+    maxStalenessMs: Number(data.maxStalenessMs), fetchedAtMs: data.fetchedAtMs === null ? null : Number(data.fetchedAtMs),
+    retryAtMs: data.retryAtMs === undefined ? undefined : Number(data.retryAtMs) };
 }
 
-export function useNativeHistory(identity?: NativeIdentity): NativeSnapshot | undefined {
+export function useNativeHistory(identity?: NativeIdentity) {
   const [snapshot, setSnapshot] = useState<NativeSnapshot>();
+  const [requesting, setRequesting] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const network = identity?.network;
   const policyId = identity?.policyId;
   const feedName = identity?.feedName;
   useEffect(() => {
-    if (!policyId || !feedName) return;
+    if (!network || !policyId || !feedName) return;
+    const expected = { network, policyId, feedName };
     const controller = new AbortController();
     let timer: number | undefined;
     async function poll() {
+      setRequesting(true);
+      let delay = 15_000;
       try {
         const response = await fetch("/api/demo/native-history", {
+          cache: "no-store",
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]),
         });
         if (!response.ok) throw new Error("Native history unavailable.");
-        const result = nativeSnapshot(await response.json(), { policyId: policyId!, feedName: feedName! });
+        const result = nativeSnapshot(await response.json(), expected);
         if (controller.signal.aborted) return;
+        if (result.status === "loading") delay = 3_000;
+        if (result.retryAtMs) delay = Math.min(delay, Math.max(1_000, result.retryAtMs - Date.now()));
         setSnapshot(previous => {
-          const unchanged = previous?.policyId === result.policyId && previous.feedName === result.feedName &&
+          const unchanged = previous !== undefined && previous.network === network && previous.policyId === result.policyId && previous.feedName === result.feedName &&
             previous.points.length === result.points.length && previous.points.every((point, index) => {
               const next = result.points[index];
               return point.output === next.output && point.confirmedAtMs === next.confirmedAtMs && point.observedAtMs === next.observedAtMs &&
@@ -85,21 +100,57 @@ export function useNativeHistory(identity?: NativeIdentity): NativeSnapshot | un
       } catch {
         if (controller.signal.aborted) return;
         setSnapshot(previous => {
-          const matching = previous && previous.policyId === policyId && previous.feedName === feedName ? previous : undefined;
-          return { policyId: policyId!, feedName: feedName!, maxStalenessMs: matching?.maxStalenessMs ?? 0,
-            points: matching?.points ?? [], status: matching?.points.length ? "stale" : "unavailable" };
+          const matching = previous && previous.network === network && previous.policyId === policyId && previous.feedName === feedName ? previous : undefined;
+          return { ...expected, maxStalenessMs: matching?.maxStalenessMs ?? 0,
+            fetchedAtMs: matching?.fetchedAtMs ?? null, points: matching?.points ?? [],
+            status: matching?.points.length ? "stale" : "unavailable" };
         });
+      } finally {
+        if (!controller.signal.aborted) setRequesting(false);
       }
-      timer = window.setTimeout(poll, 15_000);
+      timer = window.setTimeout(poll, delay);
     }
     void poll();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [policyId, feedName]);
-  return snapshot?.policyId === policyId && snapshot?.feedName === feedName ? snapshot : undefined;
+  }, [network, policyId, feedName, attempt]);
+  return { snapshot: snapshot?.network === network && snapshot?.policyId === policyId && snapshot?.feedName === feedName ? snapshot : undefined,
+    requesting, retry: () => setAttempt(value => value + 1) };
 }
 
 type NativeLinePoint = { time: UTCTimestamp; value: number };
-export function nativeLines(points: readonly NativeObservation[], maxStalenessMs: number, baseDecimals: number, nowMs: number, quoteDecimals = 6) {
+
+export function archivePrice(raw: bigint, baseDecimals: number, quoteDecimals: number): string {
+  const decimals = archiveScale.length - 1 + quoteDecimals - baseDecimals;
+  return decimals < 0 ? units(raw * 10n ** BigInt(-decimals), 0) : units(raw, decimals, decimals);
+}
+
+export function priceExponent(price: number) {
+  if (price <= 0 || !Number.isFinite(price) || (price >= 0.001 && price < 1_000_000)) return 0;
+  return Math.floor(Math.log10(price));
+}
+
+export function relativeBps(price: bigint, baseline: bigint): number {
+  return Number(price - baseline) * 10_000 / Number(baseline);
+}
+
+export function nativeGrid(times: readonly UTCTimestamp[]): UTCTimestamp[] {
+  if (!times.length) return [];
+  const first = Math.min(...times);
+  const last = Math.max(...times);
+  const step = Math.max(30, Math.ceil((last - first) / maxBuckets / 30) * 30);
+  const occupied = new Set(times.map(time => Math.floor((time - first) / step)));
+  const grid = new Set(times);
+  for (let index = 1; first + index * step < last; index++) {
+    if (!occupied.has(index)) grid.add((first + index * step) as UTCTimestamp);
+  }
+  return [...grid].sort((left, right) => left - right);
+}
+
+export function nativeLines(points: readonly NativeObservation[], maxStalenessMs: number, baseDecimals: number,
+  nowMs: number, quoteDecimals = 6, relativeTo?: bigint, axisExponent = 0) {
+  const divisor = 10 ** axisExponent;
+  const valueOf = (price: bigint) => relativeTo ? relativeBps(price, relativeTo)
+    : displayPrice(price, baseDecimals, quoteDecimals) / divisor;
   const samples: NativeLinePoint[] = [];
   const confirmed: NativeLinePoint[][] = [];
   const twaps: NativeLinePoint[][] = [];
@@ -116,10 +167,10 @@ export function nativeLines(points: readonly NativeObservation[], maxStalenessMs
       confirmedTrack = []; twapTrack = [];
     }
     const time = seconds(point.confirmedAtMs);
-    samples.push({ time, value: displayPrice(point.samplePrice, baseDecimals, quoteDecimals) });
+    samples.push({ time, value: valueOf(point.samplePrice) });
     const expires = point.observedAtMs + maxStalenessMs;
     if (expires > point.confirmedAtMs) {
-      const value = displayPrice(point.price, baseDecimals, quoteDecimals);
+      const value = valueOf(point.price);
       confirmedTrack.push({ time, value });
       const next = points[index + 1];
       const until = Math.min(expires, next?.confirmedAtMs ?? throughMs, throughMs);
@@ -131,7 +182,7 @@ export function nativeLines(points: readonly NativeObservation[], maxStalenessMs
       confirmed.push(confirmedTrack); confirmedTrack = [];
     }
     if (point.twapAtConfirmation !== null && expires > point.confirmedAtMs) {
-      twapTrack.push({ time, value: displayPrice(point.twapAtConfirmation, baseDecimals, quoteDecimals) });
+      twapTrack.push({ time, value: valueOf(point.twapAtConfirmation) });
     } else if (twapTrack.length) {
       twaps.push(twapTrack); twapTrack = [];
     }

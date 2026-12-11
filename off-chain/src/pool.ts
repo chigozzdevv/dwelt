@@ -17,9 +17,10 @@ import {
 
 import { scriptFromBlueprint } from "./blueprint.js";
 import { asBytes, asInt, decodeData, fieldsOf, type PlutusData } from "./data.js";
+import { PRICE_SCALE } from "./price-scale.js";
 import { activeSigner, hasAsset, type MarketInput } from "./ledger.js";
 
-export const PRICE_SCALE = 1_000_000_000_000n;
+export { PRICE_SCALE };
 export const FIXTURE_AUTH_NAME = "4d5350";
 export const FIXTURE_BASE_NAME = "7444574c54";
 const FIXTURE_SUPPLY = 100_000_000_000n;

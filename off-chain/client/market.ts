@@ -1,42 +1,13 @@
-import { BrowserWallet, deserializeAddress } from "@meshsdk/core";
-import { PRICE_SCALE } from "../src/index.js";
+import { displayPrice } from "../src/price-scale.js";
 
 export type DemoNetwork = "preprod" | "preview" | "devnet";
-
-type WalletAddresses = Pick<BrowserWallet, "getChangeAddress" | "getUsedAddresses" | "getUnusedAddresses">;
-
-export async function walletAccount(wallet: WalletAddresses) {
-  const [address, used, unused] = await Promise.all([
-    wallet.getChangeAddress(), wallet.getUsedAddresses(), wallet.getUnusedAddresses(),
-  ]);
-  const paymentKey = deserializeAddress(address).pubKeyHash;
-  if (!paymentKey) throw new Error("This wallet does not expose a payment key address.");
-  const keys = new Set([paymentKey]);
-  for (const candidate of new Set([...used, ...unused])) {
-    const key = deserializeAddress(candidate).pubKeyHash;
-    if (key) keys.add(key);
-  }
-  return { address, paymentKey, paymentKeys: [...keys] };
-}
-
-export function sameWalletAccount(connected: readonly string[], current: readonly string[]) {
-  return connected.some(key => current.includes(key));
-}
-
-export async function enableWallet(name: string) {
-  const wallet = await BrowserWallet.enable(name);
-  if (await wallet.getNetworkId() !== 0) throw new Error("Switch your wallet to the demo testnet.");
-  return { wallet, ...await walletAccount(wallet) };
-}
-
-export type Session = Awaited<ReturnType<typeof enableWallet>>;
-export const wallets = () => BrowserWallet.getInstalledWallets();
 
 export const ada = (value: string) => amount(value, 6);
 
 export function amount(value: string, decimals: number): bigint | null {
-  if (!/^\d{0,14}(?:\.\d+)?$/.test(value) || !value) return null;
-  const [whole, fraction = ""] = value.split(".");
+  const text = value.trim();
+  if (!/^(?:\d{1,20}|\d{1,3}(?:,\d{3}){1,6})?(?:\.\d+)?$/.test(text) || !text) return null;
+  const [whole, fraction = ""] = text.replaceAll(",", "").split(".");
   if (fraction.length > decimals) return null;
   const result = BigInt(`${whole || "0"}${fraction.padEnd(decimals, "0")}`);
   return result > 0n ? result : null;
@@ -49,12 +20,10 @@ export function units(value: bigint, decimals = 6, precision = 6) {
   return `${value < 0n ? "−" : ""}${(absolute / scale).toLocaleString("en-US")}${fraction ? `.${fraction}` : ""}`;
 }
 
-export function displayPrice(raw: bigint, decimals: number, quoteDecimals = 6) {
-  return Number(raw) * 10 ** (decimals - quoteDecimals) / Number(PRICE_SCALE);
-}
-
 export function formatPrice(price: number) {
-  return price.toLocaleString("en-US", { maximumFractionDigits: price > 0 && price < 0.001 ? 12 : 8, minimumFractionDigits: 2 });
+  return price.toLocaleString("en-US", price > 0 && price < 0.001
+    ? { maximumSignificantDigits: 9 }
+    : { maximumFractionDigits: 8, minimumFractionDigits: 2 });
 }
 
 export function markText(raw: bigint | null | undefined, decimals: number, quoteDecimals = 6) {
