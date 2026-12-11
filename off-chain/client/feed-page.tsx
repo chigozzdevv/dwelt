@@ -73,15 +73,16 @@ function Feeds() {
       <div className="market-header">
         <div className="market-identity"><h1>{pair}</h1></div>
         <div className="metrics">
-          <Metric label="TWAP">{!error && !expired && reading?.status === "live" ? markText(reading.twap, deployment?.baseDecimals ?? 6) : "—"}</Metric>
-          <Metric label="Confirmed price">{markText(reading?.price, deployment?.baseDecimals ?? 6)}</Metric>
-          <Metric label="Pool spot">{markText(reading?.spot, deployment?.baseDecimals ?? 6)}</Metric>
+          <Metric label="TWAP">{!error && !expired && reading?.status === "live" ? markText(reading.twap, deployment?.baseDecimals ?? 6, quoteDecimals) : "—"}</Metric>
+          <Metric label="Confirmed price">{markText(reading?.price, deployment?.baseDecimals ?? 6, quoteDecimals)}</Metric>
+          <Metric label="Pool spot">{markText(reading?.spot, deployment?.baseDecimals ?? 6, quoteDecimals)}</Metric>
           <Metric label="Status">{status}</Metric>
           <Metric label="Last observation">{reading ? relativeTime(reading.lastObservationMs, now) : "—"}</Metric>
         </div>
       </div>
       <div className="feed-chart"><PriceChart native reading={reading ?? null} pair={pair}
-        baseDecimals={deployment?.baseDecimals ?? 6} windowMs={deployment?.windowMs ?? 1_800_000} /></div>
+        nativeIdentity={snapshot && { policyId: snapshot.identity.policyId, feedName: snapshot.identity.tokenName }}
+        baseDecimals={deployment?.baseDecimals ?? 6} quoteDecimals={quoteDecimals} windowMs={deployment?.windowMs ?? 1_800_000} /></div>
       <section className="metrics feed-metrics" aria-label="Feed verification">
         <Metric label="Quote reserve depth">{reading ? `${units(reading.depth, quoteDecimals)} ${quote}` : "—"}</Metric>
         <Metric label="Cost to move 5%">{reading?.costToMove ? `${units(reading.costToMove.fivePercent, quoteDecimals)} ${quote}` : "—"}</Metric>

@@ -23,7 +23,7 @@ The [first native observation](https://preprod.cardanoscan.io/transaction/8b1eb9
 Verification from a fresh public checkout at `284ccc5` passed `just build` and `CARDANO_INIT_REQUIRE_DEVNET=1 just test`, including 112 Aiken tests, 122 off-chain unit tests and six ledger integration tests. The public feed was also read with only `CARDANO_NETWORK=preprod` and `CARDANO_PROVIDER=koios`, without a wallet or API credential.
 
 
-The Preprod source is a Minswap V2 **tMIN/ADA testnet pool**. Its reserve ratio prices test tokens in test ADA. The token has no published decimal metadata. The configuration displays one raw token unit using `baseDecimals: 0`. Production token prices require a deployment against a verified mainnet pool. The default consumer demo at `/demo` selects a native feed for its configured network. `/feeds` shows its state, depth, cost estimates and TWAP checkpoints without connecting a wallet.
+The Preprod source is a Minswap V2 **tMIN/ADA testnet pool**. Its reserve ratio prices test tokens in test ADA. The token has no published decimal metadata. The configuration displays one raw token unit using `baseDecimals: 0`. Production token prices require a deployment against a verified mainnet pool. The default consumer demo at `/demo` selects a native feed for its configured network. `/feeds` shows its state, depth, cost estimates and confirmed feed history without connecting a wallet.
 
 ### Register and operate a feed
 
@@ -61,7 +61,9 @@ let round_cost = cost_to_move(reading.depth, 1000)
 
 The reader verifies the exact feed address and NFT, warm-up, available checkpoints and freshness across the consumer transaction. Prices use a scale of `10^12` quote atomic units per base atomic unit. Depth and cost use quote atomic units. The cost formula estimates one arbitrage round for a constant-product pool, excludes fees and assumes arbitrage restores the reference price after a push. It provides no guaranteed total attack cost.
 
-Native on-chain history starts at registration and resets after an excessive gap. The UI reconstructs averages from genuine on-chain checkpoints. It cannot reconstruct observations that were never published. The chart identifies those values as TWAP checkpoints.
+Native on-chain history starts at registration and resets after an excessive gap. The chart reads confirmed observations through `/api/demo/native-history`, pinned to the active feed's policy and token name. It shows pool samples, confirmed price steps and TWAP values evaluated at confirmation. Warm-up, resets and expired intervals break the affected tracks. The chart stops at the last archived confirmation, uses UTC timestamps and offers an explicitly labelled basis-point scale for small movements. It cannot reconstruct observations that were never published.
+
+The chart API uses the same verification rules as the backfill worker and waits for 12 additional blocks. Its first request starts background catch-up and returns a loading status. The backend retains up to 1,440 verified observations for the chart and keeps provider credentials on the server. Archived chart data therefore trails the latest feed state shown in the market header.
 
 ### Archive published native observations
 

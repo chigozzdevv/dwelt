@@ -62,10 +62,9 @@ export function TradeTicket({ view, offers, mark, lastMark, status, owner, busy,
     run((market) => market.openPosition(quote, { side, size, margin }), "Position opened");
   }
 
-  return <aside className="order-panel">
-    <div className="panel-heading"><h2>Trade</h2></div>
+  return <aside className="order-panel" aria-label="Trade ticket">
     <form className="order-form" onSubmit={open}>
-      <div className="side-picker" aria-label="Position direction">
+      <div className="side-picker" role="group" aria-label="Position direction">
         <button type="button" className={`long ${side === "long" ? "active" : ""}`} aria-pressed={side === "long"} onClick={() => setSide("long")}>Long</button>
         <button type="button" className={`short ${side === "short" ? "active" : ""}`} aria-pressed={side === "short"} onClick={() => setSide("short")}>Short</button>
       </div>
@@ -96,7 +95,9 @@ export function TradeTicket({ view, offers, mark, lastMark, status, owner, busy,
         <Metric label="Max profit">{limits ? `${units(limits.profit)} ADA` : "—"}</Metric>
         <Metric label="Max loss">{limits ? `${units(limits.loss)} ADA` : "—"}</Metric>
       </div>
-      <button className="primary-button" disabled={busy || Boolean(owner && tradeReason)}>{busy ? "Transaction in progress…" : tradeReason ?? `Open ${side}`}</button>
+      <div className="trade-submit">
+        <button className="primary-button" disabled={busy || Boolean(owner && tradeReason)}>{busy ? "Transaction in progress…" : tradeReason ?? `Open ${side}`}</button>
+      </div>
     </form>
   </aside>;
 }

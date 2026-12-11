@@ -10,7 +10,11 @@ import "./styles.css";
 
 const pages = { trade: "Trade", lp: "LP" } as const;
 type Page = keyof typeof pages;
-type MarketState = { reading: PriceReading | null; offers: Offer[] | null; positions: Position[] | null; marks: MarkPoint[]; lastMark: MarkPoint | null; provenOutage: boolean };
+type MarketState = {
+  reading: PriceReading | null; offers: Offer[] | null; positions: Position[] | null;
+  marks: MarkPoint[]; lastMark: MarkPoint | null; provenOutage: boolean;
+  nativeIdentity?: { policyId: string; feedName: string };
+};
 const emptyMarket: MarketState = { reading: null, offers: null, positions: null, marks: [], lastMark: null, provenOutage: false };
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -62,22 +66,26 @@ function Trade({ data, view, owner, busy, enabled, now, run, openWallet }: {
 
   return <main className="trade-layout">
     <section className="market-column">
-      <div className="market-header">
+      <header className="market-header" aria-label={`${view.pair} market summary`}>
         <div className="market-identity">
           {view.base && <span className="market-icon" aria-hidden="true">{view.base.slice(0, 1)}</span>}
           <h1>{view.pair}</h1>
         </div>
-        <div className="metrics">
-          <Metric label={`Dwelt mark (${view.quote})`}>{markText(displayed, view.decimals)}
+        <div className="market-mark">
+          <span>Dwelt mark ({view.quote})
             {mark === null && (reading || lastKnown) && <small className="mark-status">{status}</small>}
-          </Metric>
+          </span>
+          <strong>{markText(displayed, view.decimals)}</strong>
+        </div>
+        <div className="metrics" role="region" aria-label="Market details" tabIndex={0}>
           <Metric label="Price feed">Dwelt V1</Metric>
           {!view.direct && <Metric label={`Pool spot (${view.quote})`}>{markText(spot, view.decimals)}</Metric>}
           <Metric label="Largest LP offer">{largestOffer == null ? "—" : `${units(largestOffer)} ADA`}</Metric>
           <Metric label={view.direct ? "Report observed" : "Pool observed"}>{observed == null ? "—" : relativeTime(observed, now)}</Metric>
         </div>
-      </div>
-      <PriceChart key={view.pair} reading={reading} pair={view.pair} direct={view.direct} native={view.native} baseDecimals={view.decimals} windowMs={view.windowMs} observedMarks={usd && !view.direct ? data.marks : undefined} />
+      </header>
+      <PriceChart key={view.pair} reading={reading} pair={view.pair} direct={view.direct} native={view.native} nativeIdentity={data.nativeIdentity}
+        baseDecimals={view.decimals} windowMs={view.windowMs} observedMarks={usd && !view.direct ? data.marks : undefined} />
     </section>
 
     <TradeTicket key={view.pair} view={view} offers={offers} mark={mark} lastMark={lastKnown ? displayed : null} status={status} owner={owner} busy={busy} enabled={enabled} run={run} openWallet={openWallet} />
@@ -171,6 +179,8 @@ function App() {
     let timer: number;
     const market = connection.market;
     const view = marketView(market.deployment);
+    const nativeIdentity = view.native && "feedName" in market.deployment
+      ? { policyId: market.oracle.policyId, feedName: market.deployment.feedName } : undefined;
     const key = `${connection.network}/${market.address}`;
     if (history.current.market !== key) history.current = { market: key, marks: [], lastMark: null };
     const archive = history.current;
@@ -197,7 +207,7 @@ function App() {
       const provenOutage = !price && market.deployment.usd
         ? await market.oracle.outageProof().then(() => true, () => false) : false;
       if (!active) return;
-      setData({ reading: price, marks: archive.marks, lastMark: archive.lastMark, provenOutage,
+      setData({ reading: price, marks: archive.marks, lastMark: archive.lastMark, provenOutage, nativeIdentity,
         offers: offers.status === "fulfilled" ? offers.value : null,
         positions: positions.status === "fulfilled" ? positions.value : null });
       timer = window.setTimeout(poll, 3500);

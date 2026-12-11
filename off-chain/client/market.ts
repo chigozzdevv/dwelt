@@ -123,16 +123,16 @@ export function units(value: bigint, decimals = 6, precision = 6) {
   return `${value < 0n ? "−" : ""}${(absolute / scale).toLocaleString("en-US")}${fraction ? `.${fraction}` : ""}`;
 }
 
-export function displayPrice(raw: bigint, decimals: number) {
-  return Number(raw) * 10 ** (decimals - 6) / Number(PRICE_SCALE);
+export function displayPrice(raw: bigint, decimals: number, quoteDecimals = 6) {
+  return Number(raw) * 10 ** (decimals - quoteDecimals) / Number(PRICE_SCALE);
 }
 
 export function formatPrice(price: number) {
   return price.toLocaleString("en-US", { maximumFractionDigits: price > 0 && price < 0.001 ? 12 : 8, minimumFractionDigits: 2 });
 }
 
-export function markText(raw: bigint | null | undefined, decimals: number) {
-  return raw === null || raw === undefined ? "—" : formatPrice(displayPrice(raw, decimals));
+export function markText(raw: bigint | null | undefined, decimals: number, quoteDecimals = 6) {
+  return raw === null || raw === undefined ? "—" : formatPrice(displayPrice(raw, decimals, quoteDecimals));
 }
 
 export function leverageText(size: bigint | null, entryPrice: bigint | null, margin: bigint | null) {
