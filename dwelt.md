@@ -61,6 +61,19 @@ The documented Charli3 push feed still held its ADA/USD NFT. Its last price was 
 
 The tUSDM pool establishes a test-token exchange rate. The Charli3 USDM/USD publisher configuration identifies a different token on mainnet. Its newer Preprod report expired September 15, 2025. Using that report for this test token would assign its USD value to the wrong asset. The public ADA/USD market remains undeployed. [Publisher configuration](https://github.com/Charli3-Official/charli3-node-operator-setup/blob/main/preprod/usdm_usd_v3_config.yml) · [USDM/USD report](https://preprod.cardanoscan.io/transaction/457f788528f4e51a4bb045b89237a3b93574c707f4604e6b153a0336faef0e90)
 
+### Mainnet ADA/USDCx pool cadence
+
+In the 24 hours ending December 11, 2026 at 02:21:21 WAT, we followed the authenticated pool outputs and compared reserve balances. Coverage is the share of elapsed time a recorded reserve change was at most 120 seconds old. This is an upper bound for Dwelt because publishing and confirmation take time.
+
+| Pool | Reserve changes | 120-second coverage | Longest interval between changes |
+|---|---:|---:|---:|
+| [Minswap V2](https://cardanoscan.io/transaction/31014cfdfe4bb17d0dd09cac8c384e537a8ebc58e000dbfd6aca6cfe6e1d2673) | 68 | 3.88% | 4h 22m 36s |
+| [SundaeSwap V3](https://cardanoscan.io/transaction/dd5f629697bccccc6fc108a66d8cc627a69f2c7d7d5a3cc9b12e10268d4a6b29) | 129 | 14.02% | 1h 22m 56s |
+| [CSWAP](https://cardanoscan.io/transaction/46545016d739c1e88c7f26c95db78811ae90caf4ca8e1b231ccda6f5ee68f0e8) | 2 | 0.28% | 6h 24m 30s |
+| [WingRiders V2](https://cardanoscan.io/transaction/c2224dae11ae38879c09b9984c1235b1d3093b2db50df324cdd4b42df54380f8) | 0 | 0% | Entire window |
+
+Taking a change from any of the four pools would cover 16.27% of the window. The longest stretch with no pool inside the freshness limit was 1h 20m 56s. CSWAP and WingRiders were below Dwelt's public minimum depth. Dwelt currently authenticates Minswap V2 pool datums. The other venues use different reserve representations and need dedicated readers. The measured cadence would leave the ADA/USD perp unavailable most of the day with the current age limit.
+
 ## Product hypothesis
 
 Dwelt gives a consuming contract price history computed from its selected Cardano pool. The perp market demonstrates direct use of that price. A protocol or token sponsor could fund feed updates and monitoring for a specific pair. Measure the actual transaction fee and update cadence before quoting an operating cost or claiming an integration.
