@@ -114,7 +114,24 @@ export function createProvider(config: ProviderConfig): ChainProvider {
       ? new YaciProvider(config.url, config.adminUrl)
       : new YaciProvider(config.url);
   }
-  return new BlockfrostProvider(config.projectId ?? config.url);
+  const provider = new BlockfrostProvider(config.projectId ?? config.url);
+  if (!config.projectId) {
+    const transport = Object.getOwnPropertyDescriptor(provider, "_axiosInstance")?.value;
+    if (!transport?.defaults || !transport.interceptors?.request) {
+      throw new Error("This Mesh version cannot configure Demeter request deadlines.");
+    }
+    transport.defaults.timeout = 8_000;
+    transport.interceptors.request.use((request: { signal?: AbortSignal }) => {
+      request.signal ??= AbortSignal.timeout(8_000);
+      return request;
+    });
+  }
+  return provider;
+}
+
+export function demeterPreprodProvider() {
+  const config = publicProvider("preprod", { DEMETER_API_KEY: process.env.DEMETER_API_KEY });
+  return config && createProvider(config);
 }
 
 export async function resolveNetwork(

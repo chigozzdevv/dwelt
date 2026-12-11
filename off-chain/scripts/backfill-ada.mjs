@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { AdaArchive } from "../dist/backfill.js";
 import { KoiosPreprodProvider } from "../dist/koios-provider.js";
-import { providerError } from "../dist/node.js";
+import { demeterPreprodProvider, providerError } from "../dist/node.js";
 import { preprodAdaFeed, preprodAdaFirstTransaction } from "./preprod-feed.mjs";
 
 async function exclusiveLock(state, controller) {
@@ -59,7 +59,8 @@ async function main() {
   if (!values.state || [values.once, values.status, values.export].filter(Boolean).length > 1) {
     throw new Error("Use backfill-ada.mjs --state <directory> [--once | --status | --export].");
   }
-  const archive = new AdaArchive(values.state, preprodAdaFeed, preprodAdaFirstTransaction);
+  const demeter = !values.status && !values.export ? demeterPreprodProvider() : undefined;
+  const archive = new AdaArchive(values.state, preprodAdaFeed, preprodAdaFirstTransaction, demeter ? "blockfrost" : "koios");
   if (values.status) return write(JSON.stringify(await archive.status(), null, 2) + "\n");
   if (values.export) return exportHistory(archive, await archive.status());
 
@@ -71,7 +72,7 @@ async function main() {
   const unlock = await exclusiveLock(values.state, cancellation);
   let backoff = 30_000;
   try {
-    const provider = new KoiosPreprodProvider(process.env.KOIOS_API_TOKEN?.trim() || undefined);
+    const provider = demeter ?? new KoiosPreprodProvider(process.env.KOIOS_API_TOKEN?.trim() || undefined);
     while (!cancellation.signal.aborted) {
       let wait;
       try {

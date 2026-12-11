@@ -37,7 +37,7 @@ services:
 
   monitor:
     <<: *runtime
-    command: [node, /app/scripts/monitor-ada.mjs, --state, /monitor/ada-monitor.json]
+    command: [node, /app/scripts/monitor-ada.mjs, --interval-seconds, "90", --state, /monitor/ada-monitor.json]
     environment:
       DWELT_MONITOR_WEBHOOK_URL: ${DWELT_MONITOR_WEBHOOK_URL:-}
     volumes:
@@ -45,9 +45,21 @@ services:
     cpus: 0.25
     mem_limit: 256m
 
+  monitor-demeter:
+    <<: *runtime
+    profiles: [demeter]
+    command: [node, --env-file=/monitor/.env, /app/scripts/monitor-ada.mjs, --provider, demeter, --state, /monitor/ada-monitor.json]
+    volumes:
+      - ./monitor-demeter:/monitor
+    cpus: 0.25
+    mem_limit: 256m
+
   backfill:
     <<: *runtime
     command: [node, /app/scripts/backfill-ada.mjs, --state, /archive]
+    env_file:
+      - path: ./monitor-demeter/.env
+        required: false
     environment:
       KOIOS_API_TOKEN: ${KOIOS_API_TOKEN:-}
       DWELT_CHAIN_DOH: ${DWELT_CHAIN_DOH:-}

@@ -11,6 +11,7 @@ const BATCH_SIZE = 48;
 const HASH = /^[0-9a-f]{64}$/;
 
 type Provider = Pick<IFetcher, "get" | "fetchUTxOs">;
+type Indexer = "koios" | "blockfrost";
 type Feed = Pick<FxOracle, "address" | "policyId" | "tokenName" | "maxAgeMs">;
 type Block = { height: number; hash: string };
 type StoreReport = ReturnType<typeof storedReport>;
@@ -77,19 +78,21 @@ function segmentName(sequence: number) {
   return `reports-${String(sequence).padStart(8, "0")}.json`;
 }
 
-function blockFrom(rows: unknown): Block {
-  const row = Array.isArray(rows) ? rows[0] : undefined;
-  if (!Number.isSafeInteger(row?.block_height) || row.block_height < 1 ||
-      typeof row.hash !== "string" || !HASH.test(row.hash)) {
-    throw new Error("Koios did not return the expected Preprod block.");
+function blockFrom(response: { height?: number; block_height?: number; hash?: string } | undefined): Block {
+  const height = response?.block_height ?? response?.height ?? 0;
+  const hash = response?.hash;
+  if (!Number.isSafeInteger(height) || height < 1 || typeof hash !== "string" || !HASH.test(hash)) {
+    throw new Error("The indexer did not return the expected Preprod block.");
   }
-  return { height: row.block_height, hash: row.hash };
+  return { height, hash };
 }
 
 export class AdaArchive {
   private readonly initialCursor: Cursor;
 
-  constructor(private readonly state: string, feed: Feed, firstTransaction: string) {
+  constructor(private readonly state: string, feed: Feed, firstTransaction: string,
+    private readonly indexer: Indexer = "koios",
+  ) {
     this.initialCursor = {
       version: 1, source: "confirmed-dwelt-reports", network: "preprod", pair: "ADA/USD",
       feed, firstTransaction, confirmationDepth: ARCHIVE_CONFIRMATIONS,
@@ -122,8 +125,9 @@ export class AdaArchive {
   }
 
   private async indexedBlock(provider: Provider, height: number): Promise<Block> {
-    const block = blockFrom(await provider.get(`blocks?block_height=eq.${height}&limit=1`));
-    if (block.height !== height) throw new Error("Koios returned an unexpected archive checkpoint height.");
+    const block = this.indexer === "blockfrost" ? blockFrom(await provider.get(`blocks/${height}`))
+      : blockFrom((await provider.get(`blocks?block_height=eq.${height}&limit=1`))?.[0]);
+    if (block.height !== height) throw new Error("The indexer returned an unexpected archive checkpoint height.");
     return block;
   }
 
@@ -159,7 +163,8 @@ export class AdaArchive {
       fetchUTxOs: (hash, index) => paced(() => source.fetchUTxOs(hash, index)),
     };
     let cursor = await this.status();
-    const tip = blockFrom(await provider.get("tip"));
+    const tip = this.indexer === "blockfrost" ? blockFrom(await provider.get("blocks/latest"))
+      : blockFrom((await provider.get("tip"))?.[0]);
     const safeHeight = tip.height - ARCHIVE_CONFIRMATIONS;
     if (cursor.checkpoint && cursor.checkpoint.height > tip.height) {
       throw new Error("The indexed tip is behind the saved ADA/USD archive checkpoint.");
@@ -181,16 +186,18 @@ export class AdaArchive {
     if (safeHeight <= previous) return { added: pending?.reports.length ?? 0, more: false };
 
     const { feed } = cursor;
-    const query = new URLSearchParams({
-      _asset_policy: feed.policyId, _asset_name: feed.tokenName, _history: "true",
-      _after_block_height: String(previous + 1), block_height: `lte.${safeHeight}`,
-      order: "block_height.asc,tx_hash.asc", limit: String(BATCH_SIZE + 1),
-    });
-    const rows = historyRows(await provider.get(`asset_txs?${query}`), BATCH_SIZE + 1);
+    const path = this.indexer === "blockfrost"
+      ? `assets/${feed.policyId}${feed.tokenName}/transactions?from=${previous + 1}&to=${safeHeight}&order=asc&count=${BATCH_SIZE + 1}&page=1`
+      : `asset_txs?${new URLSearchParams({
+        _asset_policy: feed.policyId, _asset_name: feed.tokenName, _history: "true",
+        _after_block_height: String(previous + 1), block_height: `lte.${safeHeight}`,
+        order: "block_height.asc,tx_hash.asc", limit: String(BATCH_SIZE + 1),
+      })}`;
+    const rows = historyRows(await provider.get(path), BATCH_SIZE + 1);
     if (rows.some((row, index) => row.block_height <= previous || row.block_height > safeHeight ||
         (index > 0 && row.block_height < rows[index - 1].block_height)) ||
         new Set(rows.map(row => row.tx_hash)).size !== rows.length) {
-      throw new Error("Koios returned an inconsistent ADA/USD archive batch.");
+      throw new Error("The indexer returned an inconsistent ADA/USD archive batch.");
     }
     if (!cursor.reportCount && !rows.length) return { added: 0, more: false };
     const overflowingBlock = rows[BATCH_SIZE]?.block_height;

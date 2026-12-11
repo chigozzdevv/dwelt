@@ -170,17 +170,9 @@ async function monitoringProvider(name) {
     return new KoiosPreprodProvider(process.env.KOIOS_API_TOKEN?.trim());
   }
   if (name === "demeter") {
-    const { createProvider, publicProvider } = await import("../dist/node.js");
-    const config = publicProvider("preprod", { DEMETER_API_KEY: process.env.DEMETER_API_KEY });
-    if (!config) throw new Error("Demeter monitoring requires DEMETER_API_KEY.");
-    const provider = createProvider(config);
-    const http = Object.getOwnPropertyDescriptor(provider, "_axiosInstance")?.value;
-    if (!http?.defaults || !http.interceptors?.request) throw new Error("This Mesh version cannot configure Demeter request deadlines.");
-    http.defaults.timeout = 8_000;
-    http.interceptors.request.use(request => {
-      request.signal ??= AbortSignal.timeout(8_000);
-      return request;
-    });
+    const { demeterPreprodProvider } = await import("../dist/node.js");
+    const provider = demeterPreprodProvider();
+    if (!provider) throw new Error("Demeter monitoring requires DEMETER_API_KEY.");
     return provider;
   }
   throw new Error("Use --provider koios or --provider demeter.");

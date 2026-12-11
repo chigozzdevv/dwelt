@@ -12,20 +12,26 @@ const tx = (height: number) => hex(height);
 const unit = feed.policyId + feed.tokenName;
 const fast = async () => undefined;
 
-function ledger(reports: number[], height: number) {
+function ledger(reports: number[], height: number, indexer: "koios" | "blockfrost" = "koios") {
   let tip = height;
   const rewritten = new Set<number>();
   const provider = {
     get: vi.fn(async (path: string) => {
       if (path === "tip") return [{ block_height: tip, hash: hex(tip + 1000) }];
+      if (path === "blocks/latest") return { height: tip, hash: hex(tip + 1000) };
+      if (path.startsWith("blocks/")) {
+        const block = Number(path.slice("blocks/".length));
+        return { height: block, hash: hex(block + (rewritten.has(block) ? 2000 : 1000)) };
+      }
       const query = new URL(path, "https://example.com").searchParams;
       if (path.startsWith("blocks?")) {
         const block = Number(query.get("block_height")!.slice(3));
         return [{ block_height: block, hash: hex(block + (rewritten.has(block) ? 2000 : 1000)) }];
       }
-      const from = Number(query.get("_after_block_height"));
-      const to = Number(query.get("block_height")!.slice(4));
-      return reports.filter(block => block >= from && block <= to).slice(0, Number(query.get("limit")))
+      const from = Number(indexer === "blockfrost" ? query.get("from") : query.get("_after_block_height"));
+      const to = Number(indexer === "blockfrost" ? query.get("to") : query.get("block_height")!.slice(4));
+      const count = Number(query.get(indexer === "blockfrost" ? "count" : "limit"));
+      return reports.filter(block => block >= from && block <= to).slice(0, count)
         .map(block => ({ tx_hash: tx(block), block_height: block, block_time: block }));
     }),
     fetchUTxOs: vi.fn(async (hash: string) => {
@@ -72,6 +78,20 @@ it("waits 12 blocks and resumes only after the last saved block", async () => {
     const reports = [];
     for await (const report of restarted.reports(cursor)) reports.push(report.transaction);
     expect(reports).toEqual([tx(100), tx(101)]);
+  });
+});
+
+it("resumes a Koios archive through Demeter without changing its checkpoint rules", async () => {
+  await withArchive(async (state, archive) => {
+    const koios = ledger([100, 101, 102], 112);
+    await archive.sync(koios.provider, undefined, fast);
+    const demeter = ledger([100, 101, 102], 113, "blockfrost");
+    const resumed = new AdaArchive(state, feed, tx(100), "blockfrost");
+    expect(await resumed.sync(demeter.provider, undefined, fast)).toEqual({ added: 1, more: false });
+    expect((await resumed.status()).checkpoint?.height).toBe(101);
+    expect(demeter.provider.get).toHaveBeenCalledWith("blocks/100");
+    expect(demeter.provider.get).toHaveBeenCalledWith(`assets/${unit}/transactions?from=101&to=101&order=asc&count=49&page=1`);
+    expect(demeter.provider.fetchUTxOs).toHaveBeenCalledExactlyOnceWith(tx(101), undefined);
   });
 });
 

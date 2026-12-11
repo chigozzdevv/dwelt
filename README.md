@@ -45,7 +45,7 @@ node off-chain/scripts/read-feed.mjs BTC/USD
 node off-chain/scripts/read-feed.mjs NIGHT/ADA
 ```
 
-The reader uses public Preprod data and needs no signing wallet. Integer `price` values use the `decimals` from the catalog. BTC/USD and ETH/USD read fiat spot trades. NIGHT/ADA and USDCx/USD use signed mainnet pool observations, and the latter uses Dwelt ADA/USD to convert the pool ratio into dollars. [Publication and freshness rules](dwelt.md#additional-preprod-feeds)
+The reader uses public Preprod data and needs no signing wallet. Set `DEMETER_API_KEY` to use a Preprod Demeter port for reads. Integer `price` values use the `decimals` from the catalog. BTC/USD and ETH/USD read fiat spot trades. NIGHT/ADA and USDCx/USD use signed mainnet pool observations, and the latter uses Dwelt ADA/USD to convert the pool ratio into dollars. [Publication and freshness rules](dwelt.md#additional-preprod-feeds)
 
 ## Local development
 
@@ -141,9 +141,17 @@ docker compose exec monitor node /app/scripts/monitor-ada.mjs --summary --state 
 
 The monitor records freshness, unobserved time, chain-provider failures and source-to-confirmation delay. To send alerts on state changes, set `DWELT_MONITOR_WEBHOOK_URL` to an approved HTTPS endpoint in the Compose environment. For an independent datum-capable backup, provision and verify a Preprod provider port first. A configured Demeter port can read or publish through the same feed identity. For the keeper, remove `CARDANO_PROVIDER=koios` and set `DEMETER_API_KEY` to that port's key in its private environment before restarting it. `DWELT_CHAIN_DOH=1` enables the scoped DNS-over-HTTPS route for Koios when the host resolver fails.
 
+To measure Demeter alongside Koios, create a private `monitor-demeter/` directory writable by container UID 1000 and add a private `.env` containing `DEMETER_API_KEY`. The two monitors use separate state files. The Koios check runs every 90 seconds to conserve the public quota. The Demeter monitor checks every 15 seconds.
+
+```sh
+docker compose up -d --no-deps monitor-demeter
+docker compose logs --tail=20 monitor-demeter
+docker compose exec -T monitor-demeter node /app/scripts/monitor-ada.mjs --summary --state /monitor/ada-monitor.json
+```
+
 ### Archive confirmed reports
 
-Create a private `backfill/` directory writable by container UID 1000 alongside `state/` and `monitor/`. The `backfill` Compose service reads public Preprod data independently of the signer. It starts at Dwelt's first report, saves verified publications to its mounted directory, and resumes from the saved position after a restart.
+Create a private `backfill/` directory writable by container UID 1000 alongside `state/` and `monitor/`. The `backfill` Compose service reads Preprod data independently of the signer. It uses Demeter when the port key is configured in `monitor-demeter/.env` and Koios otherwise. It starts at Dwelt's first report, saves verified publications to its mounted directory, and resumes from its saved checkpoint when you restart it or change providers.
 
 ```sh
 docker compose up -d --no-deps backfill

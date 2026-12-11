@@ -1,12 +1,12 @@
 import { chainTime, findFxOracle, fxReportStatus, outRef } from "../dist/index.js";
 import { KoiosPreprodProvider } from "../dist/koios-provider.js";
-import { providerError } from "../dist/node.js";
+import { demeterPreprodProvider, providerError } from "../dist/node.js";
 import { findMarketPublisher } from "../dist/pool-publisher.js";
 import { readAdaPublisherEvidence, readMajorUsdPublisherEvidence } from "../dist/usd-publisher.js";
 import { preprodFeeds } from "./preprod-feed.mjs";
 
 async function read(pair, feed) {
-  const provider = new KoiosPreprodProvider(process.env.KOIOS_API_TOKEN?.trim() || undefined);
+  const provider = demeterPreprodProvider() ?? new KoiosPreprodProvider(process.env.KOIOS_API_TOKEN?.trim() || undefined);
   const { oracle, source } = feed;
   const identity = { network: "preprod", pair, feed };
   if (oracle.pair && oracle.pair !== pair) throw new Error("The configured oracle does not match the requested pair.");
