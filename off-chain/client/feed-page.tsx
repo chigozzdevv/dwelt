@@ -4,6 +4,7 @@ import { useNativeFeed } from "./native-feed";
 import { explorer, markText, relativeTime, units } from "./market";
 import { Metric } from "./metric";
 import { PriceChart } from "./price-chart";
+import { Header } from "./header";
 import "./styles.css";
 
 function IdentityRow({ name, value }: { name: string; value: string }) {
@@ -53,13 +54,7 @@ function Feeds() {
   const link = transaction ? explorer(config?.network, transaction) : null;
 
   return <>
-    <header className="app-header">
-      <div className="wrap">
-        <a className="brand" href="/" aria-label="Dwelt home"><span className="brand-mark" aria-hidden="true" /><strong>Dwelt</strong></a>
-        <nav aria-label="Primary"><a href="/feeds" aria-current="page">Feeds</a><a href="/demo">Demo</a></nav>
-        <div className="header-actions network-label">{config?.network === "devnet" ? "Local devnet" : config?.network}</div>
-      </div>
-    </header>
+    <Header />
     {error && <p className="system-message" role="status">{error}</p>}
     <main className="feed-workspace wrap" id="content" tabIndex={-1}>
       <div className="market-header">
@@ -68,6 +63,7 @@ function Feeds() {
           <span role="status" className={status === "live" ? "feed-state live-state" : "feed-state"}>
             <span className="visually-hidden">Status </span>{status === "warming" ? warming ?? statusLabel : statusLabel}
           </span>
+          <span className="network-label">{config?.network === "devnet" ? "Local devnet" : config?.network}</span>
         </div>
         <div className="metrics" aria-busy={status === "loading"}>
           <Metric label={reading?.twap && status !== "live" ? "Last verified TWAP" : "TWAP"}>{markText(reading?.twap, deployment?.baseDecimals ?? 6, quoteDecimals)}</Metric>
@@ -76,9 +72,12 @@ function Feeds() {
           <Metric label="Last observation">{reading ? relativeTime(reading.lastObservationMs, now) : "—"}</Metric>
         </div>
       </div>
-      <div className="feed-chart"><PriceChart pair={pair}
-        nativeIdentity={identity && config ? { ...identity, network: config.network } : undefined}
-        baseDecimals={deployment?.baseDecimals ?? 6} quoteDecimals={quoteDecimals} windowMs={deployment?.windowMs ?? 1_800_000} /></div>
+      <section className="panel history-card">
+        <h2>Price history</h2>
+        <div className="feed-chart"><PriceChart pair={pair}
+          nativeIdentity={identity && config ? { ...identity, network: config.network } : undefined}
+          baseDecimals={deployment?.baseDecimals ?? 6} quoteDecimals={quoteDecimals} windowMs={deployment?.windowMs ?? 1_800_000} /></div>
+      </section>
       <section className="metrics feed-metrics" aria-label="Feed verification">
         <Metric label="Quote reserve depth">{reading ? `${units(reading.depth, quoteDecimals)} ${quote}` : "—"}</Metric>
         <Metric label="Cost to move 5%">{reading?.costToMove ? `${units(reading.costToMove.fivePercent, quoteDecimals)} ${quote}` : "—"}</Metric>

@@ -8,6 +8,7 @@ import { BorrowTicket, SupplyTicket } from "./lending-ticket";
 import { LoanList } from "./loan-list";
 import { PriceChart } from "./price-chart";
 import { Metric } from "./metric";
+import { Header } from "./header";
 import "./styles.css";
 
 const pages = { markets: "Markets", borrow: "Borrow", supply: "Supply" } as const;
@@ -27,13 +28,14 @@ function WalletMenu({ session, shown, show, onConnect, onDisconnect, connecting 
     else dialog.current?.close();
   }, [shown]);
   const available = shown ? wallets() : [];
+  const label = connecting ? "Connecting…" : session ? shorten(session.address) : "Connect wallet";
   return <>
-    <button className="wallet-button" type="button" aria-haspopup="dialog" disabled={connecting} onClick={() => show(true)}>
+    <button className="wallet-button" title={label} aria-label={label} type="button" aria-haspopup="dialog" disabled={connecting} onClick={() => show(true)}>
       <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7">
         <path d="M19 8V4L5 6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16V8H5a2 2 0 0 1-2-1" />
         <path d="M21 12h-5a2 2 0 0 0 0 4h5" />
       </svg>
-      {connecting ? "Connecting…" : session ? shorten(session.address) : "Connect wallet"}
+      {label}
     </button>
     <dialog ref={dialog} className="wallet-list" aria-labelledby="wallet-title" onCancel={() => show(false)}
       onClick={event => { if (event.target === dialog.current) show(false); }}>
@@ -89,9 +91,8 @@ function Markets({ view }: { view: LendingView }) {
       <Metric label="Pool utilization">{utilization}</Metric>
     </div>
     <div className="lending-columns">
-      <section className="panel reserve-panel">
-        <div className="section-heading"><h2>Lending market</h2></div>
-        <div className="reserve-title"><span className="ada-icon" aria-hidden="true">₳</span><div><h3>Cardano</h3><span>ADA</span></div></div>
+      <section className="panel reserve-panel" aria-label="Lending market">
+        <div className="reserve-title"><span className="ada-icon" aria-hidden="true">₳</span><div><h2>Cardano</h2><span>ADA</span></div></div>
         <div className="reserve-details">
           <Metric label="Collateral">{feed ? token : "—"}</Metric>
           <Metric label="Borrow limit">{LENDING_RISK.maxLtvBps / 100}% LTV</Metric>
@@ -260,15 +261,13 @@ function App() {
   const network = view.config?.network;
   const txUrl = notice?.hash ? explorer(pending?.network ?? network, notice.hash) ?? `/api/demo/chain/txs/${notice.hash}` : null;
   return <>
-    <header className="app-header lending-header">
-      <div className="wrap">
-        <a className="brand" href="/" aria-label="Dwelt home"><span className="brand-mark" aria-hidden="true" /><strong>Dwelt</strong></a>
-        <nav aria-label="Lending navigation">{Object.entries(pages).map(([id, name]) =>
-          <a key={id} href={`#${id}`} aria-current={page === id ? "page" : undefined}>{name}</a>)}</nav>
-        <div className="header-actions"><WalletMenu connecting={connecting} session={session} shown={walletMenu} show={setWalletMenu}
-          onConnect={connect} onDisconnect={() => setSession(null)} /></div>
-      </div>
-    </header>
+    <Header />
+    <div className="wrap demo-tools">
+      <nav aria-label="Lending navigation">{Object.entries(pages).map(([id, name]) =>
+        <a key={id} href={`#${id}`} aria-current={page === id ? "page" : undefined}>{name}</a>)}</nav>
+      <WalletMenu connecting={connecting} session={session} shown={walletMenu} show={setWalletMenu}
+        onConnect={connect} onDisconnect={() => setSession(null)} />
+    </div>
     <main className="lending-workspace" id="content" tabIndex={-1}>
       <div className="lending-title">
         <h1>{page === "markets" ? "Lending markets" : pages[page]}</h1>
