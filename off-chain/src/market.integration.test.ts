@@ -173,7 +173,7 @@ it.runIf(canRun)("settles and liquidates an ADA/USD market using two timestamped
   const registration = await registerFeed(input, { ...config, tracked: true });
   await submitConfirmed(provider, registration.built, "feed");
   const usd = { fx: { ...fx.oracle, maxAgeMs: 120_000 }, maxLeverage: 10, maintenanceBps: 500, outageMs: 121_000 };
-  const deployment = { ...config, ...fixtureMarketConfig(), usd, baseSymbol: "ADA", baseDecimals: 6, feedName: registration.feedName };
+  const deployment = { ...config, ...fixtureMarketConfig(), windowMs: 40_000, usd, baseSymbol: "ADA", baseDecimals: 6, feedName: registration.feedName };
   const market = new DweltMarket({ ...input, deployment });
   const trading = new DweltMarket({ ...input, deployment, wallet: trader });
   const liquidation = new DweltMarket({ ...input, deployment, wallet: liquidator });
@@ -193,6 +193,8 @@ it.runIf(canRun)("settles and liquidates an ADA/USD market using two timestamped
     1_100_000_000n, 1_100_000_000n), "pool");
   await observe();
   await submitConfirmed(provider, await updateFixtureFx(input, fx.fixture, 980_000n), "fx");
+  const warmed = await market.oracle.current();
+  await waitUntil(provider, Number(warmed.datum.checkpoints.at(-1)!.time) + deployment.windowMs);
   expect((await market.oracle.tradingPrice()).price).toBe(980_000_000_000n);
   const longOffer = await offer();
   await expect(trading.openPosition(longOffer, { side: "long", size: 50_000_001n, margin: 5_000_000n })).rejects.toThrow();
