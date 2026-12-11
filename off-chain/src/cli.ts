@@ -6,6 +6,7 @@ import { clearAdaDelivery, recordAdaDelivery, restoreAdaDelivery, type DeliveryR
 import { hasBundledBlueprint } from "./blueprint.js";
 import { chainTime, type MarketInput, outRef } from "./ledger.js";
 import { DweltMarket, type Side } from "./market.js";
+import { changePoolSettings, runNativeCommand } from "./native-cli.js";
 import {
   ADA_MARKET_FILE, connectMarket, createProvider, createWalletFromEnv, DEPLOYMENT_FILE, loadActiveDeployment, loadDeployment, loadEnv,
   providerError, resolveNetwork, saveDeployment, submitConfirmed, topupOnDevnet, waitUntil,
@@ -18,7 +19,7 @@ import { buildMarketPublication, createMarketPublisher, findMarketPublisher, mar
 import { bootstrapFixtureFx, findFxOracle, type FxOracle, type FxReading, type FxReport, fxReportStatus,
   updateFixtureFx, validateFxOracle, verifyStableDecimals } from "./fx.js";
 import { inspectPreprod } from "./preprod.js";
-import { DEFAULT_PARAMS, FIXTURE_PARAMS, launchSettings, ProtocolSettings, readSettings } from "./settings.js";
+import { DEFAULT_PARAMS, FIXTURE_PARAMS, launchSettings, readSettings } from "./settings.js";
 import { adaPublisherOracle, buildAdaPublication, buildMajorUsdPublication, buildUsdPublication, createAdaPublisher,
   createMajorUsdPublisher, createPublisher, majorUsdPublisherOracle, readAdaPublisherEvidence, publisherOracle,
   readMajorUsdPublisherEvidence, readPublisherEvidence, USD_REFERENCE_ASSET, type AdaPublisher } from "./usd-publisher.js";
@@ -398,6 +399,11 @@ async function main() {
   const [entry = "status", ...tail] = process.argv.slice(2);
   const explicitPool = entry === "pool";
   const [command = "status", ...args] = explicitPool ? tail : [entry, ...tail];
+  if (["feed-register", "feed-read", "feed-status", "feed-observe", "feed-keeper", "feed-swap",
+    "feed-pause", "feed-unpause", "feed-apply-settings"].includes(command)) {
+    await runNativeCommand(command, args, environment(command !== "feed-read" && command !== "feed-status"));
+    return;
+  }
   if (command === "usd-quote" || command === "ada-quote") {
     show(command === "ada-quote"
       ? { asset: ADA, reference: ADA_REFERENCE, ...await adaQuote() }
@@ -551,25 +557,14 @@ async function main() {
       ), "pool"));
       return;
     case "pause":
-    case "unpause": {
-      if (!pool) throw new Error("Settings apply to pool deployments.");
-      const settings = new ProtocolSettings({ ...context, deployment: pool.settings });
-      const { params, datum } = await settings.read();
-      const paused = command === "pause";
-      if (params.paused === paused) throw new Error(`The current pause flag is already ${paused}.`);
-      if (datum.next !== null) throw new Error("A Settings proposal is already pending. Run apply-settings when it becomes eligible.");
-      const pending = await settings.propose({ ...params, paused }, env.provider.kind === "yaci" ? 20_000 : 180_000);
-      console.log(`Proposed ${await submitConfirmed(provider, pending.built, "settings")}. Apply after ${new Date(pending.applyAfter).toISOString()}.`);
-      return;
-    }
+    case "unpause":
     case "apply-settings": {
       if (!pool) throw new Error("Settings apply to pool deployments.");
-      const settings = new ProtocolSettings({ ...context, deployment: pool.settings });
-      console.log(await submitConfirmed(provider, await settings.apply(), "settings"));
+      await changePoolSettings(context, pool.settings, command, env.provider.kind === "yaci");
       return;
     }
     default:
-      throw new Error("Use status | price-proof | {ada,usd,btc,eth,usdcx,night}-{quote,init,publish,keeper,status} | deploy-ada | inspect-preprod | deploy-fixture | deploy | observe | keeper | list | offer | withdraw | open | margin | close | liquidate | outage-refund | fixture-keeper | fixture-reserves | fixture-fx | pause | unpause | apply-settings.");
+      throw new Error("Use feed-register | feed-{read,status,observe,keeper,swap,pause,unpause,apply-settings} | status | price-proof | {ada,usd,btc,eth,usdcx,night}-{quote,init,publish,keeper,status} | deploy-ada | inspect-preprod | deploy-fixture | deploy | observe | keeper | list | offer | withdraw | open | margin | close | liquidate | outage-refund | fixture-keeper | fixture-reserves | fixture-fx | pause | unpause | apply-settings.");
   }
 }
 

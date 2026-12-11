@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { TxBuilder, type BuiltTx } from "@meshsdk/core";
 
 import type { MarketInput } from "./ledger.js";
@@ -19,9 +19,9 @@ export async function restoreAdaDelivery(input: MarketInput, policyId: string, f
   const record = JSON.parse(contents) as {
     policyId: string; transaction: ReturnType<BuiltTx["toJSON"]>; reference?: DeliveryReference;
   };
-  if (record.policyId !== policyId) throw new Error("The pending ADA/USD publication belongs to a different feed.");
+  if (record.policyId !== policyId) throw new Error("The pending publication belongs to a different feed.");
   const built = await new TxBuilder(input).restore(record.transaction);
-  if (!built.signedTx) throw new Error("The pending ADA/USD publication is missing its signature.");
+  if (!built.signedTx) throw new Error("The pending publication is missing its signature.");
   return { txHash: built.txHash, check: watchAdaPublication(built), reference: record.reference };
 }
 
@@ -30,7 +30,7 @@ export async function recordAdaDelivery(built: BuiltTx, policyId: string, file =
     const temporary = `${file}.${randomUUID()}.tmp`;
     try {
       writeFileSync(temporary, JSON.stringify({ policyId, transaction: built.toJSON(), reference }), { flag: "wx", mode: 0o600, flush: true });
-      renameSync(temporary, file);
+      linkSync(temporary, file);
     } finally {
       rmSync(temporary, { force: true });
     }

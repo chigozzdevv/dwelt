@@ -2,7 +2,7 @@
   "baseSymbol": "tMIN",
   "baseDecimals": 0,
   "poolAddress": "addr_test1zrtt4xm4p84vse3g3l6swtf2rqs943t0w39ustwdszxt3l5rajt8r8wqtygrfduwgukk73m5gcnplmztc5tl5ngy0upqhns793",
-  "windowMs": 600000,
+  "windowMs": 1800000,
   "maxStalenessMs": 360000,
   "warmup": 5,
   "source": {

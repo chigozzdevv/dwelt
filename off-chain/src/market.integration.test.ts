@@ -3,21 +3,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { config as dotenv } from "dotenv";
-import { type BuiltTx, deserializeAddress, MeshWallet, YaciProvider } from "@meshsdk/core";
+import { type BuiltTx, deserializeAddress, guard, mConStr0, MeshWallet, output, referenceInput, spend,
+  TxBuilder, validity, YaciProvider } from "@meshsdk/core";
 import { expect, it } from "vitest";
 
 import { recordAdaDelivery, restoreAdaDelivery } from "./ada-delivery.js";
 import { bootstrapFixtureFx, fxReportStatus, readFxOracle, updateFixtureFx } from "./fx.js";
-import { hasBundledBlueprint } from "./blueprint.js";
-import { chainTime, lovelace, outRef, resolveDevnetNetwork } from "./ledger.js";
+import { hasBundledBlueprint, scriptFromBlueprint } from "./blueprint.js";
+import { activeSigner, chainTime, lovelace, outRef, resolveDevnetNetwork, validityAtTip } from "./ledger.js";
 import { DweltMarket } from "./market.js";
 import { submitConfirmed, topupOnDevnet, waitUntil } from "./node.js";
-import { type DirectMarketDeployment, fixtureMarketConfig, type MarketDeployment, registerFeed } from "./oracle.js";
+import { type DirectMarketDeployment, DweltOracle, fixtureMarketConfig, type MarketDeployment,
+  registerFeed, registerNativeFeed } from "./oracle.js";
 import { bootstrapFixture, invertPoolSource, PRICE_SCALE, setFixtureReserves } from "./pool.js";
 import { buildMarketPublication, createMarketPublisher, findMarketPublisher, marketPublisherOracle,
   type MarketQuote } from "./pool-publisher.js";
 import { NIGHT_ADA_POOL } from "./pool-source.js";
-import { FIXTURE_PARAMS, launchSettings } from "./settings.js";
+import { FIXTURE_PARAMS, launchSettings, ProtocolSettings } from "./settings.js";
+import { bootstrapTestPool, swapTestPool } from "./test-pool.js";
 import {
   adaPublisherOracle, buildAdaPublication, buildUsdPublication, createAdaPublisher, createPublisher,
   publisherOracle, readAdaPublisherEvidence, readPublisherEvidence,
@@ -47,6 +50,134 @@ async function fundedWallet(provider: YaciProvider, amount: string) {
   await topupOnDevnet(provider, address, amount);
   return wallet;
 }
+
+it.runIf(canRun)("checks native oracle robustness against real test pool swaps and signed reports", async () => {
+  const provider = new YaciProvider(indexer!, admin!);
+  const owner = await fundedWallet(provider, "2000");
+  const trader = await fundedWallet(provider, "1000");
+  const network = await resolveDevnetNetwork(provider);
+  const input = { provider, network, wallet: owner };
+  const traderInput = { ...input, wallet: trader };
+  const params = { ...FIXTURE_PARAMS, maxMoveBpsPerMin: 300 };
+  const config = { windowMs: 28_000, maxStalenessMs: 62_000, warmup: params.warmup };
+  const settings = await launchSettings({ ...input, params, applyDelay: 3_000 });
+  await submitConfirmed(provider, settings.built, "settings");
+  const pool = await bootstrapTestPool(input, { ada: 1_000_000_000n, token: 1_000_000_000n });
+  await submitConfirmed(provider, pool.built, "pool");
+  const native = await registerNativeFeed(input, {
+    ...config, settings: settings.deployment, source: pool.source,
+    poolAddress: pool.poolAddress, baseSymbol: "tDWLT", baseDecimals: 6, quoteSymbol: "ADA", quoteDecimals: 6,
+  });
+  await submitConfirmed(provider, native.built, "feed");
+  const lpMarket = new DweltMarket({ ...input, deployment: native.deployment });
+  const market = new DweltMarket({ ...traderInput, deployment: native.deployment });
+  const oracle: DweltOracle = market.oracle;
+  const order = { side: "long" as const, size: 20_000_000n, margin: 10_000_000n };
+  async function offer() {
+    const hash = await submitConfirmed(provider, await lpMarket.createOffer(50_000_000n), "offer");
+    const opened = (await lpMarket.listOffers()).find(offer => offer.utxo.input.txHash === hash);
+    if (!opened) throw new Error("The local LP offer was not indexed.");
+    return opened;
+  }
+
+  async function observe() {
+    const { datum } = await oracle.current();
+    await waitUntil(provider, Number(datum.lastObservationUpperMs) + params.minGapMs);
+    await submitConfirmed(provider, await oracle.observe(), "feed");
+    return (await oracle.current()).datum;
+  }
+
+  expect((await oracle.read()).status).toBe("warming");
+  const liquidity = await offer();
+  await expect(market.openPosition(liquidity, order)).rejects.toThrow();
+  console.log("Waiting for the native feed's initial averaging window");
+  let initial = await oracle.read();
+  for (let observations = 0; initial.status === "warming" && observations < 10; observations++) {
+    await observe();
+    initial = await oracle.read();
+  }
+  expect(initial.status).toBe("live");
+  expect(initial.nativeReading?.twap).toBe(PRICE_SCALE);
+  expect(initial.nativeReading?.depth).toBe(1_000_000_000n);
+  const openHash = await submitConfirmed(provider, await market.openPosition(liquidity, order), "position");
+  const position = (await market.listPositions()).find(value => value.utxo.input.txHash === openHash);
+  if (!position) throw new Error("The local position was not indexed.");
+  expect(position.entryPrice).toBe(initial.nativeReading?.twap);
+
+  const anchorBuilder = new TxBuilder(traderInput);
+  const reporter = await activeSigner(anchorBuilder, trader);
+  const anchor = scriptFromBlueprint("test_anchor.spend", [
+    reporter.key, oracle.policyId, native.deployment.feedName, config.windowMs, config.maxStalenessMs, config.warmup,
+  ]);
+  const anchorAddress = anchorBuilder.scriptAddress(anchor);
+  const anchorHash = await submitConfirmed(provider, await anchorBuilder.build([
+    output({ label: "anchor", address: anchorAddress, value: { lovelace: 3_000_000n },
+      datum: { type: "inline", data: mConStr0([]) } }),
+  ], { payer: trader }), "anchor");
+  const challenge = (await provider.fetchAddressUTxOs(anchorAddress)).find(utxo => utxo.input.txHash === anchorHash);
+  if (!challenge) throw new Error("The local anchor challenge was not indexed.");
+
+  const spike = await swapTestPool(traderInput, pool.deployment, "ada", 250_000_000n);
+  await submitConfirmed(provider, spike.built, "pool");
+  const spiked = await observe();
+  expect(spiked.pendingPrice).toBeGreaterThan(PRICE_SCALE * 15n / 10n);
+  expect(spiked.price).toBe(PRICE_SCALE);
+  expect((await oracle.read()).nativeReading?.twap).toBe(PRICE_SCALE);
+  const { utxo: feed } = await oracle.current();
+  const range = await validityAtTip(traderInput, 20_000);
+  const report = (price: bigint) => anchorBuilder.build([
+    guard.pubKey({ keyHash: reporter.key }),
+    referenceInput({ utxo: feed }),
+    validity({ from: range.from, until: range.until }),
+    spend.plutus({ utxo: challenge, script: anchor,
+      redeemer: { data: mConStr0([price, range.from]) } }),
+  ], { payer: trader });
+  await expect(report(spiked.pendingPrice)).rejects.toThrow(/script evaluation failed/);
+  const acceptedReportHash = await submitConfirmed(provider, await report(PRICE_SCALE));
+  console.log("Native anchor declined the outlier and confirmed the in-band report", acceptedReportHash);
+
+  const unwind = await swapTestPool(traderInput, pool.deployment, "token", spike.amountOut);
+  expect(unwind.amountOut).toBeLessThan(250_000_000n);
+  await submitConfirmed(provider, unwind.built, "pool");
+  const reverted = await observe();
+  expect(reverted.pendingPrice).toBeLessThan(PRICE_SCALE * 101n / 100n);
+  expect(reverted.price).toBeLessThan(PRICE_SCALE * 101n / 100n);
+
+  const sustained = await swapTestPool(traderInput, pool.deployment, "ada", 250_000_000n);
+  await submitConfirmed(provider, sustained.built, "pool");
+  const first = await observe();
+  const second = await observe();
+  expect(second.price).toBeGreaterThan(first.price);
+  expect(second.price).toBeLessThan(second.pendingPrice);
+  const elapsed = second.lastObservationMs - first.lastObservationMs;
+  const maxMove = BigInt(params.maxMoveBpsPerMin) * first.price * elapsed / 600_000_000n;
+  expect(second.price - first.price).toBeLessThanOrEqual(maxMove);
+
+  const governance = new ProtocolSettings({ ...input, deployment: settings.deployment });
+  async function apply(paused: boolean) {
+    const proposal = await governance.propose({ ...params, paused }, 15_000);
+    await submitConfirmed(provider, proposal.built, "settings");
+    await waitUntil(provider, proposal.applyAfter);
+    await submitConfirmed(provider, await governance.apply(), "settings");
+  }
+  await apply(true);
+  expect((await oracle.read()).status).toBe("paused");
+  await expect(oracle.observe()).rejects.toThrow(/paused/);
+  await apply(false);
+  const resumed = await observe();
+  expect(resumed.lastObservationMs).toBeGreaterThan(second.lastObservationMs);
+  expect(resumed.price).toBeGreaterThan(second.price);
+  expect((await oracle.tradingPrice()).price).toBeGreaterThan(position.entryPrice);
+  const closeHash = await submitConfirmed(provider, await market.closePosition(position));
+  console.log("Native perp opened and closed against the pinned Dwelt feed", { openHash, closeHash });
+  expect(await market.listPositions()).toHaveLength(0);
+
+  const staleLiquidity = await offer();
+  await waitUntil(provider, Number(resumed.lastObservationMs) + config.maxStalenessMs + 1_000);
+  expect((await oracle.read()).status).toBe("stale");
+  await expect(market.openPosition(staleLiquidity, order)).rejects.toThrow();
+  await submitConfirmed(provider, await lpMarket.withdrawOffer(staleLiquidity));
+}, 360_000);
 
 it.runIf(canRun)("mints and updates an authenticated NIGHT/ADA report on the devnet", async () => {
   const provider = new YaciProvider(indexer!, admin!);

@@ -24,6 +24,48 @@ x-market: &market
   mem_limit: 512m
 
 services:
+  native:
+    <<: *runtime
+    profiles: [native]
+    image: ${DWELT_NATIVE_IMAGE:-dwelt-offchain:native}
+    working_dir: /state
+    command: [node, /app/dist/cli.js, feed-keeper, native-feed.json]
+    environment:
+      INDEXER_URL: ""
+    volumes: ["./native:/state"]
+    cpus: 0.5
+    mem_limit: 512m
+
+  native-monitor:
+    <<: *runtime
+    profiles: [native]
+    image: ${DWELT_NATIVE_IMAGE:-dwelt-offchain:native}
+    command: [node, /app/scripts/monitor-feed.mjs, /feed/native-feed.json]
+    env_file:
+      - ./monitor-demeter/.env
+    environment:
+      CARDANO_NETWORK: preprod
+      INDEXER_URL: ""
+    volumes: ["./native/native-feed.json:/feed/native-feed.json:ro"]
+    cpus: 0.25
+    mem_limit: 256m
+
+  native-backfill:
+    <<: *runtime
+    profiles: [native]
+    image: ${DWELT_NATIVE_IMAGE:-dwelt-offchain:native}
+    command: [node, /app/scripts/backfill-feed.mjs, --manifest, /feed/native-feed.json, --state, /archive]
+    env_file:
+      - ./monitor-demeter/.env
+    environment:
+      CARDANO_NETWORK: preprod
+      INDEXER_URL: ""
+    volumes:
+      - ./native/native-feed.json:/feed/native-feed.json:ro
+      - ./native-archive:/archive
+    cpus: 0.25
+    mem_limit: 256m
+
   keeper:
     <<: *runtime
     working_dir: /state

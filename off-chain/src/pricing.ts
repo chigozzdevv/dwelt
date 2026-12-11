@@ -39,6 +39,22 @@ const BPS = 10_000n;
 
 type RiskPosition = Pick<Position, "side" | "entryPrice" | "size" | "margin">;
 
+function inBpsRange(bps: number): boolean {
+  return Number.isSafeInteger(bps) && bps >= 0 && bps <= Number(BPS);
+}
+
+export function costToMove(depth: bigint, moveBps: number): bigint {
+  if (depth < 0n || !inBpsRange(moveBps)) throw new RangeError("Cost needs nonnegative depth and a move from 0 to 10,000 basis points.");
+  const move = BigInt(moveBps);
+  return depth * move * move * (BPS - move) / (4n * BPS ** 3n);
+}
+
+export function anchorOk(reported: bigint, reading: { twap: bigint }, maxDeviationBps: number): boolean {
+  if (reported <= 0n || reading.twap <= 0n || !inBpsRange(maxDeviationBps)) return false;
+  const deviation = reported >= reading.twap ? reported - reading.twap : reading.twap - reported;
+  return deviation * BPS <= reading.twap * BigInt(maxDeviationBps);
+}
+
 export function stablePriceToUsd(stablePrice: bigint, stableUsdMicros: bigint): bigint {
   return stablePrice * stableUsdMicros / USD_MICROS;
 }

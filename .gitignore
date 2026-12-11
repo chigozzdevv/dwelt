@@ -24,6 +24,10 @@ node_modules/
 /off-chain/*-pending.json
 /off-chain/*-pending.json.*.tmp
 /off-chain/ada-market.json
+/off-chain/native-feed.json
+/off-chain/*-feed.json.pending.json
+/off-chain/*-feed.json.pending.json.*.tmp
+/off-chain/*-feed.json.settings-pending.json
 
 # IDE
 .idea/

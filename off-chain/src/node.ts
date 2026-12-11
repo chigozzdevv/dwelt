@@ -14,6 +14,8 @@ import { chainTime, resolveDevnetNetwork, signAndSubmit } from "./ledger.js";
 import { DweltMarket } from "./market.js";
 import { isDirectMarket, type MarketDeployment } from "./oracle.js";
 
+export * from "./native-history.js";
+
 const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
 export type Network = keyof typeof NETWORK_IDS;
 
@@ -237,7 +239,7 @@ export async function trackAdaPublication(
 
 export function watchAdaPublication(built: Pick<BuiltTx, "txHash" | "validity" | "submit">) {
   const until = built.validity?.until;
-  if (until === undefined) throw new Error("The ADA/USD publication needs a bounded validity interval.");
+  if (until === undefined) throw new Error("The publication needs a bounded validity interval.");
 
   let accepted = false;
   let retryAt = 0;
