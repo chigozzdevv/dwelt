@@ -11,6 +11,7 @@ const root = new URL("./", import.meta.url);
 const chainPrefix = "/api/demo/chain/";
 const poolPath = "/api/demo/cardano-pool";
 let poolSnapshot: { until: number; request: ReturnType<typeof readMainnetPoolComparison> } | undefined;
+let lastPoolSnapshot: Awaited<ReturnType<typeof readMainnetPoolComparison>> | undefined;
 
 function readFile(path: string): string {
   try {
@@ -59,7 +60,14 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
   void (async () => {
     if (path.pathname === poolPath && req.method === "GET") {
       if (!poolSnapshot || poolSnapshot.until <= Date.now()) {
-        poolSnapshot = { until: Date.now() + 30_000, request: readMainnetPoolComparison() };
+        const request = readMainnetPoolComparison().then((snapshot) => {
+          lastPoolSnapshot = snapshot;
+          return snapshot;
+        }).catch((error: unknown) => {
+          if (!lastPoolSnapshot) throw error;
+          return lastPoolSnapshot;
+        });
+        poolSnapshot = { until: Date.now() + 30_000, request };
       }
       return json(res, 200, await poolSnapshot.request);
     }
