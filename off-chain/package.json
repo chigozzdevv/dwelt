@@ -35,8 +35,8 @@
   },
   "dependencies": {
     "@contracts-library/meshjs": "0.2.0",
+    "@fontsource-variable/geist": "5.3.1",
     "@fontsource-variable/geist-mono": "5.3.1",
-    "@fontsource-variable/instrument-sans": "5.3.1",
     "@meshsdk/core": "2.0.1",
     "dotenv": "^16.4.0",
     "lightweight-charts": "^5.2.0",
