@@ -77,10 +77,12 @@ export function decodeFxReport(cbor: string): FxReport {
   return { stableUsdMicros, observedAtMs, expiresAtMs };
 }
 
-export function fxReportData(report: FxReport): Data {
-  return mConStr0([mConStr2([new Map<Data, Data>([
+export function fxReportData(report: FxReport, evidence?: Data): Data {
+  const fields = new Map<Data, Data>([
     [0, report.stableUsdMicros], [1, report.observedAtMs], [2, report.expiresAtMs], [3, 6],
-  ])])]);
+  ]);
+  if (evidence !== undefined) fields.set(4, evidence);
+  return mConStr0([mConStr2([fields])]);
 }
 
 export function fxReportStatus(report: FxReport, maxAgeMs: number, lower: bigint, upper?: bigint): FxStatus {
@@ -90,15 +92,25 @@ export function fxReportStatus(report: FxReport, maxAgeMs: number, lower: bigint
   return "live";
 }
 
-async function currentFx(provider: IFetcher, oracle: Pick<FxOracle, "address" | "policyId" | "tokenName">): Promise<FxReading> {
+export async function findFxOracle(
+  provider: IFetcher,
+  oracle: Pick<FxOracle, "address" | "policyId" | "tokenName">,
+): Promise<FxReading | undefined> {
   const unit = oracle.policyId + oracle.tokenName;
   const utxos = await provider.fetchAddressUTxOs(oracle.address, unit);
+  if (utxos.length === 0) return undefined;
   const matches = utxos.filter((candidate) => candidate.output.address === oracle.address &&
     candidate.output.amount.length === 2 && lovelace(candidate) > 0n && hasAsset(candidate, unit));
   if (matches.length !== 1 || !matches[0].output.plutusData) {
     throw new Error("Expected one inline stable/USD oracle output holding the configured singleton token.");
   }
   return { utxo: matches[0], report: decodeFxReport(matches[0].output.plutusData) };
+}
+
+async function currentFx(provider: IFetcher, oracle: Pick<FxOracle, "address" | "policyId" | "tokenName">): Promise<FxReading> {
+  const reading = await findFxOracle(provider, oracle);
+  if (!reading) throw new Error("The configured stable/USD oracle output is missing.");
+  return reading;
 }
 
 export async function readFxOracle(provider: IFetcher, oracle: FxOracle): Promise<FxReading> {

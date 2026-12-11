@@ -44,6 +44,21 @@ just -f off-chain/Justfile cli price-proof
 
 For ADA/USD, `price-proof` traces a currently usable transaction price to the tracked pool observation, the exact sampled pool output and the FX report. It prints raw reserves, timestamps, price scale and the validity interval. It requires an indexer with historical transaction outputs. The CLI and UI share the local `off-chain/deployment.json`. Keep that file for as long as its market has funds. Existing token/ADA deployments retain their original contract and settlement rules.
 
+## Publish Dwelt's USD reference
+
+`usd-quote` reads real Gemini and Bitstamp USDC/USD trades and calculates a USDCx redemption-based reference with source timestamps. It works without a wallet or a Cardano provider. `usd-init` publishes the first report. `usd-publish` submits a newer report once, and `usd-keeper` polls for updates. `usd-status` reads the current on-chain report, its source evidence and the oracle identity a market can pin.
+
+```sh
+just -f off-chain/Justfile cli usd-quote
+just -f off-chain/Justfile cli usd-init
+just -f off-chain/Justfile cli usd-keeper
+just -f off-chain/Justfile cli usd-status
+```
+
+Build the blueprint and use a dedicated, funded publisher wallet with a separate ADA collateral output for transactions. The CLI locks 4 ADA in the publisher state and saves its identity to `off-chain/usd-publisher.json`. Keep that file with the operator configuration. The root `.env` supplies the local devnet endpoint. Public networks use the selected `CARDANO_NETWORK` and a configured chain provider when the local endpoint is blank.
+
+The publisher reports the redemption-based USD value of the exact mainnet USDCx asset. The fixture market continues to use its simulated token. A USD perp that uses this publisher must pin its reported oracle identity and an eligible ADA/USDCx pool on the same network. [Publisher specification](dwelt.md#dwelt-usd-publisher)
+
 ## Preprod
 
 Run `just -f off-chain/Justfile cli inspect-preprod` for a read-only check of the public Minswap tADA/tUSDM pool and the historical Charli3 ADA/USD reference. It works without a wallet, deployment or provider key. The date and expiry belong to the reported observation. [Public source checks](dwelt.md#preprod-ada-price-sources)

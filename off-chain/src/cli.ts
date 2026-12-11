@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { hasBundledBlueprint } from "./blueprint.js";
@@ -10,23 +10,83 @@ import {
 } from "./node.js";
 import { type FeedConfig, fixtureMarketConfig, type MarketConfig, type MarketDeployment, registerFeed } from "./oracle.js";
 import { ADA, bootstrapFixture, invertPoolSource, poolSample, readPool, sameAsset, setFixtureReserves } from "./pool.js";
-import { bootstrapFixtureFx, fxReportStatus, updateFixtureFx, validateFxOracle, verifyStableDecimals } from "./fx.js";
+import { bootstrapFixtureFx, findFxOracle, fxReportStatus, updateFixtureFx, validateFxOracle, verifyStableDecimals } from "./fx.js";
 import { inspectPreprod } from "./preprod.js";
 import { DEFAULT_PARAMS, FIXTURE_PARAMS, launchSettings, ProtocolSettings, readSettings } from "./settings.js";
+import { buildUsdPublication, createPublisher, publisherOracle, readPublisherEvidence, USD_REFERENCE_ASSET, type UsdPublisher } from "./usd-publisher.js";
+import { readLiveUsdQuote } from "./usd-source.js";
 
 const decimal = (n: unknown) => typeof n === "bigint" ? n.toString() : n;
 function show(value: unknown): void {
   console.log(JSON.stringify(value, (_key, v: unknown) => decimal(v), 2));
 }
 
-function environment(requireWallet = true) {
+function environment(requireWallet = true, allowMainnet = false) {
   if (!hasBundledBlueprint()) throw new Error("No blueprint bundled. Run `just build-on-chain` first.");
   const result = loadEnv(undefined, requireWallet);
   if (!result.ok) throw new Error(`Missing configuration: ${result.missing.join(", ")}. See off-chain/.env.example.`);
-  if (result.env.network === "mainnet" && result.env.provider.kind !== "yaci") {
+  if (!allowMainnet && result.env.network === "mainnet" && result.env.provider.kind !== "yaci") {
     throw new Error("Use Preprod, Preview, or the local devnet for the demo.");
   }
   return result.env;
+}
+
+const USD_PUBLISHER_FILE = "usd-publisher.json";
+const USD_REFERENCE = "USDCx redemption in USDC";
+
+async function runUsdPublisher(command: "usd-init" | "usd-publish" | "usd-keeper" | "usd-status") {
+  const saved = existsSync(USD_PUBLISHER_FILE);
+  if (!saved && command !== "usd-init") throw new Error("Initialize the USD publisher with usd-init first.");
+  const env = environment(command !== "usd-status", true);
+  const client = command === "usd-status"
+    ? { provider: createProvider(env.provider), wallet: undefined }
+    : await createWalletFromEnv(env);
+  const input = { ...client, network: await resolveNetwork(env, client.provider) };
+  const { provider } = input;
+  const deployment = saved
+    ? JSON.parse(readFileSync(USD_PUBLISHER_FILE, "utf8")) as UsdPublisher
+    : await createPublisher(input);
+  const oracle = publisherOracle(deployment, input.network);
+
+  async function tick() {
+    const current = await findFxOracle(provider, oracle);
+    if (command === "usd-status" || (command === "usd-init" && current)) {
+      const status = current
+        ? fxReportStatus(current.report, oracle.maxAgeMs, BigInt(await chainTime(provider))) : "missing";
+      return {
+        network: deployment.network, oracle, reference: USD_REFERENCE, status,
+        ...current && { output: outRef(current.utxo), report: current.report, observations: readPublisherEvidence(current) },
+      };
+    }
+    if (!current && command !== "usd-init") throw new Error("The publisher output is missing. Run usd-init to recover initialization.");
+    const quote = await readLiveUsdQuote({ maxAgeMs: oracle.maxAgeMs });
+    if (current && current.report.observedAtMs >= quote.report.observedAtMs) {
+      return { oracle, output: outRef(current.utxo), updated: false, report: current.report };
+    }
+    const observed = Math.max(...quote.observations.map((trade) => Number(trade.observedAtMs)));
+    const expiry = Number(quote.report.expiresAtMs);
+    await waitUntil(provider, observed, Math.max(0, Math.min(60_000, expiry - Date.now())));
+    const built = await buildUsdPublication(input, deployment, quote, current);
+    if (!saved) {
+      writeFileSync(USD_PUBLISHER_FILE, `${JSON.stringify(deployment, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+    }
+    const txHash = await submitConfirmed(provider, built, "fx");
+    return { network: deployment.network, oracle, reference: USD_REFERENCE, txHash, updated: true, ...quote };
+  }
+
+  if (command !== "usd-keeper") {
+    show(await tick());
+    return;
+  }
+  for (;;) {
+    try {
+      const result = await tick();
+      if ("txHash" in result) show(result);
+    } catch (error) {
+      console.error(providerError(error));
+    }
+    await sleep(15_000);
+  }
 }
 
 function deployment() {
@@ -138,6 +198,14 @@ function quantity(value: string | undefined, label: string): bigint {
 
 async function main() {
   const [command = "status", ...args] = process.argv.slice(2);
+  if (command === "usd-quote") {
+    show({ asset: USD_REFERENCE_ASSET, reference: USD_REFERENCE, ...await readLiveUsdQuote() });
+    return;
+  }
+  if (command === "usd-init" || command === "usd-publish" || command === "usd-keeper" || command === "usd-status") {
+    await runUsdPublisher(command);
+    return;
+  }
   if (command === "inspect-preprod") {
     const report = await inspectPreprod();
     show(report);
@@ -265,7 +333,7 @@ async function main() {
       return;
     }
     default:
-      throw new Error("Use status | price-proof | inspect-preprod | deploy-fixture | deploy | observe | keeper | list | offer | withdraw | open | margin | close | liquidate | outage-refund | fixture-keeper | fixture-reserves | fixture-fx | pause | unpause | apply-settings.");
+      throw new Error("Use status | price-proof | usd-quote | usd-init | usd-publish | usd-keeper | usd-status | inspect-preprod | deploy-fixture | deploy | observe | keeper | list | offer | withdraw | open | margin | close | liquidate | outage-refund | fixture-keeper | fixture-reserves | fixture-fx | pause | unpause | apply-settings.");
   }
 }
 
