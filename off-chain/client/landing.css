@@ -100,7 +100,7 @@
   color: var(--text);
   background: #23302f;
 }
-.sim-plot { cursor: crosshair; outline-offset: 4px; touch-action: pan-y; }
+.sim-plot { cursor: crosshair; outline-offset: 4px; touch-action: pan-y pinch-zoom; }
 .sim-plot:focus-visible { outline: 1px solid var(--mint); }
 .sim-plot svg { width: 100%; display: block; user-select: none; }
 .sim-plot text { fill: var(--muted); font: 12px var(--mono); }

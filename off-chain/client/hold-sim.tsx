@@ -58,6 +58,13 @@ export function illustration(mode: Scenario, drop = releaseAt) {
   });
 }
 
+type Gesture = "tap" | "scroll" | "seek";
+
+export function touchGesture(dx: number, dy: number): Gesture {
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return "tap";
+  return Math.abs(dx) > Math.abs(dy) ? "seek" : "scroll";
+}
+
 export function HoldSim() {
   const [mode, setMode] = useState<Scenario>("example");
   const [drop, setDrop] = useState(releaseAt);
@@ -67,6 +74,7 @@ export function HoldSim() {
   const [playing, setPlaying] = useState(false);
   const [width, setWidth] = useState(880);
   const plot = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ x: number; y: number; gesture: Gesture } | null>(null);
   const clipId = useId();
   const points = useMemo(() => illustration(mode, drop), [mode, drop]);
   const last = points.length - 1;
@@ -185,17 +193,31 @@ export function HoldSim() {
         aria-valuemin={0} aria-valuemax={last * minutes} aria-valuenow={point.minute}
         aria-valuetext={`${point.minute} minutes, ${reading} ADA. Borrow limit ${limit.toFixed(2)} ADA.`}
         onPointerDown={event => {
-          if (event.isPrimary && event.button === 0) event.currentTarget.setPointerCapture(event.pointerId);
+          if (!event.isPrimary || event.button !== 0) return;
+          drag.current = { x: event.clientX, y: event.clientY, gesture: event.pointerType === "touch" ? "tap" : "seek" };
+          event.currentTarget.setPointerCapture(event.pointerId);
         }}
         onPointerMove={event => {
           if (!event.isPrimary) return;
-          if (event.currentTarget.hasPointerCapture(event.pointerId)) seek(position(event.clientX));
-          else if (event.pointerType !== "touch") setHover(position(event.clientX));
+          const start = drag.current;
+          if (!start) {
+            if (event.pointerType !== "touch") setHover(position(event.clientX));
+            return;
+          }
+          if (start.gesture === "tap") start.gesture = touchGesture(event.clientX - start.x, event.clientY - start.y);
+          if (start.gesture === "seek") seek(position(event.clientX));
         }}
         onPointerUp={event => {
-          if (event.isPrimary && event.button === 0) seek(position(event.clientX));
+          if (!event.isPrimary || event.button !== 0) return;
+          if (drag.current && drag.current.gesture !== "scroll") seek(position(event.clientX));
+          drag.current = null;
         }}
-        onPointerCancel={() => setHover(undefined)} onPointerLeave={() => setHover(undefined)} onBlur={() => setHover(undefined)}
+        onLostPointerCapture={event => { if (event.isPrimary) drag.current = null; }}
+        onPointerCancel={event => {
+          if (event.isPrimary) drag.current = null;
+          setHover(undefined);
+        }}
+        onPointerLeave={() => setHover(undefined)} onBlur={() => setHover(undefined)}
         onKeyDown={event => {
           const positions: Record<string, number> = { ArrowLeft: index - 1, ArrowDown: index - 1, ArrowRight: index + 1, ArrowUp: index + 1, Home: 0, End: last };
           if (!Object.hasOwn(positions, event.key)) return;

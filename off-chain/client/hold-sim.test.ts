@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { maximumDebt } from "../src/lending.js";
 import { PRICE_SCALE } from "../src/price-scale.js";
-import { illustration, lendingExample } from "./hold-sim";
+import { illustration, lendingExample, touchGesture } from "./hold-sim";
 
 it.each(["example", "spike"] as const)("filters the isolated spot spike in %s", mode => {
   const points = illustration(mode);
@@ -76,4 +76,12 @@ it("matches the lending demo's debt limit for 100 example tokens", () => {
     expect(Math.abs(example.limit * 1_000_000 - Number(limit))).toBeLessThan(1.001);
     expect(example.withinLimit).toBe(limit >= 80_000_000n);
   }
+});
+
+it("reserves vertical gestures for page scrolling and horizontal drags for seeking", () => {
+  expect(touchGesture(3, -4)).toBe("tap");
+  expect(touchGesture(2, 19)).toBe("scroll");
+  expect(touchGesture(-11, -18)).toBe("scroll");
+  expect(touchGesture(-18, 3)).toBe("seek");
+  expect(touchGesture(20, -12)).toBe("seek");
 });
