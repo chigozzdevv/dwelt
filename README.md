@@ -2,9 +2,28 @@
 
 Dwelt publishes a direct ADA/USD price oracle from timestamped trades on Coinbase, Bitstamp and Kraken. The perpetual market reads Dwelt's confirmed report when it opens, closes or liquidates a position. Traders post margin in ADA and receive payouts in ADA. Dwelt also builds price history from authenticated Cardano DEX pools.
 
-[Trade, LP and Oracle](http://127.0.0.1:5173/demo) run on a local Cardano devnet with live exchange observations. Separate fixture deployments use controlled test prices for repeatable settlement tests.
+## Read the public ADA/USD feed
 
-## Run locally
+Dwelt operates a shared ADA/USD publisher on Cardano Preprod. A consuming contract pins the script address and singleton token, reads the report through a reference input, and checks its expiry. [First confirmed report](https://preprod.cexplorer.io/tx/7fdac3aa85de7aadba8e9973250ea7bccd2dc29ad0adfa60399632bcf4253c4d)
+
+| Field | Preprod value |
+| --- | --- |
+| Script address | `addr_test1wqquh2r9luk3tyv5ttkx2vtgjywtrm67d35340n3yy7qpdsctquc6` |
+| Policy ID | `01cba865ff2d1591945aec653168911cb1ef5e6c691abe71213c00b6` |
+| Token name | `4144` (`AD`) |
+| Maximum report age | 120 seconds |
+
+The read-only example uses public Koios and needs no wallet or publisher credentials. It prints the latest confirmed report, its freshness, source trades and recent confirmed history. Prices are in microdollars and timestamps are in Unix milliseconds.
+
+```sh
+just build-on-chain
+just build-off-chain
+node off-chain/scripts/read-ada.mjs
+```
+
+## Local development
+
+[Trade, LP and Oracle](http://127.0.0.1:5173/demo) run on a local Cardano devnet with live exchange observations. Separate fixture deployments use controlled test prices for repeatable settlement tests.
 
 Install [just](https://just.systems), [Aiken v1.1.24](https://aiken-lang.org/installation-instructions), Node.js 22.12+ with npm, and [Yaci DevKit 0.12.0](https://devkit.yaci.xyz/getting-started/npm).
 
