@@ -222,4 +222,3 @@ it.runIf(canRun)("publishes, expires and renews Dwelt's USD reference on the dev
   expect(latest.report).toEqual(second.report);
   expect(readPublisherEvidence(latest)).toEqual(second.observations);
 }, 180_000);
-

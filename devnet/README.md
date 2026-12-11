@@ -21,7 +21,7 @@ It is a development/testing tool, never deployed, which is why it fills the
 `just test` drives the devnet lifecycle in `scripts/devnet-test.sh` (start →
 wait until the chain is advancing and the faucet can fund an address → run
 `integration.test.mjs` → shut down). From the repository root, `just test-integration`
-also runs the oracle and perp transaction suite against the same temporary devnet.
+also runs the oracle and lending transaction suite against the same temporary devnet.
 The runner refuses to start while the default ports or another Yaci process are
 in use. It keeps its chain data and downloaded components in `.yaci-runtime/`
 unless `YACI_CLI_HOME` is set. If the launcher was killed and left an empty `.yaci-devnet.lock` directory,
@@ -61,5 +61,5 @@ In MeshJS, `await provider.addressTopup(address, "1000")` funds 1,000 ADA.
 ## Extending the test
 
 `integration.test.mjs` checks that the indexer serves a well-formed latest block
-and loads `blueprint/plutus.json` when it is available. The market lifecycle
+and loads `blueprint/plutus.json` when it is available. The lending lifecycle
 test is maintained in `off-chain/`.

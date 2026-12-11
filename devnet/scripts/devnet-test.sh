@@ -183,7 +183,7 @@ else
 fi
 DEVNET_PID=$!
 
-echo "Waiting for the devnet node, indexer and faucet (up to 240s) ..."
+echo "Waiting for the devnet node, indexer and faucet (up to 600s) ..."
 node -e "
 const url = '${API_URL}blocks/latest';
 const adminUrl = '${ADMIN_URL}/local-cluster/api/admin/devnet/tip';
@@ -191,7 +191,7 @@ const faucetUrl = '${ADMIN_URL}/local-cluster/api/addresses/topup';
 // An enterprise address with an all-zero key hash. Nobody can spend from it,
 // so the probe's ADA never shows up in a test wallet.
 const probeAddress = 'addr_test1vqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqd9tg5t';
-const deadline = Date.now() + 240000;
+const deadline = Date.now() + 600000;
 const devnetPid = Number(process.argv[1]);
 let firstHeight;
 let chainReady = false;
