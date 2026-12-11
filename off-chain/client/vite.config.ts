@@ -4,18 +4,22 @@ import { fileURLToPath } from "node:url";
 import { parse } from "dotenv";
 import { defineConfig, type Connect } from "vite";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
+import { hasBundledBlueprint } from "../src/blueprint.js";
+import { feedSources, providerUnavailable, shareFeedRead } from "../src/feed-failover.js";
 import { resolveDevnetNetwork } from "../src/ledger.js";
 import { parseLendingDeployment, type LendingDeployment } from "../src/lending.js";
 import { nativeChartCache } from "../src/native-chart.js";
 import { nativeHistoryIdentity, nativeHistoryProvider } from "../src/native-history.js";
-import { createProvider, loadDeployment, publicProvider } from "../src/node.js";
-import { DweltOracle, isDirectMarket, type NativeFeedDeployment } from "../src/oracle.js";
+import { createProvider, loadDeployment, publicProvider, type ProviderConfig } from "../src/node.js";
+import { DweltOracle, isDirectMarket, nativeFeedIdentity, type NativeFeedDeployment } from "../src/oracle.js";
 
 const root = new URL("./", import.meta.url);
 const chainPrefix = "/api/demo/chain/";
 const nativeHistoryPath = "/api/demo/native-history";
 const lendingConfigPath = "/api/demo/lending-config";
 let nativeChartHistory: { identity: string; ready: Promise<ReturnType<typeof nativeChartCache>> } | undefined;
+let feedReader: { key: string; read: ReturnType<typeof buildFeedReader> } | undefined;
+let pinnedFeed: { key: string; identity: ReturnType<typeof nativeFeedIdentity> } | undefined;
 
 function readFile(path: string): string {
   try {
@@ -29,12 +33,51 @@ function readFile(path: string): string {
 function connection() {
   const env = { ...parse(readFile("../../.env")), ...parse(readFile("../.env.local")), ...process.env };
   const indexer = env.INDEXER_URL?.trim();
-  if (indexer) return { network: "devnet", kind: "yaci", url: indexer, key: undefined } as const;
+  if (indexer) return { network: "devnet", kind: "yaci", url: indexer, key: undefined, koiosToken: undefined } as const;
 
   const network = env.CARDANO_NETWORK?.trim() || "preview";
   if (network !== "preprod" && network !== "preview") throw new Error("Select Preprod or Preview for the demo.");
   const provider = publicProvider(network, env);
-  return { network, kind: "blockfrost", url: provider?.url, key: provider?.projectId } as const;
+  return { network, kind: "blockfrost", url: provider?.url, key: provider?.projectId,
+    koiosToken: env.KOIOS_API_TOKEN?.trim() || undefined } as const;
+}
+
+type Connection = ReturnType<typeof connection>;
+
+function readProviders(active: Connection): ProviderConfig[] {
+  const configs: ProviderConfig[] = [];
+  if (active.url) configs.push({ kind: active.kind, url: active.url, projectId: active.key });
+  if (active.network === "preprod") configs.push({ kind: "koios", token: active.koiosToken });
+  return configs;
+}
+
+function readProvider(config: ProviderConfig, signal?: AbortSignal) {
+  const provider = createProvider(config);
+  const transport = Object.getOwnPropertyDescriptor(provider, "_axiosInstance")?.value;
+  if (transport?.defaults) {
+    transport.defaults.timeout = 8_000;
+    if (signal) transport.defaults.signal = signal;
+  }
+  return provider;
+}
+
+function buildFeedReader(network: Connection["network"], deployment: NativeFeedDeployment, configs: ProviderConfig[]) {
+  const fromSource = feedSources(configs[0], configs[1]);
+  return shareFeedRead(() => fromSource(async config => {
+    // Mesh may paginate a single read. Bound the whole attempt before trying the backup.
+    const provider = readProvider(config, AbortSignal.timeout(10_000));
+    const oracle = new DweltOracle({ provider, deployment,
+      network: network === "devnet" ? await resolveDevnetNetwork(provider) : network });
+    return { network, deployment, identity: { address: oracle.address, policyId: oracle.policyId, tokenName: deployment.feedName },
+      reading: await oracle.read() };
+  }));
+}
+
+function pinnedIdentity(deployment: NativeFeedDeployment | null) {
+  if (!deployment || !hasBundledBlueprint()) return null;
+  const key = JSON.stringify(deployment);
+  if (pinnedFeed?.key !== key) pinnedFeed = { key, identity: nativeFeedIdentity(deployment, 0) };
+  return pinnedFeed.identity;
 }
 
 function json(res: ServerResponse, status: number, data: unknown) {
@@ -109,7 +152,7 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
       }
       const feed = nativeDeployment(active.network);
       return json(res, 200, { network: active.network, kind: active.kind, connected: Boolean(active.url),
-        feed, deployment: lendingDeployment(active.network, feed) });
+        feed, nativeIdentity: pinnedIdentity(feed), deployment: lendingDeployment(active.network, feed) });
     }
     if (path.pathname === "/api/feeds") {
       if (req.method !== "GET") {
@@ -118,15 +161,15 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
       }
       const deployment = nativeDeployment(active.network);
       if (!deployment) return json(res, 503, { message: "A native Dwelt feed has not been deployed on this network." });
-      if (!active.url) return json(res, 503, { message: "Configure a Cardano provider to read this feed." });
-      const provider = createProvider({ kind: active.kind, url: active.url, projectId: active.key });
-      const network = active.network === "devnet" ? await resolveDevnetNetwork(provider) : active.network;
-      const oracle = new DweltOracle({ provider, network, deployment });
-      return json(res, 200, {
-        network: active.network, deployment,
-        identity: { address: oracle.address, policyId: oracle.policyId, tokenName: deployment.feedName },
-        reading: await oracle.read(),
-      });
+      const configs = readProviders(active);
+      if (!configs.length) return json(res, 503, { message: "Configure a Cardano provider to read this feed." });
+      const key = JSON.stringify([deployment, configs]);
+      try {
+        if (feedReader?.key !== key) feedReader = { key, read: buildFeedReader(active.network, deployment, configs) };
+        return json(res, 200, await feedReader.read());
+      } catch {
+        return json(res, 503, { message: "The current Dwelt reading could not be verified. Retrying." });
+      }
     }
     if (path.pathname === nativeHistoryPath) {
       if (req.method !== "GET") {
@@ -135,23 +178,24 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
       }
       if (path.search) return json(res, 400, { message: "Native history uses the active native market." });
       const deployment = nativeDeployment(active.network);
-      if (!deployment || (!active.url && active.network !== "preprod")) {
+      const configs = readProviders(active);
+      if (!deployment || !configs.length) {
         return json(res, 503, { message: "The active native feed history is unavailable." });
       }
-      const config = active.url ? { kind: active.kind, url: active.url, projectId: active.key }
-        : { kind: "koios" as const };
-      const cacheKey = JSON.stringify([config, deployment]);
+      const cacheKey = JSON.stringify([configs, deployment]);
       if (nativeChartHistory?.identity !== cacheKey) {
         const previous = nativeChartHistory;
         if (previous) void previous.ready.then(cache => cache.close(), () => {});
         const ready = (async () => {
-          const provider = createProvider(config);
-          const transport = Object.getOwnPropertyDescriptor(provider, "_axiosInstance")?.value;
-          if (transport?.defaults) transport.defaults.timeout = 8_000;
+          const providers = configs.map(config => ({ provider: readProvider(config), kind: config.kind }));
+          const { provider } = providers[0];
           const network = active.network === "devnet" ? await resolveDevnetNetwork(provider) : active.network;
           const identity = nativeHistoryIdentity({ network, provider }, deployment);
-          const spacingMs = config.kind === "blockfrost" ? 100 : undefined;
-          return nativeChartCache(identity, nativeHistoryProvider(provider, config.kind, identity, spacingMs));
+          const sources = providers.map(({ provider, kind }) =>
+            nativeHistoryProvider(provider, kind, identity, kind === "blockfrost" ? 100 : undefined));
+          const cache = nativeChartCache(identity, feedSources(sources[0], sources[1], providerUnavailable));
+          await cache.restore();
+          return cache;
         })();
         nativeChartHistory = { identity: cacheKey, ready };
       }
@@ -195,7 +239,19 @@ export default defineConfig({
   build: { outDir: "../dist/client", emptyOutDir: true },
   plugins: [nodePolyfills({ include: ["buffer", "crypto", "events", "process", "stream", "string_decoder", "util"] }), {
     name: "dwelt-demo",
-    configureServer(server) { server.middlewares.use(demoApi); },
-    configurePreviewServer(server) { server.middlewares.use(demoApi); },
+    configureServer(server) {
+      server.middlewares.use(demoApi);
+      server.httpServer?.once("close", closeHistory);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(demoApi);
+      server.httpServer.once("close", closeHistory);
+    },
   }],
 });
+
+function closeHistory() {
+  const entry = nativeChartHistory;
+  nativeChartHistory = undefined;
+  if (entry) void entry.ready.then(cache => cache.close(), () => {});
+}

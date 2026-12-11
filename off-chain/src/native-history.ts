@@ -29,6 +29,8 @@ export type NativeHistoryProvider = {
   outputs(hash: string): Promise<UTxO[]>;
 };
 
+export class NativeHistoryCheckpointChanged extends Error {}
+
 function validRef(ref: OutRef | undefined): ref is OutRef {
   return Boolean(ref && HASH.test(ref.txHash) && Number.isSafeInteger(ref.outputIndex) && ref.outputIndex >= 0);
 }
@@ -341,7 +343,7 @@ export class NativeFeedArchive {
     const checked = async (checkpoint: Block) => {
       const actual = await provider.block(checkpoint.height);
       if (actual.height !== checkpoint.height || actual.hash !== checkpoint.hash) {
-        throw new Error(`Native archive checkpoint changed at block ${checkpoint.height}. The saved archive was preserved.`);
+        throw new NativeHistoryCheckpointChanged(`Native archive checkpoint changed at block ${checkpoint.height}. The saved archive was preserved.`);
       }
     };
     const tip = await provider.tip();

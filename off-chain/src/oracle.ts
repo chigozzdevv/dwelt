@@ -9,6 +9,8 @@ import {
   output,
   referenceInput,
   resolveScriptHash,
+  scriptAddress,
+  serializeAddressObj,
   serializeData,
   slotToBeginUnixTime,
   spend,
@@ -275,6 +277,17 @@ function feedScript(config: FeedConfig, networkId: number, version: FeedVersion)
   return scriptFromBlueprint(`${name}.mint`, [settings.policyId, settings.tokenName, poolSourceData(config.source)]);
 }
 
+function feedContract(config: FeedConfig, networkId: number, version: FeedVersion) {
+  const script = feedScript(config, networkId, version);
+  const policyId = resolveScriptHash(script.code, script.version);
+  return { script, policyId, address: serializeAddressObj(scriptAddress(policyId), networkId) };
+}
+
+export function nativeFeedIdentity(deployment: NativeFeedDeployment, networkId: number) {
+  const { policyId, address } = feedContract(deployment, networkId, "native");
+  return { policyId, address, feedName: deployment.feedName };
+}
+
 function selectedNetwork(network: MarketInput["network"]): string {
   return typeof network === "string" ? network : network.name;
 }
@@ -346,9 +359,10 @@ export class DweltOracle {
     this.version = deployment.usd ? "tracked" : deployment.feedVersion ?? "legacy";
     const networkId = networkConfig(input.network).networkId;
     this.builder = new TxBuilder(input);
-    this.script = feedScript(deployment, networkId, this.version);
-    this.policyId = resolveScriptHash(this.script.code, this.script.version);
-    this.address = this.builder.scriptAddress(this.script);
+    const contract = feedContract(deployment, networkId, this.version);
+    this.script = contract.script;
+    this.policyId = contract.policyId;
+    this.address = contract.address;
     this.settings = settingsRefFor(input.deployment.settings, networkId);
     this.unit = this.policyId + input.deployment.feedName;
   }

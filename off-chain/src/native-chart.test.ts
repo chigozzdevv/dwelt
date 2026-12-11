@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 
 import { nativeChartCache } from "./native-chart.js";
-import type { NativeFeedArchive, NativeHistoryProvider } from "./native-history.js";
+import { NativeHistoryCheckpointChanged, type NativeFeedArchive, type NativeHistoryProvider } from "./native-history.js";
 
 const identity: Parameters<typeof nativeChartCache>[0] = {
   network: "preprod", address: "test", policyId: "aa".repeat(28), tokenName: "bb".repeat(28),
@@ -97,7 +97,7 @@ it("preserves verified history as stale and backs off after a rate limit", async
   const original = cache.read();
   time += 30_000;
   await vi.waitFor(() => expect(cache.read().status).toBe("stale"));
-  expect(cache.read()).toEqual({ ...original, status: "stale" });
+  expect(cache.read()).toEqual({ ...original, status: "stale", retryAtMs: String(time + 60_000) });
   time += 59_999;
   cache.read();
   expect(archive.sync).toHaveBeenCalledTimes(2);
@@ -107,6 +107,57 @@ it("preserves verified history as stale and backs off after a rate limit", async
   }));
   expect(archive.sync).toHaveBeenCalledTimes(3);
   expect(archive.tail.mock.calls.map(([limit]) => limit)).toEqual([1_440, 1]);
+});
+
+it("reports an empty verified archive separately from backfill and provider errors", async () => {
+  const { archive } = mockArchive();
+  archive.sync.mockResolvedValue({ added: 0, more: false, safeHeight: 1 });
+  const cache = nativeChartCache(identity, provider, async () => archive);
+  cache.read();
+  await vi.waitFor(() => expect(cache.read()).toMatchObject({ status: "empty", points: [] }));
+});
+
+it("restores saved observations during an outage without claiming a successful refresh", async () => {
+  const { archive, put } = mockArchive();
+  const first = published(1);
+  const next = published(2);
+  let time = 1_799_000_000_000;
+  put([first]);
+  archive.sync.mockRejectedValueOnce({ code: "ETIMEDOUT" }).mockImplementationOnce(async () => {
+    put([first, next]);
+    return { added: 1, more: false, safeHeight: 2 };
+  });
+  const cache = nativeChartCache(identity, provider, async () => archive, () => time);
+  await cache.restore();
+  expect(archive.sync).not.toHaveBeenCalled();
+  expect(cache.read()).toMatchObject({
+    status: "loading", fetchedAtMs: null, points: [{ output: first.output }],
+  });
+  await vi.waitFor(() => expect(cache.read()).toMatchObject({
+    status: "stale", fetchedAtMs: null, points: [{ output: first.output }],
+  }));
+  time += 30_000;
+  await vi.waitFor(() => expect(cache.read()).toMatchObject({
+    status: "live", fetchedAtMs: String(time), points: [{ output: first.output }, { output: next.output }],
+  }));
+  expect(archive.tail.mock.calls.map(([limit]) => limit)).toEqual([1_440, 1]);
+});
+
+it("retries the full archive sync with another source and removes points after a changed checkpoint", async () => {
+  const { archive, put } = mockArchive();
+  const alternate = {} as NativeHistoryProvider;
+  const first = published(1);
+  let time = 1_799_000_000_000;
+  archive.sync.mockRejectedValueOnce(new Error("First indexer failed")).mockImplementationOnce(async () => {
+    put([first]);
+    return { added: 1, more: false, safeHeight: 1 };
+  }).mockRejectedValue(new NativeHistoryCheckpointChanged("The checkpoint changed."));
+  const cache = nativeChartCache(identity, sync => sync(provider).catch(() => sync(alternate)),
+    async () => archive, () => time);
+  await vi.waitFor(() => expect(cache.read()).toMatchObject({ status: "live", points: [{ output: first.output }] }));
+  expect(archive.sync.mock.calls.map(([source]) => source)).toEqual([provider, alternate]);
+  time += 30_000;
+  await vi.waitFor(() => expect(cache.read()).toMatchObject({ status: "loading", points: [], fetchedAtMs: null }));
 });
 
 it("caps the response to the newest 1,440 confirmed points in chronological order", async () => {
