@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
-import { illustration } from "./hold-sim";
+import { maximumDebt } from "../src/lending.js";
+import { PRICE_SCALE } from "../src/price-scale.js";
+import { illustration, lendingExample } from "./hold-sim";
 
 it.each(["example", "spike"] as const)("filters the isolated spot spike in %s", mode => {
   const points = illustration(mode);
@@ -45,5 +47,33 @@ it("preserves the history at every release and runs through recovery of the TWAP
     expect(end.spot).toBeLessThan(before.at(-1)!.spot);
     expect(end.confirmed).toBe(end.spot);
     expect(end.twap).toBeCloseTo(end.spot, 10);
+  }
+});
+
+it("keeps an 80 ADA request over the limit throughout a one-sample spike", () => {
+  const points = illustration("spike");
+  const spike = points.findIndex(point => point.spike);
+  expect(lendingExample(points[spike].spot).limit).toBeCloseTo(90);
+  for (const point of points.slice(spike - 1)) {
+    expect(lendingExample(point.twap).limit).toBeCloseTo(72);
+    expect(lendingExample(point.twap).withinLimit).toBe(false);
+  }
+});
+
+it("changes the borrowing limit only as the average catches up", () => {
+  const points = illustration("sustain");
+  const jump = points.find(point => point.spot > 1.35)!;
+  expect(lendingExample(jump.twap).withinLimit).toBe(false);
+  expect(lendingExample(points.at(-1)!.twap).withinLimit).toBe(true);
+  expect(lendingExample(illustration("release", points.length).at(-1)!.twap).withinLimit).toBe(false);
+});
+
+it("matches the lending demo's debt limit for 100 example tokens", () => {
+  for (const { twap } of illustration("example")) {
+    const price = BigInt(Math.floor(twap * Number(PRICE_SCALE)));
+    const limit = maximumDebt(100_000_000n, price);
+    const example = lendingExample(twap);
+    expect(Math.abs(example.limit * 1_000_000 - Number(limit))).toBeLessThan(1.001);
+    expect(example.withinLimit).toBe(limit >= 80_000_000n);
   }
 });

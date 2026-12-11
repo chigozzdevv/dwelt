@@ -28,51 +28,6 @@ const lanes: { name: string; tone: string; note: string; nodes: [IconName, strin
     nodes: [["pool", "DEX pool"], ["validator", "Feed validator"], ["contract", "Contract"]] },
 ];
 
-const stages: { title: string; text: string; art: ReactNode }[] = [
-  {
-    title: "Pool",
-    text: "Every price starts in a real DEX pool.",
-    art: <>
-      <path fill="#182c27" d="M4 17v18c0 9 33 9 33 0V17" />
-      {[35,29,23].map(y => <path key={y} d={`M4 ${y}c0 9 33 9 33 0`} />)}
-      <ellipse cx="20.5" cy="17" rx="16.5" ry="7" fill="#244538" />
-      <path stroke="#8aadfa" fill="#16243a" d="M28 24v15c0 7 27 7 27 0V24Z" />
-      <g stroke="#8aadfa">
-        <ellipse cx="41.5" cy="24" rx="13.5" ry="6" fill="#243a59" />
-        <path d="M28 29c0 7 27 7 27 0M28 34c0 7 27 7 27 0" />
-      </g>
-    </>,
-  },
-  {
-    title: "Observe",
-    text: "Anyone can record that price on chain.",
-    art: <>
-      <path d="M3 24 29 11l26 13-26 13Z" fill="#163831" />
-      <path d="M3 30l26 13 26-13M29 8v7M3 16v4m52-4v4" opacity=".65" />
-      <ellipse cx="29" cy="24" rx="12" ry="6" />
-      <ellipse cx="29" cy="24" rx="5" ry="2.5" fill="currentColor" />
-    </>,
-  },
-  {
-    title: "Confirm",
-    text: "Two samples in a row must support the move.",
-    art: <>
-      <path d="M3 18 20 9l16 8v17l-16 9-17-9Z" fill="#13201f" stroke="#63817b" />
-      <path d="m10 26 5 5 9-11" stroke="#98b6b0" />
-      <path d="M22 18 39 9l16 8v17l-16 9-17-9Z" fill="#193d32" />
-      <path d="m31 26 5 5 10-11" strokeWidth="2" />
-    </>,
-  },
-  {
-    title: "Read",
-    text: "Contracts reject the average if it goes stale.",
-    art: <>
-      <path d="M5 11h43a4 4 0 0 1 4 4v22a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4Z" fill="#142d26" />
-      <path d="M5 18h47M10 14.5h1m3 0h1m3 0h1M20 25l-5 5 5 5m17-10 5 5-5 5M31 23l-5 14" />
-    </>,
-  },
-];
-
 const guards = [
   {
     title: "Twice in a row",
@@ -215,17 +170,24 @@ function Landing() {
 
       <section className="section" id="how">
         <div className="wrap">
-          <h2>A price has to stay before it counts.</h2>
-          <HoldSim />
-          <div className="stages">
-            {stages.map((stage) => <article className="stage" key={stage.title}>
-              <div className="stage-art">
-                <svg viewBox="0 0 58 52" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">{stage.art}</svg>
-              </div>
-              <h3>{stage.title}</h3>
-              <p>{stage.text}</p>
-            </article>)}
+          <div className="process">
+            <h2>A price has to stay before it counts.</h2>
+            <ol>
+              <li>
+                <h3>Observe the pool</h3>
+                <p>Anyone can submit an observation. Dwelt checks the DEX pool on Cardano and reads the spot price from its reserves.</p>
+              </li>
+              <li>
+                <h3>Confirm the move</h3>
+                <p>Two consecutive samples must support a move. Dwelt then limits how fast the price can change.</p>
+              </li>
+              <li>
+                <h3>Value the collateral</h3>
+                <p>The lending contract sets a borrowing limit using the time-weighted average price (TWAP). A stale feed blocks new loans.</p>
+              </li>
+            </ol>
           </div>
+          <HoldSim />
         </div>
       </section>
 

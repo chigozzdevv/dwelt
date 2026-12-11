@@ -17,14 +17,22 @@ const raised = [
 const start = 20;
 const releaseAt = 34;
 const tracks = [
-  { key: "twap", name: "30–33m TWAP", color: "#76e7be" },
-  { key: "confirmed", name: "Confirmed", color: "#93b8ff" },
-  { key: "spot", name: "Pool spot", color: "#ffb08b" },
+  { key: "spot", name: "Pool spot", color: "var(--coral)" },
+  { key: "confirmed", name: "Confirmed", color: "var(--blue)" },
+  { key: "twap", name: "TWAP", color: "var(--mint)" },
 ] as const;
+const loan = { tokens: 100, maxLtv: 60, request: 80 };
+
+export function lendingExample(twap: number) {
+  const limit = loan.tokens * twap * loan.maxLtv / 100;
+  return { limit, withinLimit: loan.request <= limit };
+}
+
 type Scenario = "example" | "spike" | "sustain" | "release";
 
 function endFrame(mode: Scenario, drop: number) {
   const last = normal.length - 1;
+  if (mode === "spike") return 24;
   if (mode !== "release") return last;
   return Math.max(last, drop + windowSize + 1) + windowSize;
 }
@@ -34,10 +42,10 @@ export function illustration(mode: Scenario, drop = releaseAt) {
   let confirmed = prices.at(-1)!;
   let pending = confirmed;
   return Array.from({ length: endFrame(mode, drop) + 1 }, (_, i) => {
-    const base = normal[Math.min(i, normal.length - 1)];
+    const base = mode === "spike" && i >= 9 ? 1.20 : normal[Math.min(i, normal.length - 1)];
     const spike = mode === "example" && i === 12 || mode === "spike" && i === 22;
     const held = i >= start && mode !== "spike" && (mode === "sustain" || i < drop);
-    const spot = spike ? 1.49 : held ? raised[i - start] : base;
+    const spot = spike ? 1.50 : held ? raised[i - start] : base;
     const target = [confirmed, pending, spot].sort((a, b) => a - b)[1];
     // The latest checkpoint at least 30 minutes old alternates between 30 and 33 minutes.
     const span = windowSize + i % checkpointEvery;
@@ -50,33 +58,33 @@ export function illustration(mode: Scenario, drop = releaseAt) {
   });
 }
 
-const captions: Record<Scenario, string> = {
-  example: "One spike is ignored. A lasting move reaches Dwelt gradually.",
-  spike: "A single spike leaves the confirmed price unchanged.",
-  sustain: "A lasting move reaches Dwelt gradually.",
-  release: "Pool released. Dwelt settles gradually.",
-};
-
 export function HoldSim() {
   const [mode, setMode] = useState<Scenario>("example");
   const [drop, setDrop] = useState(releaseAt);
   const [frame, setFrame] = useState(endFrame("example", releaseAt));
   const [hover, setHover] = useState<number>();
+  const [highlightSpike, setHighlightSpike] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [width, setWidth] = useState(880);
   const plot = useRef<HTMLDivElement>(null);
   const clipId = useId();
   const points = useMemo(() => illustration(mode, drop), [mode, drop]);
   const last = points.length - 1;
-  const index = Math.min(hover ?? last, Math.floor(frame));
-  const point = points[index];
   const spike = points.findIndex(entry => entry.spike);
-  const compact = width < 600;
-  const height = compact ? 222 : 268;
-  const right = width - 46;
+  const selected = highlightSpike && frame === last && spike >= 0 ? spike : last;
+  const index = Math.min(hover ?? selected, Math.floor(frame));
+  const point = points[index];
+  const { limit, withinLimit } = lendingExample(point.twap);
+  const compact = width < 460;
+  const height = compact ? 200 : 237;
+  const right = width - 42;
   const bottom = height - 32;
   const x = (i: number) => 7 + (right - 7) * i / last;
   const y = (n: number) => bottom - (n - 1.1) / .4 * (bottom - 34);
+  const tick = Math.ceil(last / (compact ? 4 : 8));
+  const cursorX = Math.max(24, x(index));
+  const showCursor = index < last;
+  const showRelease = mode === "sustain" && frame >= start;
   const reading = tracks.map(({ key, name }) =>
     (key === "twap" ? point.windowMinutes + " minute TWAP" : name) + " " + point[key].toFixed(4)
   ).join(", ");
@@ -105,6 +113,7 @@ export function HoldSim() {
   function run(next: Scenario, from: number, dropAt = releaseAt) {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setHover(undefined);
+    setHighlightSpike(next === "spike");
     setMode(next);
     setDrop(dropAt);
     const end = endFrame(next, dropAt);
@@ -118,6 +127,7 @@ export function HoldSim() {
 
   function seek(to: number) {
     setPlaying(false);
+    setHighlightSpike(false);
     setHover(undefined);
     setFrame(Math.max(0, Math.min(last, to)));
   }
@@ -127,90 +137,118 @@ export function HoldSim() {
     return Math.max(0, Math.min(last, Math.round((px - x(0)) / (right - x(0)) * last)));
   }
 
-  const line = (key: typeof tracks[number]["key"]) => points.map((sample, i) => {
-    const coords = x(i) + " " + y(sample[key]);
-    return i === 0 ? "M" + coords : key === "confirmed" ? "H" + x(i) + "V" + y(sample[key]) : "L" + coords;
-  }).join("");
+  const paths = useMemo(() => {
+    function line(key: typeof tracks[number]["key"]) {
+      return points.map((sample, i) => {
+        const coords = x(i) + " " + y(sample[key]);
+        if (!i) return "M" + coords;
+        return key === "confirmed" ? "H" + x(i) + "V" + y(sample[key]) : "L" + coords;
+      }).join("");
+    }
+    return { twap: line("twap"), spot: line("spot"), confirmed: line("confirmed") };
+  }, [points, width, height]);
 
-  return <div className="sim">
+  return <div className="sim" role="group" aria-label="Illustrative lending example">
     <div className="sim-head">
-      <dl>
-        {tracks.map(({ key, name, color }) => <div key={key}>
-          <dt><i style={{ background: color }} />{name}</dt>
-          <dd>{point[key].toFixed(4)} <span>ADA</span></dd>
-        </div>)}
-      </dl>
+      <div className="sim-options" role="group" aria-label="Price scenarios">
+        <button type="button" aria-pressed={mode === "example"}
+          onClick={() => run("example", endFrame("example", releaseAt))}>Overview</button>
+        <button type="button" aria-pressed={mode === "spike"}
+          onClick={() => run("spike", 17)}>One spike</button>
+        <button type="button" aria-pressed={mode === "sustain" || mode === "release"}
+          onClick={() => run("sustain", 17)}>Sustained rise</button>
+      </div>
       <div className="sim-controls">
-        <span>Illustration · {point.minute} min</span>
         <button type="button" aria-label={playing ? "Pause illustration" : frame === last ? "Replay illustration" : "Play illustration"}
           title={playing ? "Pause" : frame === last ? "Replay" : "Play"}
           onClick={() => {
-            if (frame === last) setFrame(0);
+            if (frame === last) {
+              setHighlightSpike(mode === "spike");
+              setFrame(0);
+            }
             setPlaying(!playing);
           }}>
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d={playing ? "M7 5v10M13 5v10" : "m7 4 9 6-9 6z"} /></svg>
         </button>
-        <button type="button" aria-label="Reset illustration" title="Reset"
-          onClick={() => run("example", endFrame("example", releaseAt))}>
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 8a6 6 0 1 1 .5 5M4 3v5h5" /></svg>
-        </button>
       </div>
     </div>
-    <div className="sim-plot" ref={plot} role="slider" aria-label="Illustrative price history" tabIndex={0}
-      aria-valuemin={0} aria-valuemax={last * minutes} aria-valuenow={point.minute}
-      aria-valuetext={point.minute + " minutes, " + reading + " ADA"}
-      onPointerDown={event => {
-        if (event.isPrimary && event.button === 0) event.currentTarget.setPointerCapture(event.pointerId);
-      }}
-      onPointerMove={event => {
-        if (!event.isPrimary) return;
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) seek(position(event.clientX));
-        else if (event.pointerType !== "touch") setHover(position(event.clientX));
-      }}
-      onPointerUp={event => {
-        if (event.isPrimary && event.button === 0) seek(position(event.clientX));
-      }}
-      onPointerCancel={() => setHover(undefined)} onPointerLeave={() => setHover(undefined)} onBlur={() => setHover(undefined)}
-      onKeyDown={event => {
-        const positions: Record<string, number> = { ArrowLeft: index - 1, ArrowDown: index - 1, ArrowRight: index + 1, ArrowUp: index + 1, Home: 0, End: last };
-        if (!Object.hasOwn(positions, event.key)) return;
-        event.preventDefault();
-        seek(positions[event.key]);
-      }}>
-      <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
-        <defs>
-          <clipPath id={clipId}><rect width={x(frame) + 1} height={bottom} /></clipPath>
-          <linearGradient id="twap-wash" x1="0" x2="0" y1="0" y2="1">
-            <stop stopColor="#4eeab3" stopOpacity=".22" /><stop offset="1" stopColor="#4eeab3" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        {[1.1,1.2,1.3,1.4,1.5].map(value => <g key={value}>
-          <path stroke="#283233" strokeDasharray="2 4" d={`M7 ${y(value)}H${right}`} />
-          <text x={width - 1} y={y(value) + 4} textAnchor="end">{value.toFixed(2)}</text>
-        </g>)}
-        {points.filter((_, i) => i % (compact ? 10 : 5) === 0).map(({minute}) =>
-          <text key={minute} x={x(minute / minutes)} y={height - 6} textAnchor={!minute ? "start" : "middle"}>{minute}m</text>)}
-        <g clipPath={`url(#${clipId})`}>
-          <path d={line("twap") + `V${bottom}H7Z`} fill="url(#twap-wash)" />
-          {tracks.map(({key, color}) => <path key={key} stroke={color} d={line(key)} strokeLinejoin="round"
-            fill="none" strokeWidth={key === "twap" ? 2.8 : 1.65} opacity={key === "twap" ? 1 : .86} />)}
-        </g>
-        {spike >= 0 && frame >= spike + 1 && <g>
-          <circle cx={x(spike)} cy={y(points[spike].spot)} r="4" stroke="#ffb08b" strokeWidth="1.7" fill="#101617" />
-          <text x={x(spike)} y="18" textAnchor="middle" className="spike-label">Ignored</text>
-        </g>}
-        {index < last && <path d={`M${x(index)} 28V${bottom}`} stroke="#859897" strokeDasharray="3 5" />}
-        {tracks.map(({key,color}) => <circle key={key} cx={x(index)} cy={y(point[key])} r={key === "twap" ? 4.5 : 3.5} fill={color} stroke="#101617" strokeWidth="1.5" />)}
-      </svg>
+    <dl>
+      {tracks.map(({ key, name, color }) => <div key={key}>
+        <dt title={key === "twap" ? `${point.windowMinutes}-minute time-weighted average price` : undefined}>
+          <i style={{ background: color }} />{name}
+        </dt>
+        <dd>{point[key].toFixed(4)} <span>ADA</span></dd>
+      </div>)}
+    </dl>
+    <div className="sim-chart">
+      <div className="sim-plot" ref={plot} role="slider" aria-label="Illustrative price history" tabIndex={0}
+        aria-valuemin={0} aria-valuemax={last * minutes} aria-valuenow={point.minute}
+        aria-valuetext={`${point.minute} minutes, ${reading} ADA. Borrow limit ${limit.toFixed(2)} ADA.`}
+        onPointerDown={event => {
+          if (event.isPrimary && event.button === 0) event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={event => {
+          if (!event.isPrimary) return;
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) seek(position(event.clientX));
+          else if (event.pointerType !== "touch") setHover(position(event.clientX));
+        }}
+        onPointerUp={event => {
+          if (event.isPrimary && event.button === 0) seek(position(event.clientX));
+        }}
+        onPointerCancel={() => setHover(undefined)} onPointerLeave={() => setHover(undefined)} onBlur={() => setHover(undefined)}
+        onKeyDown={event => {
+          const positions: Record<string, number> = { ArrowLeft: index - 1, ArrowDown: index - 1, ArrowRight: index + 1, ArrowUp: index + 1, Home: 0, End: last };
+          if (!Object.hasOwn(positions, event.key)) return;
+          event.preventDefault();
+          seek(positions[event.key]);
+        }}>
+        <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+          <defs>
+            <clipPath id={clipId}><rect width={x(frame) + 1} height={bottom} /></clipPath>
+            <linearGradient id="twap-wash" x1="0" x2="0" y1="0" y2="1">
+              <stop stopColor="#4eeab3" stopOpacity=".22" /><stop offset="1" stopColor="#4eeab3" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          {[1.1,1.2,1.3,1.4,1.5].map(value => <g key={value}>
+            <path stroke="#283233" strokeDasharray="2 4" d={`M7 ${y(value)}H${right}`} />
+            <text x={width - 1} y={y(value) + 4} textAnchor="end">{value.toFixed(2)}</text>
+          </g>)}
+          {points.filter((_, i) => (i === last || i % tick === 0 && x(last) - x(i) >= 39) &&
+            (!showCursor || Math.abs(x(i) - cursorX) > 42)).map(({minute}) =>
+            <text key={minute} x={x(minute / minutes)} y={height - 6} textAnchor={!minute ? "start" : "middle"}>{minute}m</text>)}
+          <g clipPath={`url(#${clipId})`}>
+            <path d={paths.twap + `V${bottom}H7Z`} fill="url(#twap-wash)" />
+            {tracks.map(({key, color}) => <path key={key} stroke={color} d={paths[key]} strokeLinejoin="round"
+              fill="none" strokeWidth={key === "twap" ? 2.8 : 1.65} opacity={key === "twap" ? 1 : .86} />)}
+          </g>
+          {spike >= 0 && frame >= spike + 1 && <g>
+            <circle cx={x(spike)} cy={y(points[spike].spot)} r="4" stroke="#ffb08b" strokeWidth="1.7" fill="#101617" />
+            <text x={x(spike)} y="18" textAnchor={spike > last * .8 ? "end" : "middle"} className="spike-label">Spike filtered</text>
+          </g>}
+          {showCursor && <g>
+            <path d={`M${x(index)} 28V${bottom}`} stroke="#859897" strokeDasharray="3 5" />
+            <rect x={cursorX - 24} y={bottom + 5} width="48" height="26" rx="4" fill="#253331" />
+            <text x={cursorX} y={height - 10} textAnchor="middle" className="time-label">{point.minute}m</text>
+          </g>}
+          {tracks.map(({key,color}) => <circle key={key} cx={x(index)} cy={y(point[key])} r={key === "twap" ? 4.5 : 3.5} fill={color} stroke="#101617" strokeWidth="1.5" />)}
+        </svg>
+      </div>
+      {showRelease && <button type="button" className="end-rise" onClick={release}>
+        End rise
+        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="m2 3 12 10m-7 0h7V6" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      </button>}
     </div>
     <div className="sim-foot">
-      <div className="sim-options">
-        <button type="button" aria-pressed={mode === "spike"} onClick={() => run("spike", 18)}>Spike the price</button>
-        <button type="button" onClick={() => mode === "sustain" ? release() : run("sustain", 17)}>
-          {mode === "sustain" ? "Release the pool" : "Sustain the move"}
-        </button>
+      <div>
+        <h3>Example loan</h3>
+        <p>{loan.tokens} tokens at {loan.maxLtv}% LTV</p>
       </div>
-      <p aria-live="polite">{captions[mode]}</p>
+      <div className="loan-result" aria-live={playing ? "off" : "polite"} aria-atomic="true">
+        <h3>{limit.toFixed(2)} ADA limit</h3>
+        <p className={withinLimit ? "within" : "exceeds"}>{loan.request} ADA {withinLimit ? "is within the limit" : "exceeds the limit"}</p>
+      </div>
     </div>
   </div>;
 }
