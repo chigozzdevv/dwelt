@@ -18,6 +18,24 @@ function currentPage(): Page {
   return hash === "borrow" ? "borrow" : hash === "supply" || hash === "lp" ? "supply" : "markets";
 }
 
+const destinations = {
+  markets: <><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" />
+    <rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></>,
+  borrow: <path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />,
+  supply: <path d="M12 15V3m-5 5 5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />,
+};
+
+function LendingNav({ page }: { page: Page }) {
+  return <nav className="lending-nav" aria-label="Lending navigation">
+    {(Object.keys(pages) as Page[]).map(id =>
+      <a key={id} href={`#${id}`} aria-current={page === id ? "page" : undefined}>
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{destinations[id]}</svg>
+        {pages[id]}
+      </a>)}
+  </nav>;
+}
+
 function WalletMenu({ session, shown, show, onConnect, onDisconnect, connecting }: {
   session: Session | null; shown: boolean; show: (open: boolean) => void;
   onConnect: (name: string) => void; onDisconnect: () => void; connecting: boolean;
@@ -261,29 +279,27 @@ function App() {
   const network = view.config?.network;
   const txUrl = notice?.hash ? explorer(pending?.network ?? network, notice.hash) ?? `/api/demo/chain/txs/${notice.hash}` : null;
   return <>
-    <Header />
-    <div className="wrap demo-tools">
-      <nav aria-label="Lending navigation">{Object.entries(pages).map(([id, name]) =>
-        <a key={id} href={`#${id}`} aria-current={page === id ? "page" : undefined}>{name}</a>)}</nav>
-      <WalletMenu connecting={connecting} session={session} shown={walletMenu} show={setWalletMenu}
-        onConnect={connect} onDisconnect={() => setSession(null)} />
+    <Header action={<WalletMenu connecting={connecting} session={session} shown={walletMenu} show={setWalletMenu}
+      onConnect={connect} onDisconnect={() => setSession(null)} />} />
+    <div className="wrap lending-layout">
+      <LendingNav page={page} />
+      <main className="lending-workspace" id="content" tabIndex={-1}>
+        <div className="lending-title">
+          <h1>{page === "markets" ? "Lending markets" : pages[page]}</h1>
+          <span className="network-label" role="status">
+            {network === "devnet" ? "Local devnet" : network ?? (view.error ? "" : "Loading…")}
+          </span>
+        </div>
+        {view.error ? <p className="lending-notice" role="status">{view.error}</p>
+          : !view.config ? null
+          : !view.config.connected ? <p className="lending-notice" role="status">The chain provider is unavailable.</p>
+          : !view.config.deployment && <p className="lending-notice" role="status">The lending pool has not been deployed on this network.</p>}
+        {page === "markets" ? <Markets view={view} /> : page === "borrow" ? <>
+          <div className="lending-columns"><BorrowTicket {...props} /><div className="panel-stack"><FeedDetails view={view} /><Terms /></div></div>
+          <LoanList {...props} />
+        </> : <div className="lending-columns"><SupplyTicket {...props} /><Supplied {...props} /></div>}
+      </main>
     </div>
-    <main className="lending-workspace" id="content" tabIndex={-1}>
-      <div className="lending-title">
-        <h1>{page === "markets" ? "Lending markets" : pages[page]}</h1>
-        <span className="network-label" role="status">
-          {network === "devnet" ? "Local devnet" : network ?? (view.error ? "" : "Loading…")}
-        </span>
-      </div>
-      {view.error ? <p className="lending-notice" role="status">{view.error}</p>
-        : !view.config ? null
-        : !view.config.connected ? <p className="lending-notice" role="status">The chain provider is unavailable.</p>
-        : !view.config.deployment && <p className="lending-notice" role="status">The lending pool has not been deployed on this network.</p>}
-      {page === "markets" ? <Markets view={view} /> : page === "borrow" ? <>
-        <div className="lending-columns"><BorrowTicket {...props} /><div className="panel-stack"><FeedDetails view={view} /><Terms /></div></div>
-        <LoanList {...props} />
-      </> : <div className="lending-columns"><SupplyTicket {...props} /><Supplied {...props} /></div>}
-    </main>
     {notice && <div className={`toast${notice.error ? " toast-error" : ""}`} role={notice.error ? "alert" : "status"}>
       <span>{notice.label}</span>{txUrl ? <a href={txUrl} target="_blank" rel="noreferrer">View transaction ↗</a> : null}
       {!busy && <button type="button" aria-label="Dismiss message" onClick={() => setNotice(undefined)}>×</button>}</div>}

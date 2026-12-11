@@ -22,17 +22,19 @@ export function AmountField({ label, unit, value, change, max, decimals = 6 }: {
   </div>;
 }
 
-function Action({ props, reason, label }: { props: TicketProps; reason?: string; label: string }) {
+function Action({ props, reason, action }: { props: TicketProps; reason?: string; action: "Borrow" | "Supply" | "Withdraw" }) {
   if (!props.session) return <>
     {reason && <p className="action-note" role="status">{reason}</p>}
-    <button className="primary-button" type="button" disabled={props.busy} onClick={props.connect}>Connect wallet</button>
+    <button className="primary-button" type="button" disabled={props.busy} aria-haspopup="dialog" onClick={props.connect}>
+      Connect to {action.toLowerCase()}
+    </button>
   </>;
   const { pool, poolLoading, balances, walletError } = props.view;
   const blocked = !pool ? (poolLoading ? "Loading lending market…" : "Lending pool unavailable")
     : !balances ? walletError ?? "Checking wallet balance" : reason;
   return <>
     {blocked && <p className="action-note" role="status">{blocked}</p>}
-    <button className="primary-button" type="submit" disabled={props.busy || !!blocked}>{props.busy ? "Transaction pending" : label}</button>
+    <button className="primary-button" type="submit" disabled={props.busy || !!blocked}>{props.busy ? "Transaction pending" : `${action} ADA`}</button>
   </>;
 }
 
@@ -83,7 +85,7 @@ export function BorrowTicket(props: TicketProps) {
       <Metric label="Refundable loan deposit">{adaText(LENDING_RISK.loanRent)}</Metric>
       <Metric label="You receive">{adaText(quote?.received)}</Metric>
     </div>
-    <Action props={props} reason={session || (qtyValue && debt) ? reason : undefined} label="Borrow ADA" />
+    <Action props={props} reason={session || (qtyValue && debt) ? reason : undefined} action="Borrow" />
   </form>;
 }
 
@@ -146,6 +148,6 @@ export function SupplyTicket(props: TicketProps) {
         <Metric label="Refundable receipt deposit">{adaText(LENDING_RISK.receiptRent)}</Metric>
       </>}
     </div>
-    <Action props={props} reason={session || (!withdrawing && quantity && pool) ? reason : undefined} label={withdrawing ? "Withdraw ADA" : "Supply ADA"} />
+    <Action props={props} reason={session || (!withdrawing && quantity && pool) ? reason : undefined} action={withdrawing ? "Withdraw" : "Supply"} />
   </form>;
 }
