@@ -76,11 +76,11 @@ export function adaPublisherOracle(deployment: AdaPublisher, network: NetworkInp
   return oracleForScript(adaPublisherScript(deployment, network), ADA_MARKER, ADA, deployment.maxAgeMs, network);
 }
 
-async function publisherSeed(input: MarketInput, maxAgeMs: number): Promise<AdaPublisher> {
+async function publisherSeed(input: MarketInput, maxAgeMs: number, label: string): Promise<AdaPublisher> {
   const builder = new TxBuilder(input);
   const signer = await activeSigner(builder, input.wallet);
   const seed = (await builder.readPayer(signer.wallet)).utxos[0];
-  if (!seed) throw new Error("Fund the USD publisher wallet before initializing the feed.");
+  if (!seed) throw new Error(`Fund the ${label} publisher wallet before initializing the feed.`);
   return {
     network: networkName(input.network),
     owner: signer.key,
@@ -90,11 +90,11 @@ async function publisherSeed(input: MarketInput, maxAgeMs: number): Promise<AdaP
 }
 
 export async function createPublisher(input: MarketInput): Promise<UsdPublisher> {
-  return { ...await publisherSeed(input, DEFAULT_USD_MAX_AGE_MS), stableAsset: USD_REFERENCE_ASSET };
+  return { ...await publisherSeed(input, DEFAULT_USD_MAX_AGE_MS, "USDCx/USD"), stableAsset: USD_REFERENCE_ASSET };
 }
 
 export function createAdaPublisher(input: MarketInput): Promise<AdaPublisher> {
-  return publisherSeed(input, DEFAULT_ADA_MAX_AGE_MS);
+  return publisherSeed(input, DEFAULT_ADA_MAX_AGE_MS, "ADA/USD");
 }
 
 const utf8Hex = (value: string) => Buffer.from(value).toString("hex");

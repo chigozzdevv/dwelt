@@ -60,11 +60,35 @@ Build the blueprint and use a dedicated, funded publisher wallet with a separate
 
 The publisher reports the redemption-based USD value of the exact mainnet USDCx asset. The fixture market continues to use its simulated token. A USD perp that uses this publisher must pin its reported oracle identity and an eligible ADA/USDCx pool on the same network. [Publisher specification](dwelt.md#dwelt-usd-publisher)
 
-## Preprod
+## Operate the ADA/USD feed on Preprod
+
+Build Dwelt and use a dedicated publisher wallet funded with Preprod test ADA. The publisher locks 4 test ADA in its report output and needs a separate ADA-only output for collateral, plus funds to pay update fees. Keep the publisher's wallet and state files in a private directory.
+
+```sh
+just build-on-chain
+just build-off-chain
+mkdir -m 700 -p .env.dwelt-preprod
+cd .env.dwelt-preprod
+```
+
+Create a private `.env` in that directory with `CARDANO_NETWORK=preprod` and the operator wallet's `MNEMONIC`. Set `CARDANO_PROVIDER=koios` to use public Preprod Koios for the initial deployment check, or use a Preprod Demeter Blockfrost-compatible port with its `DEMETER_API_KEY`. Verify the chain connection and exchanges from the keeper host. [Cardano test ADA faucet](https://docs.cardano.org/cardano-testnet/tools/faucet/) · [Demeter provider](https://demeter.run/docs/blockfrost)
+
+```sh
+node ../off-chain/dist/cli.js ada-quote
+INDEXER_URL= node ../off-chain/dist/cli.js ada-init
+INDEXER_URL= node ../off-chain/dist/cli.js ada-status
+INDEXER_URL= node ../off-chain/dist/cli.js ada-keeper
+```
+
+`ada-init` records the publisher identity in `ada-publisher.json`. Keep that file with the wallet configuration across restarts. Run one keeper per feed. Use a supervisor for the keeper and use a separate read-only process to check the age and expiry of confirmed reports. Before sharing a feed ID, confirm several successive updates on Preprod and check the gaps between valid reports. Publish the network, report script address, policy ID and token name from `ada-status` for consumers.
+
+If the host's DNS resolver cannot reach the exchange domains, set `DWELT_EXCHANGE_DOH=1` in the keeper's environment to resolve the ADA/USD venues over HTTPS. Run `DWELT_EXCHANGE_DOH=1 node ../off-chain/dist/cli.js ada-quote` to test that path separately. Exchange requests still verify the venue certificates and Dwelt still requires two fresh, agreeing venues.
+
+## Pool-derived feeds on Preprod
 
 Run `just -f off-chain/Justfile cli inspect-preprod` for a read-only check of the public Minswap tADA/tUSDM pool and the historical Charli3 ADA/USD reference. It works without a wallet, deployment or provider key. The date and expiry belong to the reported observation. [Public source checks](dwelt.md#preprod-ada-price-sources)
 
-The direct ADA/USD market can be initialized on Preprod using its own funded publisher wallet and chain provider. Use the same network for `ada-init`, `deploy-ada` and `ada-keeper`. Stop the local devnet before selecting Preprod so its local endpoint does not take precedence. The separate pool-derived setup requires both an active pool and a verified conversion report for the exact quote token. The existing Preprod tUSDM pool and the historical Charli3 report do not satisfy those requirements together.
+The pool-derived setup requires an active pool and a verified conversion report for the exact quote token. The existing Preprod tUSDM pool and the historical Charli3 report do not satisfy those requirements together.
 
 For the existing MIN/ADA market configuration, stop the local devnet so its endpoint no longer takes precedence. Set `CARDANO_NETWORK=preprod`, configure `BLOCKFROST_PROJECT_ID` or `DEMETER_API_KEY` server-side and use a funded Preprod test wallet for deployment. Start with a separate deployment file or preserve the previous one before switching. [MIN/ADA source configuration](off-chain/preprod-source.json)
 

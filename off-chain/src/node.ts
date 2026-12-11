@@ -209,6 +209,32 @@ export async function submitConfirmed(provider: ChainProvider, built: BuiltTx, o
   return txHash;
 }
 
+export async function trackAdaPublication(built: Pick<BuiltTx, "txHash" | "validity" | "sign" | "submit">) {
+  const until = built.validity?.until;
+  if (until === undefined) throw new Error("The ADA/USD publication needs a bounded validity interval.");
+  await built.sign({ partial: false });
+
+  let accepted = false;
+  let retryAt = 0;
+  let deliveryError: string | undefined;
+  return async (tipTime: number, confirmedHash?: string, now = Date.now()) => {
+    if (confirmedHash === built.txHash) return { state: "confirmed" as const };
+    // Give the address index time to expose a transaction included in the last eligible block.
+    if (tipTime >= until + 30_000) return { state: "expired" as const };
+    if (!accepted && now < until && now >= retryAt) {
+      retryAt = now + 15_000;
+      try {
+        await built.submit({ signal: AbortSignal.timeout(8_000) });
+        accepted = true;
+        deliveryError = undefined;
+      } catch (error) {
+        deliveryError = providerError(error);
+      }
+    }
+    return { state: "pending" as const, validUntilMs: until, ...(deliveryError && { deliveryError }) };
+  };
+}
+
 /**
  * Wait until the chain (its latest block) reaches `time` (POSIX ms), so a
  * validity range starting there is accepted.

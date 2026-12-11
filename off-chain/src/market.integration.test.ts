@@ -8,7 +8,7 @@ import { bootstrapFixtureFx, fxReportStatus, readFxOracle, updateFixtureFx } fro
 import { hasBundledBlueprint } from "./blueprint.js";
 import { chainTime, lovelace, outRef, resolveDevnetNetwork } from "./ledger.js";
 import { DweltMarket } from "./market.js";
-import { submitConfirmed, topupOnDevnet, waitUntil } from "./node.js";
+import { submitConfirmed, topupOnDevnet, trackAdaPublication, waitUntil } from "./node.js";
 import { type DirectMarketDeployment, fixtureMarketConfig, type MarketDeployment, registerFeed } from "./oracle.js";
 import { bootstrapFixture, invertPoolSource, PRICE_SCALE, setFixtureReserves } from "./pool.js";
 import { FIXTURE_PARAMS, launchSettings } from "./settings.js";
@@ -265,9 +265,13 @@ it.runIf(canRun)("settles and recovers direct ADA/USD positions against the publ
     ];
     const report = reportFromAdaTrades(observations, lifetimeMs);
     const built = await buildAdaPublication(publisherInput, publisherDeployment, { report, observations }, previous);
-    const hash = await submitConfirmed(provider, built, "ada");
+    const check = await trackAdaPublication(built);
+    await expect.poll(async () => {
+      const current = await market.oracle.current().catch(() => undefined);
+      return (await check(await chainTime(provider), current?.utxo.input.txHash)).state;
+    }, { timeout: 20_000, interval: 500 }).toBe("confirmed");
     const current = await market.oracle.current();
-    expect(current.utxo.input.txHash).toBe(hash);
+    expect(current.utxo.input.txHash).toBe(built.txHash);
     expect(current.utxo.output.amount).toContainEqual({ unit: feed.policyId + "4144", quantity: "1" });
     expect(current.report).toEqual(report);
     expect(readAdaPublisherEvidence(current)).toEqual(observations);

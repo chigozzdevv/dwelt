@@ -7,7 +7,7 @@ import { chainTime, type MarketInput, outRef } from "./ledger.js";
 import { DweltMarket, type Side } from "./market.js";
 import {
   ADA_MARKET_FILE, connectMarket, createProvider, createWalletFromEnv, DEPLOYMENT_FILE, loadActiveDeployment, loadDeployment, loadEnv,
-  providerError, resolveNetwork, saveDeployment, submitConfirmed, topupOnDevnet, waitUntil,
+  providerError, resolveNetwork, saveDeployment, submitConfirmed, topupOnDevnet, trackAdaPublication, waitUntil,
 } from "./node.js";
 import { type DirectMarketDeployment, DweltOracle, type FeedConfig, fixtureMarketConfig, isDirectMarket,
   type MarketConfig, type PoolMarketDeployment, registerFeed } from "./oracle.js";
@@ -19,10 +19,11 @@ import { DEFAULT_PARAMS, FIXTURE_PARAMS, launchSettings, ProtocolSettings, readS
 import { adaPublisherOracle, buildAdaPublication, buildUsdPublication, createAdaPublisher, createPublisher,
   readAdaPublisherEvidence, publisherOracle, readPublisherEvidence, USD_REFERENCE_ASSET, type AdaPublisher } from "./usd-publisher.js";
 import { readLiveAdaQuote, readLiveUsdQuote } from "./usd-source.js";
+import { publisherExchangeFetch } from "./venue-fetch.js";
 
 const decimal = (n: unknown) => typeof n === "bigint" ? n.toString() : n;
-function show(value: unknown): void {
-  console.log(JSON.stringify(value, (_key, v: unknown) => decimal(v), 2));
+function show(value: unknown, compact = false): void {
+  console.log(JSON.stringify(value, (_key, v: unknown) => decimal(v), compact ? undefined : 2));
 }
 
 function environment(requireWallet = true, allowMainnet = false) {
@@ -38,9 +39,12 @@ function environment(requireWallet = true, allowMainnet = false) {
 const ADA_PUBLISHER_FILE = "ada-publisher.json";
 const USD_REFERENCE = "USDCx redemption in USDC";
 const ADA_REFERENCE = "ADA/USD spot";
+const MIN_ADA_CONFIRMATION_MS = 30_000;
+const adaQuote = (options: Parameters<typeof readLiveAdaQuote>[0] = {}) =>
+  readLiveAdaQuote({ ...options, fetch: publisherExchangeFetch() });
 const adaPublisher = {
   file: ADA_PUBLISHER_FILE, reference: ADA_REFERENCE, output: "ada", intervalMs: 10_000,
-  create: createAdaPublisher, oracle: adaPublisherOracle, quote: readLiveAdaQuote,
+  create: createAdaPublisher, oracle: adaPublisherOracle, quote: adaQuote,
   build: buildAdaPublication, evidence: readAdaPublisherEvidence,
 };
 const usdPublisher = {
@@ -57,7 +61,7 @@ async function runPublisher<
   file: string; reference: string; output: string; intervalMs: number;
   create(input: MarketInput): Promise<D>;
   oracle(deployment: D, network: NetworkInput): FxOracle;
-  quote(options: { maxAgeMs: number; notAfterMs?: number }): Promise<Q>;
+  quote(options: { maxAgeMs: number; notAfterMs?: number; previousObservationMs?: bigint; minRemainingMs?: number }): Promise<Q>;
   build(input: MarketInput, deployment: D, quote: Q, current?: FxReading): Promise<BuiltTx>;
   evidence(reading: FxReading): unknown;
 }) {
@@ -78,13 +82,33 @@ async function runPublisher<
   }
   const deployment = saved ? JSON.parse(readFileSync(ops.file, "utf8")) as D : await ops.create(input);
   const oracle = ops.oracle(deployment, input.network);
+  const identity = { network: deployment.network, oracle, reference: ops.reference };
+  let pending: { txHash: string; quote: Q; check: Awaited<ReturnType<typeof trackAdaPublication>> } | undefined;
+  let lastReading: FxReading | undefined;
+
+  function health(current: FxReading | undefined, now: number) {
+    return {
+      feedStatus: current ? fxReportStatus(current.report, oracle.maxAgeMs, BigInt(now)) : "missing",
+      ...current && { output: outRef(current.utxo), expiresAtMs: current.report.expiresAtMs },
+    };
+  }
+
+  async function reconcile(delivery: NonNullable<typeof pending>, current: FxReading | undefined, tipTime: number) {
+    const result = await delivery.check(tipTime, current?.utxo.input.txHash);
+    const status = { ...identity, txHash: delivery.txHash, ...health(current, Math.max(tipTime, Date.now())), publication: result.state };
+    if (result.state === "pending") return { ...status, validUntilMs: result.validUntilMs, deliveryError: result.deliveryError };
+    pending = undefined;
+    return result.state === "confirmed" ? { ...status, updated: true, ...delivery.quote } : status;
+  }
 
   async function tick() {
     const current = await findFxOracle(provider, oracle);
-    const identity = { network: deployment.network, oracle, reference: ops.reference };
+    lastReading = current;
+    if (pending) return reconcile(pending, current, await chainTime(provider));
     if (action === "status" || (action === "init" && current)) {
+      const time = current ? await chainTime(provider) : 0;
       const status = current
-        ? fxReportStatus(current.report, oracle.maxAgeMs, BigInt(await chainTime(provider))) : "missing";
+        ? fxReportStatus(current.report, oracle.maxAgeMs, BigInt(kind === "ada" ? Math.max(time, Date.now()) : time)) : "missing";
       return {
         ...identity, status,
         ...current && { output: outRef(current.utxo), report: current.report, observations: ops.evidence(current) },
@@ -92,33 +116,77 @@ async function runPublisher<
     }
     if (!current && action !== "init") throw new Error(`The publisher output is missing. Run ${kind}-init to recover initialization.`);
     const notAfterMs = kind === "ada" ? await chainTime(provider) : undefined;
-    const quote = await ops.quote({ maxAgeMs: oracle.maxAgeMs, notAfterMs });
+    const quote = await ops.quote({ maxAgeMs: oracle.maxAgeMs, notAfterMs, ...(kind === "ada" && {
+      previousObservationMs: current?.report.observedAtMs,
+      minRemainingMs: MIN_ADA_CONFIRMATION_MS,
+    }) });
     if (current && current.report.observedAtMs >= quote.report.observedAtMs) {
-      return { ...identity, output: outRef(current.utxo), updated: false, report: current.report };
+      return { ...identity, output: outRef(current.utxo), updated: false, report: current.report,
+        ...(kind === "ada" && health(current, Date.now())) };
     }
     const observed = Math.max(...quote.observations.map((trade) => Number(trade.observedAtMs)));
     const expiry = Number(quote.report.expiresAtMs);
+    if (kind === "ada" && expiry - Date.now() < MIN_ADA_CONFIRMATION_MS) {
+      throw new Error("The ADA/USD report leaves less than 30 seconds for confirmation.");
+    }
     await waitUntil(provider, observed, Math.max(0, Math.min(60_000, expiry - Date.now())));
     const built = await ops.build(input, deployment, quote, current);
     if (!saved) {
       writeFileSync(ops.file, `${JSON.stringify(deployment, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+    }
+    if (notAfterMs !== undefined) {
+      pending = { txHash: built.txHash, quote, check: await trackAdaPublication(built) };
+      return reconcile(pending, current, notAfterMs);
     }
     const txHash = await submitConfirmed(provider, built, ops.output);
     return { ...identity, txHash, updated: true, ...quote };
   }
 
   if (action !== "keeper") {
-    show(await tick());
+    const deadline = Date.now() + 180_000;
+    let result = await tick();
+    while (pending && Date.now() < deadline) {
+      await sleep(4_000);
+      try {
+        result = await tick();
+      } catch (error) {
+        console.error(providerError(error));
+      }
+    }
+    if (pending) throw new Error(`ADA/USD publication ${pending.txHash} is awaiting confirmation. Check ada-status before retrying.`);
+    if ("publication" in result && result.publication === "expired") {
+      throw new Error(`ADA/USD publication ${result.txHash} expired before the report was indexed.`);
+    }
+    show(result);
     return;
   }
+  let lastHealth = "";
+  let nextHeartbeat = 0;
   for (;;) {
     try {
       const result = await tick();
-      if ("txHash" in result) show(result);
+      if (kind === "ada") {
+        const publication = "publication" in result ? result.publication : "idle";
+        const feedStatus = "feedStatus" in result ? result.feedStatus : undefined;
+        const currentHealth = `${feedStatus}/${publication}/${"deliveryError" in result ? result.deliveryError : ""}`;
+        if (currentHealth !== lastHealth || Date.now() >= nextHeartbeat || publication === "confirmed") {
+          show({ event: "ada-publisher", ...result }, true);
+          lastHealth = currentHealth;
+          nextHeartbeat = Date.now() + 60_000;
+        }
+      } else if ("txHash" in result) {
+        show(result);
+      }
     } catch (error) {
-      console.error(providerError(error));
+      if (kind === "ada") {
+        console.error(JSON.stringify({ event: "ada-publisher-error", ...identity, ...health(lastReading, Date.now()),
+          pendingTxHash: pending?.txHash, message: providerError(error) }, (_key, value) => decimal(value)));
+        lastHealth = "";
+      } else {
+        console.error(providerError(error));
+      }
     }
-    await sleep(ops.intervalMs);
+    await sleep(pending ? 4_000 : ops.intervalMs);
   }
 }
 
@@ -247,7 +315,7 @@ async function main() {
   const [command = "status", ...args] = explicitPool ? tail : [entry, ...tail];
   if (command === "usd-quote" || command === "ada-quote") {
     show(command === "ada-quote"
-      ? { asset: ADA, reference: ADA_REFERENCE, ...await readLiveAdaQuote() }
+      ? { asset: ADA, reference: ADA_REFERENCE, ...await adaQuote() }
       : { asset: USD_REFERENCE_ASSET, reference: USD_REFERENCE, ...await readLiveUsdQuote() });
     return;
   }

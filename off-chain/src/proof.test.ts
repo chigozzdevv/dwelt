@@ -1,10 +1,11 @@
-import { customNetwork, mConStr0, mConStr2, scriptAddress, serializeAddressObj, serializeData, type UTxO } from "@meshsdk/core";
+import { customNetwork, mConStr0, mConStr2, scriptAddress, serializeAddressObj, serializeData, type BuiltTx, type UTxO } from "@meshsdk/core";
 import { expect, it, vi } from "vitest";
 
 import { hasBundledBlueprint } from "./blueprint.js";
 import { DirectOracle } from "./direct-oracle.js";
 import { fxReportData } from "./fx.js";
 import { type MarketInput } from "./ledger.js";
+import { trackAdaPublication } from "./node.js";
 import { DweltOracle, type DirectMarketDeployment, type MarketDeployment } from "./oracle.js";
 import { ADA, assetData, PRICE_SCALE } from "./pool.js";
 
@@ -228,4 +229,33 @@ it("stops reading archive pages when a chart is abandoned", async () => {
   await expect(oracle.history(() => controller.abort(), controller.signal)).rejects.toMatchObject({ name: "AbortError" });
   expect(get).toHaveBeenCalledTimes(1);
   expect(fetchUTxOs).toHaveBeenCalledTimes(4);
+});
+
+it("retries an ambiguous ADA/USD delivery with the same transaction and waits for the feed output", async () => {
+  const sign = vi.fn<BuiltTx["sign"]>().mockResolvedValue({} as BuiltTx);
+  const submit = vi.fn<BuiltTx["submit"]>()
+    .mockRejectedValueOnce(new Error("connection lost after sending"))
+    .mockResolvedValue({} as BuiltTx);
+  const check = await trackAdaPublication({ txHash: feedHash, validity: { until: 60_000 }, sign, submit });
+
+  expect(await check(0, fxHash, 1000)).toMatchObject({ state: "pending", deliveryError: "connection lost after sending" });
+  expect(await check(5000, fxHash, 5000)).toMatchObject({ state: "pending" });
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(await check(16_000, fxHash, 16_000)).toEqual({ state: "pending", validUntilMs: 60_000 });
+  expect(await check(30_000, fxHash, 30_000)).toMatchObject({ state: "pending" });
+  expect(await check(45_000, feedHash, 45_000)).toEqual({ state: "confirmed" });
+  expect(sign).toHaveBeenCalledExactlyOnceWith({ partial: false });
+  expect(submit).toHaveBeenCalledTimes(2);
+});
+
+it("stops sending an expired ADA/USD transaction and waits for the indexed tip before replacing it", async () => {
+  const sign = vi.fn<BuiltTx["sign"]>().mockResolvedValue({} as BuiltTx);
+  const submit = vi.fn<BuiltTx["submit"]>().mockRejectedValue(new Error("no acknowledgement"));
+  const check = await trackAdaPublication({ txHash: feedHash, validity: { until: 60_000 }, sign, submit });
+
+  await check(1000, fxHash, 1000);
+  expect(await check(62_000, fxHash, 75_000)).toMatchObject({ state: "pending" });
+  expect(await check(90_000, fxHash, 95_000)).toEqual({ state: "expired" });
+  expect(await check(90_000, feedHash, 95_000)).toEqual({ state: "confirmed" });
+  expect(submit).toHaveBeenCalledTimes(1);
 });
