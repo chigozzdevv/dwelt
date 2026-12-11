@@ -1,0 +1,37 @@
+name: dwelt-preprod
+
+x-runtime: &runtime
+  image: ${DWELT_IMAGE:-dwelt-offchain:preprod}
+  restart: unless-stopped
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 96
+  logging:
+    driver: local
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  keeper:
+    <<: *runtime
+    working_dir: /state
+    command: [node, /app/dist/cli.js, ada-keeper]
+    environment:
+      INDEXER_URL: ""
+    volumes:
+      - ./state:/state
+    cpus: 0.5
+    mem_limit: 512m
+
+  monitor:
+    <<: *runtime
+    command: [node, /app/scripts/monitor-ada.mjs, --state, /monitor/ada-monitor.json]
+    environment:
+      DWELT_MONITOR_WEBHOOK_URL: ${DWELT_MONITOR_WEBHOOK_URL:-}
+    volumes:
+      - ./monitor:/monitor
+    cpus: 0.25
+    mem_limit: 256m

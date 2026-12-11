@@ -6,6 +6,8 @@ Dwelt publishes a direct ADA/USD price oracle from timestamped trades on Coinbas
 
 Dwelt operates a shared ADA/USD publisher on Cardano Preprod. A consuming contract pins the script address and singleton token, reads the report through a reference input, and checks its expiry. [First confirmed report](https://preprod.cexplorer.io/tx/7fdac3aa85de7aadba8e9973250ea7bccd2dc29ad0adfa60399632bcf4253c4d)
 
+Coinbase, Bitstamp and Kraken supply records of trades executed on their own exchanges. Dwelt checks the timing and agreement of those trades, calculates the ADA/USD mark, and signs the report it submits to Cardano.
+
 | Field | Preprod value |
 | --- | --- |
 | Script address | `addr_test1wqquh2r9luk3tyv5ttkx2vtgjywtrm67d35340n3yy7qpdsctquc6` |
@@ -19,6 +21,18 @@ The read-only example uses public Koios and needs no wallet or publisher credent
 just build-on-chain
 just build-off-chain
 node off-chain/scripts/read-ada.mjs
+```
+
+Export the full published history from the first Preprod report through the latest confirmed report. Use `--through <transaction-hash>` with `--history` to repeat an export at an exact endpoint. The export includes transaction IDs, source evidence, confirmation times and intervals when no report was fresh.
+
+```sh
+node off-chain/scripts/read-ada.mjs --history > dwelt-ada-preprod.json
+```
+
+To see prices from before Dwelt's first publication, export separately labeled Coinbase ADA/USD market candles. This data is for historical charts and analysis. Only confirmed Dwelt reports enter the oracle's publication history.
+
+```sh
+node off-chain/scripts/market-history.mjs --from 2026-12-11T00:00:00Z --to 2026-12-11T01:00:00Z
 ```
 
 ## Local development
@@ -99,9 +113,21 @@ INDEXER_URL= node ../off-chain/dist/cli.js ada-status
 INDEXER_URL= node ../off-chain/dist/cli.js ada-keeper
 ```
 
-`ada-init` records the publisher identity in `ada-publisher.json`. Keep that file with the wallet configuration across restarts. Run one keeper per feed. Use a supervisor for the keeper and use a separate read-only process to check the age and expiry of confirmed reports. Before sharing a feed ID, confirm several successive updates on Preprod and check the gaps between valid reports. Publish the network, report script address, policy ID and token name from `ada-status` for consumers.
+`ada-init` records the publisher identity in `ada-publisher.json`. Keep that file and any `ada-pending.json` in the keeper's private state directory. The pending record lets the keeper resume the same signed transaction after a restart. Run one keeper per feed.
 
 If the host's DNS resolver cannot reach the exchange domains, set `DWELT_EXCHANGE_DOH=1` in the keeper's environment to resolve the ADA/USD venues over HTTPS. Run `DWELT_EXCHANGE_DOH=1 node ../off-chain/dist/cli.js ada-quote` to test that path separately. Exchange requests still verify the venue certificates and Dwelt still requires two fresh, agreeing venues.
+
+### Keep the publisher running
+
+Build the container from the compiled off-chain package and deploy [the Compose configuration](off-chain/compose.yaml) alongside private `state/` and `monitor/` directories writable by container UID 1000. The keeper's `state/` directory holds its private `.env` and publisher identity. Start the services with `docker compose up -d`. The monitor has its own volume and uses a read-only chain connection without access to the signing key.
+
+```sh
+docker build -t dwelt-offchain:preprod off-chain
+docker compose logs --tail=30 monitor
+docker compose exec monitor node /app/scripts/monitor-ada.mjs --summary --state /monitor/ada-monitor.json
+```
+
+The monitor records freshness, unobserved time, chain-provider failures and source-to-confirmation delay. To send alerts on state changes, set `DWELT_MONITOR_WEBHOOK_URL` to an approved HTTPS endpoint in the Compose environment. For an independent datum-capable backup, provision and verify a Preprod provider port first. A configured Demeter port can read or publish through the same feed identity. For the keeper, remove `CARDANO_PROVIDER=koios` and set `DEMETER_API_KEY` to that port's key in its private environment before restarting it. `DWELT_CHAIN_DOH=1` enables the scoped DNS-over-HTTPS route for Koios when the host resolver fails.
 
 ## Pool-derived feeds on Preprod
 
