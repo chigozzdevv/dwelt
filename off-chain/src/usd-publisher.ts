@@ -1,16 +1,20 @@
 import {
-  type BuiltTx, type Data, guard, mConStr0, mint, networkConfig, type NetworkInput,
+  type BuiltTx, type Data, guard, mConStr0, mint, networkConfig, type NetworkInput, type PlutusScript,
   output, resolveScriptHash, scriptAddress, serializeAddressObj, spend, TxBuilder, type TxPart, type UTxO, validity,
 } from "@meshsdk/core";
 
 import { scriptFromBlueprint } from "./blueprint.js";
 import { asBytes, asInt, decodeData, fieldsOf } from "./data.js";
 import { type FxOracle, type FxReading, type FxReport, fxReportData } from "./fx.js";
-import { activeSigner, lovelace, type MarketInput, validityAtTip } from "./ledger.js";
-import { type AssetId, sameAsset } from "./pool.js";
-import { DEFAULT_USD_MAX_AGE_MS, type LiveUsdQuote, reportFromUsdTrades, type UsdTradeObservation } from "./usd-source.js";
+import { activeSigner, hasAsset, lovelace, type MarketInput, validityAtTip } from "./ledger.js";
+import { ADA, type AssetId, sameAsset } from "./pool.js";
+import {
+  type AdaTradeObservation, DEFAULT_ADA_MAX_AGE_MS, DEFAULT_USD_MAX_AGE_MS, type LiveAdaQuote, type LiveUsdQuote,
+  reportFromAdaTrades, reportFromUsdTrades, type UsdTradeObservation,
+} from "./usd-source.js";
 
 const MARKER = "4658";
+const ADA_MARKER = "4144";
 const LOCKED_ADA = 4_000_000n;
 const MAX_VALIDITY_MS = 60_000;
 export const USD_REFERENCE_ASSET: AssetId = {
@@ -18,24 +22,29 @@ export const USD_REFERENCE_ASSET: AssetId = {
   tokenName: "5553444378",
 };
 
-export type UsdPublisher = {
+export type AdaPublisher = {
   network: string;
   owner: string;
   seed: UTxO["input"];
-  stableAsset: AssetId;
   maxAgeMs: number;
 };
+export type UsdPublisher = AdaPublisher & { stableAsset: AssetId };
 
 function networkName(network: NetworkInput) {
   return typeof network === "string" ? network : network.name;
 }
 
+function validDeployment(deployment: AdaPublisher, network: NetworkInput): boolean {
+  const { owner, seed, maxAgeMs } = deployment;
+  return !(deployment.network !== networkName(network) || !/^[a-f0-9]{56}$/.test(owner) ||
+    !seed || !/^[a-f0-9]{64}$/.test(seed.txHash) ||
+    !Number.isSafeInteger(seed.outputIndex) || seed.outputIndex < 0 ||
+    !Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1_000 || maxAgeMs > 3_600_000);
+}
+
 function publisherScript(deployment: UsdPublisher, network: NetworkInput) {
   const { owner, seed, stableAsset, maxAgeMs } = deployment;
-  if (deployment.network !== networkName(network) || !stableAsset || !sameAsset(stableAsset, USD_REFERENCE_ASSET) ||
-    !/^[a-f0-9]{56}$/.test(owner) || !seed || !/^[a-f0-9]{64}$/.test(seed.txHash) ||
-    !Number.isSafeInteger(seed.outputIndex) || seed.outputIndex < 0 ||
-    !Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1_000 || maxAgeMs > 3_600_000) {
+  if (!validDeployment(deployment, network) || !stableAsset || !sameAsset(stableAsset, USD_REFERENCE_ASSET)) {
     throw new Error("Invalid USD publisher deployment or network.");
   }
   return scriptFromBlueprint("publisher.mint", [
@@ -43,16 +52,31 @@ function publisherScript(deployment: UsdPublisher, network: NetworkInput) {
   ]);
 }
 
-export function publisherOracle(deployment: UsdPublisher, network: NetworkInput): FxOracle {
-  const script = publisherScript(deployment, network);
+function adaPublisherScript(deployment: AdaPublisher, network: NetworkInput) {
+  const { owner, seed, maxAgeMs } = deployment;
+  if (!validDeployment(deployment, network)) throw new Error("Invalid ADA/USD publisher deployment or network.");
+  return scriptFromBlueprint("spot_feed.spot_feed.mint", [owner, mConStr0([seed.txHash, seed.outputIndex]), maxAgeMs]);
+}
+
+function oracleForScript(
+  script: PlutusScript, tokenName: string, stableAsset: AssetId, maxAgeMs: number, network: NetworkInput,
+): FxOracle {
   const policyId = resolveScriptHash(script.code, script.version);
   return {
     address: serializeAddressObj(scriptAddress(policyId), networkConfig(network).networkId),
-    policyId, tokenName: MARKER, stableAsset: deployment.stableAsset, maxAgeMs: deployment.maxAgeMs,
+    policyId, tokenName, stableAsset, maxAgeMs,
   };
 }
 
-export async function createPublisher(input: MarketInput): Promise<UsdPublisher> {
+export function publisherOracle(deployment: UsdPublisher, network: NetworkInput): FxOracle {
+  return oracleForScript(publisherScript(deployment, network), MARKER, deployment.stableAsset, deployment.maxAgeMs, network);
+}
+
+export function adaPublisherOracle(deployment: AdaPublisher, network: NetworkInput): FxOracle {
+  return oracleForScript(adaPublisherScript(deployment, network), ADA_MARKER, ADA, deployment.maxAgeMs, network);
+}
+
+async function publisherSeed(input: MarketInput, maxAgeMs: number): Promise<AdaPublisher> {
   const builder = new TxBuilder(input);
   const signer = await activeSigner(builder, input.wallet);
   const seed = (await builder.readPayer(signer.wallet)).utxos[0];
@@ -61,39 +85,72 @@ export async function createPublisher(input: MarketInput): Promise<UsdPublisher>
     network: networkName(input.network),
     owner: signer.key,
     seed: { txHash: seed.txHash, outputIndex: seed.outputIndex },
-    stableAsset: USD_REFERENCE_ASSET,
-    maxAgeMs: DEFAULT_USD_MAX_AGE_MS,
+    maxAgeMs,
   };
 }
 
-function evidenceData(quote: LiveUsdQuote): Data {
-  return quote.observations.map((observation) => mConStr0([
-    Buffer.from(observation.venue).toString("hex"), Buffer.from(observation.tradeId).toString("hex"),
-    observation.observedAtMs, observation.usdMicros,
+export async function createPublisher(input: MarketInput): Promise<UsdPublisher> {
+  return { ...await publisherSeed(input, DEFAULT_USD_MAX_AGE_MS), stableAsset: USD_REFERENCE_ASSET };
+}
+
+export function createAdaPublisher(input: MarketInput): Promise<AdaPublisher> {
+  return publisherSeed(input, DEFAULT_ADA_MAX_AGE_MS);
+}
+
+const utf8Hex = (value: string) => Buffer.from(value).toString("hex");
+
+function evidenceData(observations: LiveUsdQuote["observations"] | LiveAdaQuote["observations"]): Data {
+  return observations.map((observation) => mConStr0([
+    utf8Hex(observation.venue),
+    ...(observation.pair === "ADA/USD" ? [utf8Hex(observation.pair)] : []),
+    utf8Hex(observation.tradeId), observation.observedAtMs, observation.usdMicros,
   ]));
 }
 
-function validateReportEvidence(report: FxReport, observations: readonly UsdTradeObservation[]) {
+function validateReportEvidence<T extends UsdTradeObservation | AdaTradeObservation>(
+  report: FxReport, observations: readonly T[], calculate: (trades: readonly T[], lifetime: number) => FxReport,
+) {
   const lifetime = Number(report.expiresAtMs - report.observedAtMs);
-  const computed = reportFromUsdTrades(observations, lifetime);
+  const computed = calculate(observations, lifetime);
   if (computed.stableUsdMicros !== report.stableUsdMicros || computed.observedAtMs !== report.observedAtMs) {
     throw new Error("The USD report does not match its source evidence.");
   }
 }
 
-export function readPublisherEvidence(reading: FxReading): UsdTradeObservation[] {
-  const [generic] = fieldsOf(decodeData(reading.utxo.output.plutusData!), 0, 1);
+function evidenceList(reading: FxReading) {
+  const cbor = reading.utxo.output.plutusData;
+  if (!cbor) throw new Error("The USD publisher output is missing an inline datum.");
+  const [generic] = fieldsOf(decodeData(cbor), 0, 1);
   const [fields] = fieldsOf(generic, 2, 1);
-  const evidence = fields.map?.find(({ k }) => k.int !== undefined && asInt(k) === 4n)?.v.list;
-  if (!evidence) throw new Error("The USD publisher output is missing venue evidence.");
-  const observations = evidence.map((item): UsdTradeObservation => {
+  const matches = fields.map?.filter(({ k }) => k.int !== undefined && asInt(k) === 4n);
+  const evidence = matches?.length === 1 && matches[0].v.list;
+  if (!evidence) throw new Error("The USD publisher output is missing unique venue evidence.");
+  return evidence;
+}
+
+export function readPublisherEvidence(reading: FxReading): UsdTradeObservation[] {
+  const observations = evidenceList(reading).map((item): UsdTradeObservation => {
     const [source, id, time, value] = fieldsOf(item, 0, 4);
     const venue = Buffer.from(asBytes(source), "hex").toString();
     if (venue !== "gemini" && venue !== "bitstamp" && venue !== "kraken") throw new Error("Unknown market-data venue.");
     return { venue, pair: "USDC/USD",
       tradeId: Buffer.from(asBytes(id), "hex").toString(), observedAtMs: asInt(time), usdMicros: asInt(value) };
   });
-  validateReportEvidence(reading.report, observations);
+  validateReportEvidence(reading.report, observations, reportFromUsdTrades);
+  return observations;
+}
+
+export function readAdaPublisherEvidence(reading: FxReading): AdaTradeObservation[] {
+  const observations = evidenceList(reading).map((item): AdaTradeObservation => {
+    const [source, market, id, time, value] = fieldsOf(item, 0, 5);
+    const venue = Buffer.from(asBytes(source), "hex").toString();
+    const pair = Buffer.from(asBytes(market), "hex").toString();
+    if (venue !== "coinbase" && venue !== "bitstamp" && venue !== "kraken") throw new Error("Unknown market-data venue.");
+    if (pair !== "ADA/USD") throw new Error("Incorrect market pair in ADA/USD publisher evidence.");
+    return { venue, pair, tradeId: Buffer.from(asBytes(id), "hex").toString(),
+      observedAtMs: asInt(time), usdMicros: asInt(value) };
+  });
+  validateReportEvidence(reading.report, observations, reportFromAdaTrades);
   return observations;
 }
 
@@ -101,31 +158,52 @@ export async function buildUsdPublication(
   input: MarketInput, deployment: UsdPublisher, quote: LiveUsdQuote, current?: FxReading,
 ): Promise<BuiltTx> {
   const script = publisherScript(deployment, input.network);
-  const oracle = publisherOracle(deployment, input.network);
+  const oracle = oracleForScript(script, MARKER, deployment.stableAsset, deployment.maxAgeMs, input.network);
+  validateReportEvidence(quote.report, quote.observations, reportFromUsdTrades);
+  return buildPublication(input, deployment, quote, { script, oracle, label: "USD" }, current);
+}
+
+export async function buildAdaPublication(
+  input: MarketInput, deployment: AdaPublisher, quote: LiveAdaQuote, current?: FxReading,
+): Promise<BuiltTx> {
+  const script = adaPublisherScript(deployment, input.network);
+  const oracle = oracleForScript(script, ADA_MARKER, ADA, deployment.maxAgeMs, input.network);
+  validateReportEvidence(quote.report, quote.observations, reportFromAdaTrades);
+  return buildPublication(input, deployment, quote, { script, oracle, label: "ADA/USD" }, current);
+}
+
+async function buildPublication(
+  input: MarketInput, deployment: AdaPublisher, quote: LiveUsdQuote | LiveAdaQuote,
+  { script, oracle, label }: { script: PlutusScript; oracle: FxOracle; label: "USD" | "ADA/USD" }, current?: FxReading,
+): Promise<BuiltTx> {
   const builder = new TxBuilder(input);
   const signer = await activeSigner(builder, input.wallet);
-  if (signer.key !== deployment.owner) throw new Error("The configured wallet does not own this USD publisher.");
+  if (signer.key !== deployment.owner) throw new Error(`The configured wallet does not own this ${label} publisher.`);
+  const markerUnit = oracle.policyId + oracle.tokenName;
+  if (current && (current.utxo.output.address !== oracle.address || !hasAsset(current.utxo, markerUnit))) {
+    throw new Error(`The current output does not belong to this ${label} publisher.`);
+  }
   const { report } = quote;
   if (current && report.observedAtMs <= current.report.observedAtMs) {
     throw new Error("The source has no newer observation to publish.");
   }
   if (report.expiresAtMs - report.observedAtMs > BigInt(deployment.maxAgeMs) ||
     report.expiresAtMs > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new Error("Invalid USD publication or source evidence.");
+    throw new Error(`Invalid ${label} publication or source evidence.`);
   }
-  validateReportEvidence(report, quote.observations);
   const range = await validityAtTip(input, MAX_VALIDITY_MS, Number(report.expiresAtMs));
   if (quote.observations.some((trade) => trade.observedAtMs > BigInt(range.from))) {
     throw new Error("The chain tip has not reached the source timestamp yet.");
   }
-  const datum = fxReportData(report, evidenceData(quote));
-  const redeemer = (tx: { output: (label: string) => number }) => mConStr0([tx.output("fx")]);
+  const datum = fxReportData(report, evidenceData(quote.observations));
+  const outputLabel = label === "ADA/USD" ? "ada" : "fx";
+  const redeemer = (tx: { output: (label: string) => number }) => mConStr0([tx.output(outputLabel)]);
   const parts: TxPart[] = [
     validity(range),
     guard.pubKey({ keyHash: signer.key }),
     output({
-      label: "fx", address: oracle.address,
-      value: { lovelace: current ? lovelace(current.utxo) : LOCKED_ADA, [oracle.policyId + MARKER]: 1n },
+      label: outputLabel, address: oracle.address,
+      value: { lovelace: current ? lovelace(current.utxo) : LOCKED_ADA, [markerUnit]: 1n },
       datum: { type: "inline", data: datum },
     }),
   ];
@@ -136,7 +214,7 @@ export async function buildUsdPublication(
     const seed = payer.utxos.find(({ txHash, outputIndex }) =>
       txHash === deployment.seed.txHash && outputIndex === deployment.seed.outputIndex);
     if (!seed) throw new Error("The publisher seed output is spent or unavailable. Check the recorded publisher address.");
-    parts.push(spend.pubKey({ utxo: seed }), mint.plutus({ script, assets: { [MARKER]: 1n }, redeemer: { data: redeemer } }));
+    parts.push(spend.pubKey({ utxo: seed }), mint.plutus({ script, assets: { [oracle.tokenName]: 1n }, redeemer: { data: redeemer } }));
   }
   return builder.build(parts, { payer: signer.wallet });
 }

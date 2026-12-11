@@ -1,5 +1,8 @@
 import { expect, it, vi } from "vitest";
-import { DEFAULT_USD_MAX_AGE_MS, readLiveUsdQuote, reportFromUsdTrades } from "./usd-source.js";
+import {
+  DEFAULT_ADA_MAX_AGE_MS, DEFAULT_USD_MAX_AGE_MS, readLiveAdaQuote, readLiveUsdQuote,
+  reportFromAdaTrades, reportFromUsdTrades,
+} from "./usd-source.js";
 
 const NOW = 1_796_951_700_000;
 const geminiTrade = { timestampms: NOW - 52_012, tid: 2840141040289990, price: "0.9997435", exchange: "gemini" };
@@ -118,4 +121,59 @@ it("retries one DNS failure against the same exchange", async () => {
   const quote = await readLiveUsdQuote({ fetch, now: () => NOW });
   expect(quote.observations).toHaveLength(2);
   expect(String(fetch.mock.calls[3][0])).toBe(String(fetch.mock.calls[0][0]));
+});
+
+const adaCoinbase = {
+  trade_id: 172989516, time: new Date(NOW - 12_234).toISOString().replace("Z", "451Z"), price: "0.12497000",
+};
+const adaBitstamp = { date: String(NOW / 1_000 - 30), tid: "698189518", price: "0.12489" };
+const adaKraken = ["0.124950", "5.00000000", NOW / 1_000 - 21.094822, "s", "m", "", 22325452];
+
+function adaVenueResponses(coinbase: unknown[] = [adaCoinbase], bitstamp: unknown[] = [adaBitstamp], kraken: unknown[] = [adaKraken]) {
+  const responses: Record<string, unknown> = {
+    "api.exchange.coinbase.com": coinbase,
+    "www.bitstamp.net": bitstamp,
+    "api.kraken.com": { error: [], result: { ADAUSD: kraken, last: "1796951678905178000" } },
+  };
+  return vi.fn<typeof fetch>(async (request) => Response.json(responses[new URL(String(request)).hostname]));
+}
+
+it("prices ADA directly in USD from the three native execution payloads", async () => {
+  const fetch = adaVenueResponses();
+  const quote = await readLiveAdaQuote({ fetch, now: () => NOW });
+  expect(quote.report).toEqual({
+    stableUsdMicros: 124_950n, observedAtMs: BigInt(NOW - 30_000),
+    expiresAtMs: BigInt(NOW - 30_000 + DEFAULT_ADA_MAX_AGE_MS),
+  });
+  expect(quote.observations).toEqual([
+    { venue: "coinbase", pair: "ADA/USD", tradeId: "172989516", observedAtMs: BigInt(NOW - 12_234), usdMicros: 124_970n },
+    { venue: "bitstamp", pair: "ADA/USD", tradeId: "698189518", observedAtMs: BigInt(NOW - 30_000), usdMicros: 124_890n },
+    { venue: "kraken", pair: "ADA/USD", tradeId: "22325452", observedAtMs: BigInt(NOW - 21_095), usdMicros: 124_950n },
+  ]);
+  expect(reportFromAdaTrades([...quote.observations].reverse())).toEqual(quote.report);
+  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+    "https://api.exchange.coinbase.com/products/ADA-USD/trades?limit=100",
+    "https://www.bitstamp.net/api/v2/transactions/adausd/?time=hour",
+    "https://api.kraken.com/0/public/Trades?pair=ADAUSD&count=100",
+  ]);
+});
+
+it("selects trades through the chain cutoff without extending their original expiry", async () => {
+  const earlierCoinbase = { ...adaCoinbase, trade_id: 172989515, time: new Date(NOW - 26_500).toISOString(), price: "0.12491" };
+  const staleBitstamp = { ...adaBitstamp, date: String(NOW / 1_000 - 120) };
+  const fetch = adaVenueResponses([adaCoinbase, earlierCoinbase], [staleBitstamp]);
+  const options = { fetch, notAfterMs: NOW - 20_000, now: () => NOW };
+  const quote = await readLiveAdaQuote(options);
+  expect(quote.observations.map(({ tradeId }) => tradeId)).toEqual(["172989515", "22325452"]);
+  expect(quote.report).toEqual({
+    stableUsdMicros: 124_930n, observedAtMs: BigInt(NOW - 26_500), expiresAtMs: BigInt(NOW + 93_500),
+  });
+  expect(await readLiveAdaQuote({ ...options, now: () => NOW + 90_000 })).toEqual(quote);
+  await expect(readLiveAdaQuote({ ...options, now: () => NOW + 93_500 })).rejects.toThrow(/coinbase.*stale/);
+});
+
+it("rejects a genuinely future ADA trade even if it would be excluded by the chain cutoff", async () => {
+  const future = { ...adaCoinbase, time: new Date(NOW + 1).toISOString() };
+  const fetch = adaVenueResponses([future]);
+  await expect(readLiveAdaQuote({ fetch, now: () => NOW, notAfterMs: NOW - 20_000 })).rejects.toThrow(/coinbase.*in the future/);
 });
