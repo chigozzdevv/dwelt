@@ -172,8 +172,75 @@ it("selects trades through the chain cutoff without extending their original exp
   await expect(readLiveAdaQuote({ ...options, now: () => NOW + 93_500 })).rejects.toThrow(/coinbase.*stale/);
 });
 
-it("rejects a genuinely future ADA trade even if it would be excluded by the chain cutoff", async () => {
+it("fails quorum with a future ADA venue and only one valid venue at the chain cutoff", async () => {
   const future = { ...adaCoinbase, time: new Date(NOW + 1).toISOString() };
-  const fetch = adaVenueResponses([future]);
+  const fetch = adaVenueResponses([future], []);
   await expect(readLiveAdaQuote({ fetch, now: () => NOW, notAfterMs: NOW - 20_000 })).rejects.toThrow(/coinbase.*in the future/);
+});
+
+it("retries a timed out ADA/USD request with its own deadline", async () => {
+  const fetch = adaVenueResponses().mockRejectedValueOnce(new DOMException("timed out", "TimeoutError"));
+  const quote = await readLiveAdaQuote({ fetch, now: () => NOW });
+  const coinbase = fetch.mock.calls.filter(([url]) => String(url).includes("coinbase"));
+  expect(coinbase).toHaveLength(2);
+  expect(coinbase[0][1]?.signal).toBeInstanceOf(AbortSignal);
+  expect(coinbase[1][1]?.signal).not.toBe(coinbase[0][1]?.signal);
+  expect(quote.observations).toHaveLength(3);
+});
+
+it("retries temporary HTTP errors while leaving rate-limited venues alone", async () => {
+  const fetch = adaVenueResponses()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 429 }));
+  const quote = await readLiveAdaQuote({ fetch, now: () => NOW });
+  expect(fetch).toHaveBeenCalledTimes(4);
+  expect(quote.observations.map(({ venue }) => venue)).toEqual(["coinbase", "kraken"]);
+});
+
+it("uses two corroborating ADA venues when a third has malformed or future data", async () => {
+  const future = { ...adaCoinbase, time: new Date(NOW + 1).toISOString() };
+  const malformed = { ...adaCoinbase, price: "unknown" };
+  for (const coinbase of [future, malformed]) {
+    const quote = await readLiveAdaQuote({ fetch: adaVenueResponses([coinbase]), now: () => NOW });
+    expect(quote.observations.map(({ venue }) => venue)).toEqual(["bitstamp", "kraken"]);
+    expect(quote.report.stableUsdMicros).toBe(124_920n);
+  }
+  await expect(readLiveAdaQuote({ fetch: adaVenueResponses([malformed], [], [adaKraken]), now: () => NOW }))
+    .rejects.toThrow(/at least two venues.*Invalid coinbase/);
+});
+
+it("rejects valid but divergent ADA/USD evidence even when two venues agree", async () => {
+  const fetch = adaVenueResponses(undefined, undefined, [["0.115", ...adaKraken.slice(1)]]);
+  await expect(readLiveAdaQuote({ fetch, now: () => NOW })).rejects.toThrow(/trades diverge/);
+});
+
+it("can advance beyond an unchanged oldest venue using two newer trades", async () => {
+  const quote = await readLiveAdaQuote({
+    fetch: adaVenueResponses(), now: () => NOW, previousObservationMs: BigInt(NOW - 30_000),
+  });
+  expect(quote.observations.map(({ venue }) => venue)).toEqual(["coinbase", "kraken"]);
+  expect(quote.report).toEqual({
+    stableUsdMicros: 124_960n, observedAtMs: BigInt(NOW - 21_095),
+    expiresAtMs: BigInt(NOW - 21_095 + DEFAULT_ADA_MAX_AGE_MS),
+  });
+  expect(reportFromAdaTrades(quote.observations)).toEqual(quote.report);
+});
+
+it("uses a fresher pair only when needed to leave enough time for publication", async () => {
+  const old = { ...adaBitstamp, date: String(NOW / 1_000 - 100) };
+  const options = { fetch: adaVenueResponses(undefined, [old]), now: () => NOW };
+  expect((await readLiveAdaQuote({ ...options, minRemainingMs: 20_000 })).observations).toHaveLength(3);
+  expect((await readLiveAdaQuote({ ...options, minRemainingMs: 90_000 })).observations.map(({ venue }) => venue))
+    .toEqual(["coinbase", "kraken"]);
+  expect((await readLiveAdaQuote({ ...options, minRemainingMs: 100_000 })).observations).toHaveLength(3);
+  const limited = { ...options, fetch: adaVenueResponses(undefined, [old], []) };
+  expect(await readLiveAdaQuote({ ...limited, minRemainingMs: 90_000 })).toEqual(await readLiveAdaQuote(limited));
+});
+
+it("checks an older eligible venue for disagreement before choosing the newer pair", async () => {
+  const olderOutlier = { ...adaBitstamp, date: String(NOW / 1_000 - 110), price: "0.115" };
+  const fetch = adaVenueResponses(undefined, [olderOutlier]);
+  await expect(readLiveAdaQuote({
+    fetch, now: () => NOW, previousObservationMs: BigInt(NOW - 110_000), minRemainingMs: 30_000,
+  })).rejects.toThrow(/trades diverge/);
 });

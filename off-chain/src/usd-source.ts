@@ -4,6 +4,12 @@ export const DEFAULT_USD_MAX_AGE_MS = 15 * 60 * 1_000;
 export const DEFAULT_ADA_MAX_AGE_MS = 120_000;
 const MAX_SPREAD_BPS = 50;
 const REQUEST_TIMEOUT_MS = 8_000;
+const RETRY_TIMEOUT_MS = 4_000;
+const RETRYABLE_HTTP = new Set([408, 500, 502, 503, 504]);
+const RETRYABLE_NETWORK = new Set([
+  "EAI_AGAIN", "ENOTFOUND", "ECONNRESET", "ETIMEDOUT", "EPIPE",
+  "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT",
+]);
 const MAX_TIMESTAMP = BigInt(Number.MAX_SAFE_INTEGER);
 const USDC_TRADE_URLS = {
   gemini: "https://api.gemini.com/v1/trades/usdcusd?limit_trades=5",
@@ -15,6 +21,12 @@ const ADA_TRADE_URLS = {
   bitstamp: "https://www.bitstamp.net/api/v2/transactions/adausd/?time=hour",
   kraken: "https://api.kraken.com/0/public/Trades?pair=ADAUSD&count=100",
 };
+const TRADE_SOURCE_URLS = new Set<string>([...Object.values(USDC_TRADE_URLS), ...Object.values(ADA_TRADE_URLS)]);
+
+export function isTradeSourceUrl(url: string) {
+  return TRADE_SOURCE_URLS.has(url);
+}
+
 type UsdcVenue = keyof typeof USDC_TRADE_URLS;
 type AdaVenue = keyof typeof ADA_TRADE_URLS;
 type Venue = UsdcVenue | AdaVenue;
@@ -44,7 +56,11 @@ export type LiveUsdQuoteOptions = {
   fetch?: typeof fetch;
   now?: () => number;
 };
-export type LiveAdaQuoteOptions = LiveUsdQuoteOptions & { notAfterMs?: number };
+export type LiveAdaQuoteOptions = LiveUsdQuoteOptions & {
+  notAfterMs?: number;
+  previousObservationMs?: bigint;
+  minRemainingMs?: number;
+};
 
 type QuoteMarket<P extends TradePair, V extends Venue> = {
   pair: P;
@@ -59,7 +75,7 @@ const ADA_MARKET: QuoteMarket<"ADA/USD", AdaVenue> = {
   pair: "ADA/USD", urls: ADA_TRADE_URLS, krakenKey: "ADAUSD", maxAgeMs: DEFAULT_ADA_MAX_AGE_MS,
 };
 type VenueRead<P extends TradePair, V extends Venue> = (
-  { trade: TradeObservation<P, V> } | { unavailable: string }
+  { trade: TradeObservation<P, V> } | { unavailable: string; invalid?: true }
 ) & { latestTimeMs?: bigint };
 
 function tradeId(value: unknown): string {
@@ -127,34 +143,51 @@ function decodeTrade<P extends TradePair, V extends Venue>(
 async function latestTrade<P extends TradePair, V extends Venue>(
   market: QuoteMarket<P, V>, venue: V, request: typeof fetch, notAfterMs?: bigint,
 ): Promise<VenueRead<P, V>> {
-  const { pair, urls, krakenKey } = market;
-  const unavailable = (detail: string) => ({ unavailable: `${venue} ${pair} unavailable: ${detail}` });
-  const url = urls[venue];
-  const init: RequestInit = {
-    headers: { accept: "application/json", "cache-control": "no-cache" },
-    redirect: "error",
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  };
-  let response: Response;
-  try {
-    response = await request(url, init).catch((error: unknown) => {
-      const cause = error instanceof TypeError ? error.cause : undefined;
-      if (!(cause instanceof Error) || !("code" in cause) || (cause.code !== "EAI_AGAIN" && cause.code !== "ENOTFOUND")) {
-        throw error;
-      }
-      return request(url, init);
-    });
-  } catch (error) {
-    return unavailable(error instanceof Error ? error.message : String(error));
-  }
-  if (!response.ok) return unavailable(`HTTP ${response.status}.`);
+  const { pair, urls } = market;
+  const payload = await fetchTradePayload(urls[venue], request);
+  if ("unavailable" in payload) return { unavailable: `${venue} ${pair} unavailable: ${payload.unavailable}` };
+  return decodeVenueTrades(payload, market, venue, notAfterMs);
+}
 
+async function fetchTradePayload(url: string, request: typeof fetch): Promise<
+  { data: unknown } | { malformed: SyntaxError } | { unavailable: string }
+> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await request(url, {
+        headers: { accept: "application/json", "cache-control": "no-cache" },
+        redirect: "error",
+        signal: AbortSignal.timeout(attempt === 0 ? REQUEST_TIMEOUT_MS : RETRY_TIMEOUT_MS),
+      });
+      if (response.ok) return { data: await response.json() };
+      void response.body?.cancel().catch(() => undefined);
+      if (attempt > 0 || !RETRYABLE_HTTP.has(response.status)) return { unavailable: `HTTP ${response.status}.` };
+    } catch (error) {
+      if (error instanceof SyntaxError) return { malformed: error };
+      if (attempt > 0 || !retryableNetwork(error)) {
+        return { unavailable: error instanceof Error ? error.message : String(error) };
+      }
+    }
+  }
+}
+
+function retryableNetwork(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "TimeoutError" || error.name === "AbortError") return true;
+  const { cause } = error;
+  return cause instanceof Error && "code" in cause && typeof cause.code === "string" && RETRYABLE_NETWORK.has(cause.code);
+}
+
+function decodeVenueTrades<P extends TradePair, V extends Venue>(
+  payload: { data: unknown } | { malformed: SyntaxError }, { pair, krakenKey }: QuoteMarket<P, V>, venue: V, notAfterMs?: bigint,
+): VenueRead<P, V> {
   try {
-    let rows: unknown = await response.json();
+    if ("malformed" in payload) throw payload.malformed;
+    let rows = payload.data;
     if (venue === "kraken") {
       const envelope = tradeObject(rows);
       if (!Array.isArray(envelope.error)) throw new Error("Expected a Kraken error list.");
-      if (envelope.error.length > 0) return unavailable("Exchange returned an error.");
+      if (envelope.error.length > 0) return { unavailable: `${venue} ${pair} unavailable: Exchange returned an error.` };
       rows = tradeObject(envelope.result)[krakenKey];
     }
     if (!Array.isArray(rows)) throw new Error("Expected a trade list.");
@@ -170,10 +203,10 @@ async function latestTrade<P extends TradePair, V extends Venue>(
         latest = trade;
       }
     }
-    return latest ? { trade: latest, latestTimeMs } : { ...unavailable("No usable trades."), latestTimeMs };
+    return latest ? { trade: latest, latestTimeMs } : { unavailable: `${venue} ${pair} unavailable: No usable trades.`, latestTimeMs };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`Invalid ${venue} ${pair} market data: ${detail}`, { cause: error });
+    return { unavailable: `Invalid ${venue} ${pair} market data: ${detail}`, invalid: true };
   }
 }
 
@@ -219,9 +252,14 @@ async function readLiveQuote<P extends TradePair, V extends Venue>(
 ): Promise<TradeQuote<P, V>> {
   const { pair, urls } = market;
   const { maxAgeMs = market.maxAgeMs, maxSpreadBps = MAX_SPREAD_BPS, fetch: request = fetch, now = Date.now, notAfterMs } = options;
+  const { previousObservationMs, minRemainingMs = 0 } = pair === "ADA/USD" ? options : {};
   checkQuoteLimits(pair, maxAgeMs, maxSpreadBps);
   if (notAfterMs !== undefined && (!Number.isSafeInteger(notAfterMs) || notAfterMs <= 0)) {
     throw new Error(`Invalid ${pair} observation cutoff.`);
+  }
+  if (!Number.isSafeInteger(minRemainingMs) || minRemainingMs < 0 ||
+      (previousObservationMs !== undefined && (typeof previousObservationMs !== "bigint" || previousObservationMs < 0n))) {
+    throw new Error(`Invalid ${pair} publication bounds.`);
   }
   const cutoff = notAfterMs === undefined ? undefined : BigInt(notAfterMs);
   const venues = Object.keys(urls) as V[];
@@ -233,9 +271,13 @@ async function readLiveQuote<P extends TradePair, V extends Venue>(
   const excluded: string[] = [];
   for (const [index, result] of results.entries()) {
     if (result.latestTimeMs !== undefined && result.latestTimeMs > nowMs) {
-      throw new Error(`${venues[index]} ${pair} trade is in the future.`);
+      const detail = `${venues[index]} ${pair} trade is in the future.`;
+      if (pair !== "ADA/USD") throw new Error(detail);
+      excluded.push(detail);
+      continue;
     }
     if ("unavailable" in result) {
+      if (pair !== "ADA/USD" && result.invalid) throw new Error(result.unavailable);
       excluded.push(result.unavailable);
       continue;
     }
@@ -249,7 +291,18 @@ async function readLiveQuote<P extends TradePair, V extends Venue>(
   if (observations.length < 2) {
     throw new Error(`Need fresh ${pair} trades from at least two venues. ${excluded.join(" ")}`);
   }
-  return { observations, report: reportFromTrades(market, observations, maxAgeMs, maxSpreadBps) };
+  const report = reportFromTrades(market, observations, maxAgeMs, maxSpreadBps);
+  if (pair === "ADA/USD" && observations.length > 2) {
+    const fitsPublication = (candidate: FxReport) =>
+      (previousObservationMs === undefined || candidate.observedAtMs > previousObservationMs) &&
+      candidate.expiresAtMs - nowMs >= BigInt(minRemainingMs);
+    if (!fitsPublication(report)) {
+      const newest = [...observations].sort((a, b) => Number(b.observedAtMs - a.observedAtMs)).slice(0, 2);
+      const candidate = reportFromTrades(market, newest, maxAgeMs, maxSpreadBps);
+      if (fitsPublication(candidate)) return { observations: newest, report: candidate };
+    }
+  }
+  return { observations, report };
 }
 
 export function reportFromUsdTrades(
