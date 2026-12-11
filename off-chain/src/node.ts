@@ -13,33 +13,36 @@ import { chainTime, resolveDevnetNetwork, signAndSubmit } from "./ledger.js";
 import { DweltMarket } from "./market.js";
 import { type MarketDeployment } from "./oracle.js";
 
-// Node-only helpers: reading configuration from the environment, persisting the
-// Settings deployment, and wiring up a provider + wallet. Importing this in a
-// browser bundle would pull in `node:fs` (via dotenv); frontends import the
-// package root, which already carries the
-// bundled blueprint, and build their own BrowserWallet.
-
 const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
 export type Network = keyof typeof NETWORK_IDS;
 
-// Demeter's Blockfrost-compatible API, authenticated by the key in the hostname.
-const demeterUrl = (network: Network, apiKey: string) =>
-  `https://${apiKey}.cardano-${network}.blockfrost-m1.demeter.run/api/v0`;
-
-// How this project reaches the chain. The choice is driven entirely by the
-// shared ../.env, which is the cardano-init interface contract's connection
-// seam — this code never names the tool that wrote it:
-//
-//   • INDEXER_URL set → a local devnet is up (e.g. Yaci DevKit). Use a
-//     YaciProvider against its Blockfrost-compatible API; no API key is
-//     needed, and the devnet's faucet (YACI_ADMIN_URL) can fund wallets.
-//   • INDEXER_URL absent → Demeter's Blockfrost-compatible API, which needs
-//     DEMETER_API_KEY.
 export type ChainProvider = BlockfrostProvider | YaciProvider;
 
-export type ProviderConfig =
-  | { kind: "yaci"; url: string; adminUrl?: string }
-  | { kind: "blockfrost"; url: string };
+type PublicProvider = { kind: "blockfrost"; url: string; projectId?: string };
+export type ProviderConfig = { kind: "yaci"; url: string; adminUrl?: string } | PublicProvider;
+
+export function publicProvider(network: Network, env: NodeJS.ProcessEnv): PublicProvider | undefined {
+  const projectId = env.BLOCKFROST_PROJECT_ID?.trim();
+  if (projectId) {
+    if (!projectId.startsWith(network) || projectId.length === network.length) {
+      throw new RangeError(`BLOCKFROST_PROJECT_ID must be a ${network} project ID for the selected CARDANO_NETWORK.`);
+    }
+    return { kind: "blockfrost", url: `https://cardano-${network}.blockfrost.io/api/v0`, projectId };
+  }
+  const key = env.DEMETER_API_KEY?.trim();
+  if (!key) return undefined;
+  if (!/^[a-z0-9_-]+$/i.test(key)) throw new RangeError("DEMETER_API_KEY must contain only the port key.");
+  return { kind: "blockfrost", url: `https://${key}.cardano-${network}.blockfrost-m1.dmtr.host/api/v0` };
+}
+
+export function providerError(error: unknown, env = process.env): string {
+  let message = error instanceof Error ? error.message : String(error);
+  for (const raw of [env.DEMETER_API_KEY, env.BLOCKFROST_PROJECT_ID, env.MNEMONIC]) {
+    const key = raw?.trim();
+    if (key) message = message.replaceAll(key, "[redacted]").replaceAll(key.toLowerCase(), "[redacted]");
+  }
+  return message;
+}
 
 export type DweltEnv = {
   network: Network;
@@ -52,19 +55,9 @@ export type EnvResult =
   | { ok: true; env: DweltEnv }
   | { ok: false; missing: string[] };
 
-/**
- * Load configuration from the environment. Reads the given dotenv files (the
- * shared `../.env` for CARDANO_NETWORK + the infrastructure connection details,
- * and the gitignored `.env.local` for secrets) without overriding anything
- * already set in `process.env`.
- *
- * Connecting to a local devnet (INDEXER_URL set): requires MNEMONIC.
- * Connecting to Demeter (INDEXER_URL absent): requires DEMETER_API_KEY and
- * MNEMONIC. CARDANO_NETWORK is optional (preview | preprod | mainnet;
- * default preview).
- */
 export function loadEnv(
   envFiles = ["../.env", ".env.local", ".env"],
+  requireWallet = true,
 ): EnvResult {
   for (const path of envFiles) {
     if (existsSync(path)) loadDotenv({ path, override: false });
@@ -79,23 +72,22 @@ export function loadEnv(
   if (!knownNetwork)
     missing.push("CARDANO_NETWORK (one of preview|preprod|mainnet)");
 
-  // The connection seam: a local devnet (INDEXER_URL) wins over Demeter.
-  let provider: ProviderConfig;
+  let provider: ProviderConfig | undefined;
   if (indexerUrl) {
-    const adminUrl = (process.env.YACI_ADMIN_URL ?? "").trim();
+    const adminUrl = process.env.YACI_ADMIN_URL?.trim();
     provider = { kind: "yaci", url: indexerUrl, adminUrl: adminUrl || undefined };
-  } else {
-    const apiKey = (process.env.DEMETER_API_KEY ?? "").trim();
-    if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
-    provider = {
-      kind: "blockfrost",
-      url: demeterUrl(knownNetwork ? network : "preview", apiKey),
-    };
+  } else if (knownNetwork) {
+    try {
+      provider = publicProvider(network, process.env);
+      if (!provider) missing.push("BLOCKFROST_PROJECT_ID or DEMETER_API_KEY (or run a local devnet)");
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      missing.push(error.message);
+    }
   }
 
-  // A signing wallet is needed in both modes.
-  if (!mnemonicRaw.trim()) missing.push("MNEMONIC");
-  if (missing.length > 0) return { ok: false, missing };
+  if (requireWallet && !mnemonicRaw.trim()) missing.push("MNEMONIC");
+  if (!provider || missing.length) return { ok: false, missing };
 
   return {
     ok: true,
@@ -108,22 +100,15 @@ export function loadEnv(
   };
 }
 
-/** Construct the chain provider described by the resolved environment. */
 export function createProvider(config: ProviderConfig): ChainProvider {
   if (config.kind === "yaci") {
-    // Two-arg form wires up the faucet/topup admin API when available.
     return config.adminUrl
       ? new YaciProvider(config.url, config.adminUrl)
       : new YaciProvider(config.url);
   }
-  // A URL (not a project id) selects Mesh's custom-endpoint mode.
-  return new BlockfrostProvider(config.url);
+  return new BlockfrostProvider(config.projectId ?? config.url);
 }
 
-/**
- * The network to build for. A public network is known by name. A local
- * devnet gets its slot clock from the active local chain.
- */
 export async function resolveNetwork(
   env: Pick<DweltEnv, "provider" | "network">,
   provider: ChainProvider,
@@ -144,10 +129,6 @@ export function saveDeployment(deployment: MarketDeployment, path = DEPLOYMENT_F
   });
 }
 
-/**
- * Wire up a provider (Yaci devnet or Demeter, per the environment) and a
- * mnemonic-backed MeshWallet. The wallet is initialized and ready to use.
- */
 export async function createWalletFromEnv(env: DweltEnv): Promise<{
   wallet: MeshWallet;
   provider: ChainProvider;
@@ -233,7 +214,7 @@ export async function waitUntil(
 
 /**
  * On a local Yaci devnet, fund an address from the built-in faucet so a fresh
- * wallet has something to spend. No-op on Demeter (use a pre-funded wallet
+ * wallet has something to spend. No-op on public networks (use a pre-funded wallet
  * there). Requires YACI_ADMIN_URL to have been published to ../.env by the
  * devnet's `just dev`.
  *

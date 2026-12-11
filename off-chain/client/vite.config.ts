@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { parse } from "dotenv";
 import { defineConfig, type Connect } from "vite";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
+import { publicProvider } from "../src/node.js";
 
 const root = new URL("./", import.meta.url);
 const chainPrefix = "/api/demo/chain/";
@@ -24,11 +25,8 @@ function connection() {
 
   const network = env.CARDANO_NETWORK?.trim() || "preview";
   if (network !== "preprod" && network !== "preview") throw new Error("Select Preprod or Preview for the demo.");
-  const key = env.BLOCKFROST_PROJECT_ID?.trim();
-  const demeter = env.DEMETER_API_KEY?.trim();
-  const url = key ? `https://cardano-${network}.blockfrost.io/api/v0/`
-    : demeter ? `https://${demeter}.cardano-${network}.blockfrost-m1.demeter.run/api/v0/` : undefined;
-  return { network, kind: "blockfrost", url, key };
+  const provider = publicProvider(network, env);
+  return { network, kind: "blockfrost", url: provider?.url, key: provider?.projectId };
 }
 
 function json(res: ServerResponse, status: number, data: unknown) {
