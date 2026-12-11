@@ -89,7 +89,7 @@ export function readPublisherEvidence(reading: FxReading): UsdTradeObservation[]
   const observations = evidence.map((item): UsdTradeObservation => {
     const [source, id, time, value] = fieldsOf(item, 0, 4);
     const venue = Buffer.from(asBytes(source), "hex").toString();
-    if (venue !== "gemini" && venue !== "bitstamp") throw new Error("Unknown market-data venue.");
+    if (venue !== "gemini" && venue !== "bitstamp" && venue !== "kraken") throw new Error("Unknown market-data venue.");
     return { venue, pair: "USDC/USD",
       tradeId: Buffer.from(asBytes(id), "hex").toString(), observedAtMs: asInt(time), usdMicros: asInt(value) };
   });

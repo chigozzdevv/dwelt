@@ -46,7 +46,7 @@ For ADA/USD, `price-proof` traces a currently usable transaction price to the tr
 
 ## Publish Dwelt's USD reference
 
-`usd-quote` reads real Gemini and Bitstamp USDC/USD trades and calculates a USDCx redemption-based reference with source timestamps. It works without a wallet or a Cardano provider. `usd-init` publishes the first report. `usd-publish` submits a newer report once, and `usd-keeper` polls for updates. `usd-status` reads the current on-chain report, its source evidence and the oracle identity a market can pin.
+`usd-quote` reads USDC/USD trades from Gemini, Bitstamp and Kraken and requires at least two fresh venues to calculate the USDCx redemption-based reference. It works without a wallet or a Cardano provider. `usd-init` publishes the first report. `usd-publish` submits a newer report once, and `usd-keeper` polls for updates. `usd-status` reads the current on-chain report, its source evidence and the oracle identity a market can pin.
 
 ```sh
 just -f off-chain/Justfile cli usd-quote
