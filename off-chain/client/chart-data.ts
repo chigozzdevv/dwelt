@@ -1,47 +1,50 @@
 import type { CandlestickData, UTCTimestamp, WhitespaceData } from "lightweight-charts";
-import { useEffect, useRef, useState } from "react";
-import type { ReportPoint } from "../src/index.js";
+import { useEffect, useState } from "react";
+import type { PriceReading, ReportPoint } from "../src/index.js";
 import { displayPrice } from "./market";
 
 type MarkCandle = CandlestickData<UTCTimestamp> & { samples: number };
 type ChartBucket = MarkCandle | (WhitespaceData<UTCTimestamp> & { samples?: never });
 const maxBuckets = 1440;
 
-export type MarketCandle = CandlestickData<UTCTimestamp> & { volume: number; closed: boolean };
-type MarketSnapshot = { candles: MarketCandle[]; fetchedAtMs: number; stale: boolean };
-type MarketCandles = Pick<MarketSnapshot, "candles"> & {
-  fetchedAtMs?: number;
-  status: "loading" | "live" | "stale" | "unavailable";
+export type ConfirmedMark = {
+  confirmedAtMs: number; observedAtMs: number; expiresAtMs: number; usdMicros: number; output: string;
 };
-const loading: MarketCandles = { candles: [], status: "loading" };
+type Snapshot = { policyId: string; fetchedAtMs: number; reports: ConfirmedMark[]; stale: boolean };
+type History = { reports: readonly ConfirmedMark[]; status: "loading" | "live" | "stale" | "unavailable" };
+const loading: History = { reports: [], status: "loading" };
+const positiveInteger = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
-export function marketSnapshot(payload: unknown, interval: number): MarketSnapshot {
-  const data = payload as Partial<MarketSnapshot> & {
-    kind?: unknown; venue?: unknown; pair?: unknown; intervalSeconds?: unknown;
-  } | null;
-  if (data?.kind !== "exchange-market-history" || data.venue !== "coinbase" || data.pair !== "ADA/USD" ||
-    data.intervalSeconds !== interval || !Number.isSafeInteger(data.fetchedAtMs) || !data.fetchedAtMs || data.fetchedAtMs <= 0 ||
-    typeof data.stale !== "boolean" || !Array.isArray(data.candles) || !data.candles.length || data.candles.length > 300) {
-    throw new Error("Invalid ADA/USD market history.");
+export function dweltSnapshot(payload: unknown, expectedPolicy?: string): Snapshot {
+  const data = payload as Partial<Snapshot> & { kind?: unknown; network?: unknown } | null;
+  if (data?.kind !== "dwelt-published-history" || !["devnet", "preprod", "preview"].includes(String(data.network)) ||
+      typeof data.policyId !== "string" || !/^[0-9a-f]{56}$/.test(data.policyId) ||
+      (expectedPolicy !== undefined && data.policyId !== expectedPolicy) || !positiveInteger(data.fetchedAtMs) ||
+      typeof data.stale !== "boolean" || !Array.isArray(data.reports) || data.reports.length > maxBuckets) {
+    throw new Error("Invalid Dwelt publication history.");
   }
 
-  let previous = 0;
-  for (const candle of data.candles) {
-    if (!candle || !Number.isSafeInteger(candle.time) || candle.time <= previous || candle.time % interval !== 0 ||
-      ![candle.open, candle.high, candle.low, candle.close].every(price => Number.isFinite(price) && price > 0) ||
-      candle.low > Math.min(candle.open, candle.close) || candle.high < Math.max(candle.open, candle.close) ||
-      !Number.isFinite(candle.volume) || candle.volume < 0 || typeof candle.closed !== "boolean") {
-      throw new Error("Invalid ADA/USD candlestick.");
+  let confirmed = 0;
+  let observed = 0;
+  for (const report of data.reports) {
+    if (!report || !positiveInteger(report.confirmedAtMs) || !positiveInteger(report.observedAtMs) ||
+        !positiveInteger(report.expiresAtMs) || !positiveInteger(report.usdMicros) ||
+        report.confirmedAtMs < confirmed || report.observedAtMs <= observed ||
+        report.observedAtMs > report.confirmedAtMs || report.observedAtMs >= report.expiresAtMs ||
+        typeof report.output !== "string" || !/^[0-9a-f]{64}#\d+$/.test(report.output)) {
+      throw new Error("Invalid confirmed Dwelt mark.");
     }
-    previous = candle.time;
+    confirmed = report.confirmedAtMs;
+    observed = report.observedAtMs;
   }
 
-  return { candles: data.candles, fetchedAtMs: data.fetchedAtMs, stale: data.stale };
+  return { policyId: data.policyId, reports: data.reports, fetchedAtMs: data.fetchedAtMs, stale: data.stale };
 }
 
-export function useMarketCandles(enabled: boolean, interval: number): MarketCandles {
-  const intervals = useRef(new Map<number, MarketCandles>());
-  const [current, setCurrent] = useState<{ interval: number; result: MarketCandles }>();
+export function useDweltHistory(enabled: boolean, reading: PriceReading | null): History {
+  const policy = reading?.kind === "direct" ? reading.feed?.policyId : undefined;
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if (!enabled) return;
@@ -49,31 +52,62 @@ export function useMarketCandles(enabled: boolean, interval: number): MarketCand
     let timer: number | undefined;
 
     async function poll() {
-      let result: MarketCandles;
       try {
-        const response = await fetch(`/api/demo/market-candles?interval=${interval}`, {
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)]),
+        const response = await fetch("/api/demo/dwelt-history", {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]),
         });
-        if (!response.ok) throw new Error("Market history unavailable.");
-        const snapshot = marketSnapshot(await response.json(), interval);
-        result = { candles: snapshot.candles, fetchedAtMs: snapshot.fetchedAtMs, status: snapshot.stale ? "stale" : "live" };
+        if (!response.ok) throw new Error("Dwelt history unavailable.");
+        const result = dweltSnapshot(await response.json(), policy);
+        if (controller.signal.aborted) return;
+        setSnapshot(result);
+        setFailed(false);
       } catch {
-        const previous = intervals.current.get(interval);
-        result = previous?.candles.length ? { ...previous, status: "stale" } : { candles: [], status: "unavailable" };
+        if (controller.signal.aborted) return;
+        setFailed(true);
       }
-      if (controller.signal.aborted) return;
-      intervals.current.set(interval, result);
-      setCurrent({ interval, result });
-      timer = window.setTimeout(poll, result.status === "live" ? 15_000 : 25_000);
+      timer = window.setTimeout(poll, 15_000);
     }
 
     void poll();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [enabled, interval]);
+  }, [enabled, policy]);
 
   if (!enabled) return loading;
-  if (current?.interval === interval) return current.result;
-  return intervals.current.get(interval) ?? loading;
+  if (snapshot && (policy === undefined || snapshot.policyId === policy)) {
+    return { reports: snapshot.reports, status: failed || snapshot.stale ? "stale" : "live" };
+  }
+  return failed ? { reports: [], status: "unavailable" } : loading;
+}
+
+type ObservedPrice = [at: bigint, price: number];
+const seconds = (ms: number) => Math.floor(ms / 1_000) as UTCTimestamp;
+const usd = (report: ConfirmedMark) => report.usdMicros / 1_000_000;
+
+export function reportLine(reports: readonly ConfirmedMark[], nowMs: number) {
+  const points: { time: UTCTimestamp; value: number; gap?: boolean }[] = [];
+  function append(time: UTCTimestamp, value: number, gap: boolean) {
+    const point = { time, value, ...(gap && { gap }) };
+    if (points.at(-1)?.time === time) points[points.length - 1] = point;
+    else points.push(point);
+  }
+  for (const [index, report] of reports.entries()) {
+    if (report.confirmedAtMs > nowMs) break;
+    if (report.expiresAtMs <= report.confirmedAtMs) continue;
+    const next = reports[index + 1];
+    const until = Math.min(report.expiresAtMs, next?.confirmedAtMs ?? Infinity);
+    const replaced = next && next.confirmedAtMs <= nowMs && next.expiresAtMs > next.confirmedAtMs &&
+      seconds(next.confirmedAtMs) <= seconds(report.expiresAtMs);
+    const value = usd(report);
+    append(seconds(report.confirmedAtMs), value, false);
+    if (!replaced) append(seconds(Math.min(nowMs, until)), value, nowMs >= until);
+  }
+  return points;
+}
+
+export function reportCandles(reports: readonly ConfirmedMark[], interval: number): ChartBucket[] {
+  const observations = reports.flatMap<ObservedPrice>(report => report.expiresAtMs > report.confirmedAtMs
+    ? [[BigInt(report.confirmedAtMs), usd(report)]] : []);
+  return priceBuckets(observations, interval);
 }
 
 export function markCandles(points: readonly ReportPoint[], baseDecimals: number, interval: number): ChartBucket[] {
@@ -82,7 +116,10 @@ export function markCandles(points: readonly ReportPoint[], baseDecimals: number
     const price = displayPrice(value, baseDecimals);
     if (at > 0n && Number.isFinite(price) && price > 0) prices.set(at, price);
   }
-  const observations = [...prices].sort(([a], [b]) => Number(a - b));
+  return priceBuckets([...prices].sort(([a], [b]) => Number(a - b)), interval);
+}
+
+function priceBuckets(observations: readonly ObservedPrice[], interval: number): ChartBucket[] {
   if (!observations.length) return [];
 
   const bucketTime = (at: bigint) => Math.floor(Number(at) / (interval * 1000)) * interval as UTCTimestamp;

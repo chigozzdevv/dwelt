@@ -2,35 +2,79 @@ import {
   CandlestickSeries,
   ColorType,
   CrosshairMode,
+  LineSeries,
   LineStyle,
+  LineType,
   createChart,
   type CandlestickData,
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
+  type LineData,
   type UTCTimestamp,
   type WhitespaceData,
 } from "lightweight-charts";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { PoolPriceReading, PriceReading, ReportPoint } from "../src/index.js";
-import { markCandles, useMarketCandles } from "./chart-data";
+import { markCandles, reportCandles, reportLine, useDweltHistory } from "./chart-data";
 import { formatPrice, displayPrice } from "./market";
 
 const commonIntervals = [{ label: "1m", seconds: 60 }, { label: "5m", seconds: 300 }, { label: "15m", seconds: 900 }];
-const marketIntervals = [...commonIntervals, { label: "1h", seconds: 3600 }];
+const reportIntervals = [...commonIntervals.slice(1), { label: "1h", seconds: 3600 }];
 const markIntervals = [{ label: "15s", seconds: 15 }, ...commonIntervals];
 const rightOffset = 3;
-const maxMarketIntervals = 1440;
+const markColor = "#67d8aa";
+const flatColor = "#8d97a6";
 
 export type MarkPoint = ReportPoint;
 type ChartBar = (CandlestickData<UTCTimestamp> & { samples?: number }) | (WhitespaceData<UTCTimestamp> & { open?: never });
 const formatDirectPrice = (price: number) => price.toFixed(6);
 
-function showLatest(api: IChartApi, count: number) {
+function showLatest(api: IChartApi, count: number, isLine: boolean) {
   if (!count) return;
-  const visible = Math.min(100, Math.max(35, Math.floor(api.timeScale().width() / 7)));
+  const visible = isLine ? Math.min(260, Math.max(95, Math.floor(api.timeScale().width() / 4)))
+    : Math.min(100, Math.max(35, Math.floor(api.timeScale().width() / 7)));
   const last = count - 1;
   api.timeScale().setVisibleLogicalRange({ from: Math.max(0, count - visible) - 0.5, to: last + rightOffset });
+}
+
+type LinePoint = ReturnType<typeof reportLine>[number];
+type LineBar = LineData<UTCTimestamp> | WhitespaceData<UTCTimestamp>;
+
+function lineTracks(points: readonly LinePoint[], nowMs: number) {
+  const times = new Set<UTCTimestamp>();
+  // The renderer connects points in one series even when whitespace separates them.
+  const tracks: LineBar[][] = [];
+  let segment: LineData<UTCTimestamp>[] = [];
+  for (const { time, value, gap } of points) {
+    times.add(time);
+    segment.push({ time, value });
+    if (gap) {
+      tracks.push(segment);
+      segment = [];
+    }
+  }
+  if (segment.length) tracks.push(segment);
+  if (!tracks.length) return { tracks, times: [] as UTCTimestamp[] };
+
+  const start = points[0].time;
+  const last = points[points.length - 1].time;
+  const end = Math.min(last + 1800, Math.max(last, Math.floor(nowMs / 1000)));
+  const step = Math.max(30, Math.ceil((end - start) / 1440 / 30) * 30);
+  for (let time = Math.ceil(start / step) * step; time <= end; time += step) times.add(time as UTCTimestamp);
+  if (end > last) times.add(end as UTCTimestamp);
+  const ordered = [...times].sort((a, b) => a - b);
+  const firstTrack = new Map(tracks[0].map(bar => [bar.time, bar]));
+  tracks[0] = ordered.map(time => firstTrack.get(time) ?? { time });
+  return { tracks, times: ordered };
+}
+
+function addMarkLine(api: IChartApi) {
+  return api.addSeries(LineSeries, {
+    color: markColor, lineWidth: 2, lineType: LineType.WithSteps,
+    priceFormat: { type: "price", precision: 6, minMove: 0.000001 },
+    lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
+  });
 }
 
 function checkpointMarks(reading: PoolPriceReading | null, windowMs: number): MarkPoint[] {
@@ -50,30 +94,31 @@ export function PriceChart({ reading, pair, baseDecimals, windowMs, observedMark
   reading: PriceReading | null; pair: string; baseDecimals: number; windowMs: number; observedMarks?: readonly MarkPoint[]; direct?: boolean;
 }) {
   const [interval, setInterval] = useState(direct ? 300 : observedMarks ? 15 : 60);
+  const [mode, setMode] = useState<"mark" | "candles">("mark");
   const [expanded, setExpanded] = useState(false);
   const [hovered, setHovered] = useState<UTCTimestamp>();
   const element = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const series = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const lineSeries = useRef<ISeriesApi<"Line">[]>([]);
   const spot = useRef<IPriceLine | null>(null);
-  const range = useRef<{ interval: number; first: UTCTimestamp; count: number } | null>(null);
+  const range = useRef<{ interval: number; times: readonly UTCTimestamp[] } | null>(null);
   const navigated = useRef(false);
-  const market = useMarketCandles(direct, interval);
+  const history = useDweltHistory(direct, reading);
+  const isLine = direct && mode === "mark";
+  const nowMs = Math.floor(Date.now() / 1000) * 1000;
+  const points = useMemo(() => isLine ? reportLine(history.reports, nowMs) : [], [isLine, history.reports, nowMs]);
+  const lines = useMemo(() => lineTracks(points, nowMs), [points, nowMs]);
   const pool = reading?.kind === "direct" ? null : reading;
   const candles = useMemo<ChartBar[]>(() => {
-    if (!direct) return markCandles(observedMarks ?? checkpointMarks(pool, windowMs), baseDecimals, interval);
-    const bars: ChartBar[] = [];
-    const earliest = (market.candles.at(-1)?.time ?? 0) - (maxMarketIntervals - 1) * interval;
-    for (const candle of market.candles) {
-      if (candle.time < earliest) continue;
-      const previous = bars.at(-1)?.time;
-      if (previous !== undefined) {
-        for (let time = previous + interval; time < candle.time; time += interval) bars.push({ time: time as UTCTimestamp });
-      }
-      bars.push(candle);
-    }
-    return bars;
-  }, [direct, market.candles, pool, observedMarks, baseDecimals, interval, windowMs]);
+    if (isLine) return [];
+    const bars = direct ? reportCandles(history.reports, interval)
+      : markCandles(observedMarks ?? checkpointMarks(pool, windowMs), baseDecimals, interval);
+    return bars.map(candle => candle.samples !== undefined && candle.open === candle.close
+      ? { ...candle, color: flatColor, wickColor: flatColor }
+      : candle);
+  }, [isLine, direct, history.reports, pool, observedMarks, baseDecimals, interval, windowMs]);
+  const times = useMemo(() => isLine ? lines.times : candles.map(candle => candle.time), [isLine, lines.times, candles]);
   const spotPrice = direct || observedMarks ? null : pool?.spot;
 
   useEffect(() => {
@@ -87,22 +132,26 @@ export function PriceChart({ reading, pair, baseDecimals, windowMs, observedMark
       crosshair: { mode: CrosshairMode.Normal, horzLine: { color: "#616a79", labelBackgroundColor: "#323943" }, vertLine: { color: "#616a79", labelBackgroundColor: "#323943" } },
       rightPriceScale: { borderColor: "#282c35", minimumWidth: 66, scaleMargins: { top: 0.08, bottom: 0.09 } },
       timeScale: { timeVisible: true, secondsVisible: false, borderColor: "#282c35", rightOffset,
-        barSpacing: 7, minBarSpacing: 3, maxBarSpacing: 16 },
+        barSpacing: isLine ? 4 : 7, minBarSpacing: isLine ? 1 : 3, maxBarSpacing: isLine ? 28 : 16 },
       localization: { priceFormatter: direct ? formatDirectPrice : formatPrice },
       handleScroll: { mouseWheel: false, vertTouchDrag: false },
     });
-    const data = api.addSeries(CandlestickSeries, {
-      priceFormat: direct ? { type: "price", precision: 6, minMove: 0.000001 } : { type: "price", precision: 12, minMove: 1e-12 },
-      upColor: "#52cc9c", downColor: "#ef7582", borderVisible: false, wickUpColor: "#52cc9c", wickDownColor: "#ef7582",
-    });
+    if (!isLine) {
+      series.current = api.addSeries(CandlestickSeries, {
+        priceFormat: direct ? { type: "price", precision: 6, minMove: 0.000001 } : { type: "price", precision: 12, minMove: 1e-12 },
+        upColor: "#52cc9c", downColor: "#ef7582", borderVisible: false, wickUpColor: "#52cc9c", wickDownColor: "#ef7582",
+        lastValueVisible: !direct, priceLineVisible: !direct,
+      });
+    }
     api.subscribeCrosshairMove((event) => setHovered(typeof event.time === "number" ? event.time : undefined));
     api.timeScale().subscribeSizeChange(() => {
-      if (!navigated.current && range.current) showLatest(api, range.current.count);
+      if (!navigated.current && range.current) showLatest(api, range.current.times.length, isLine);
     });
     chart.current = api;
-    series.current = data;
-    return () => { api.remove(); chart.current = null; series.current = null; spot.current = null; range.current = null; };
-  }, [direct]);
+    return () => {
+      api.remove(); chart.current = null; series.current = null; lineSeries.current = []; spot.current = null; range.current = null;
+    };
+  }, [direct, isLine]);
 
   useEffect(() => {
     const api = chart.current;
@@ -112,21 +161,32 @@ export function PriceChart({ reading, pair, baseDecimals, windowMs, observedMark
     const previous = range.current;
     if (previous?.interval !== interval) navigated.current = false;
     scale.applyOptions({ secondsVisible: interval < 60 });
-    series.current?.setData(candles);
-    if (!candles.length) {
+    if (isLine) {
+      while (lineSeries.current.length > lines.tracks.length) api.removeSeries(lineSeries.current.pop()!);
+      for (const [index, bars] of lines.tracks.entries()) {
+        lineSeries.current[index] ??= addMarkLine(api);
+        lineSeries.current[index].setData(bars);
+      }
+    } else {
+      series.current?.setData(candles);
+    }
+    if (!times.length) {
       range.current = null;
       return;
     }
-    const first = candles[0].time;
-    range.current = { interval, first, count: candles.length };
+    range.current = { interval, times };
     if (!navigated.current) {
-      if (previous?.interval !== interval || previous.first !== first || previous.count !== candles.length) showLatest(api, candles.length);
+      if (previous?.interval !== interval || previous.times[0] !== times[0] || previous.times.length !== times.length) {
+        showLatest(api, times.length, isLine);
+      }
     } else if (previous && logicalRange) {
-      const followingLatest = logicalRange.to >= previous.count - 1;
-      const offset = followingLatest ? candles.length - previous.count : (previous.first - first) / interval;
+      const oldIndex = Math.max(0, Math.min(previous.times.length - 1, Math.ceil(logicalRange.from)));
+      const nextIndex = times.findIndex(time => time >= previous.times[oldIndex]);
+      const followingLatest = logicalRange.to >= previous.times.length - 1;
+      const offset = followingLatest || nextIndex < 0 ? times.length - previous.times.length : nextIndex - oldIndex;
       scale.setVisibleLogicalRange({ from: logicalRange.from + offset, to: logicalRange.to + offset });
     }
-  }, [candles, interval, direct]);
+  }, [candles, lines.tracks, times, interval, isLine, direct]);
 
   useEffect(() => {
     const data = series.current;
@@ -149,38 +209,58 @@ export function PriceChart({ reading, pair, baseDecimals, windowMs, observedMark
   const candle = displayed?.open !== undefined ? displayed : undefined;
   const format = direct ? formatDirectPrice : formatPrice;
   const sampleCount = candle?.samples;
-  const intervals = direct ? marketIntervals : markIntervals;
+  const published = history.reports.at(-1);
+  const latest = published && published.confirmedAtMs < published.expiresAtMs ? published : undefined;
+  const hoveredPoint = hovered === undefined ? undefined : points.findLast(point => point.time <= hovered);
+  const mark = hovered === undefined ? latest && latest.usdMicros / 1_000_000
+    : hoveredPoint?.gap ? undefined : hoveredPoint?.value;
+  const intervals = direct ? reportIntervals : markIntervals;
+  const hasData = isLine ? points.length > 0 : candles.length > 0;
   const emptyMessage = direct
-    ? market.status === "loading" ? "Loading Coinbase spot history…" : "Coinbase spot history unavailable"
+    ? history.status === "loading" ? "Loading Dwelt reports…"
+      : history.status === "unavailable" ? "Report history unavailable"
+      : published ? "No usable marks" : "No confirmed reports"
     : reading ? "Waiting for price history" : "No market data";
-  return <section className={`chart-panel${expanded ? " chart-expanded" : ""}`} aria-label={`${pair} ${direct ? "spot" : "price"} chart`}>
+  return <section className={`chart-panel${expanded ? " chart-expanded" : ""}`} aria-label={`${pair} Dwelt mark chart`}>
     <div className="chart-toolbar">
-      <div className="chart-intervals" aria-label="Chart interval">{intervals.map((item) =>
-        <button key={item.seconds} type="button" className={interval === item.seconds ? "selected" : ""}
-          aria-pressed={interval === item.seconds} onClick={() => { setHovered(undefined); setInterval(item.seconds); }}>{item.label}</button>,
-      )}</div>
+      <div className="chart-options">
+        {direct && <div className="chart-intervals" role="group" aria-label="Chart style">
+          <button type="button" className={isLine ? "selected" : ""} aria-pressed={isLine}
+            onClick={() => { setHovered(undefined); setMode("mark"); }}>Mark</button>
+          <button type="button" className={isLine ? "" : "selected"} aria-pressed={!isLine}
+            onClick={() => { setHovered(undefined); setMode("candles"); }}>Candles</button>
+        </div>}
+        {!isLine && <div className="chart-intervals" role="group" aria-label="Chart interval">{intervals.map((item) =>
+          <button key={item.seconds} type="button" className={interval === item.seconds ? "selected" : ""}
+            aria-pressed={interval === item.seconds} onClick={() => { setHovered(undefined); setInterval(item.seconds); }}>{item.label}</button>,
+        )}</div>}
+      </div>
       <div className="chart-actions">
         <button type="button" title="Reset chart view" onClick={() => {
           navigated.current = false;
           setHovered(undefined);
-          series.current?.priceScale().setAutoScale(true);
-          if (chart.current && range.current) showLatest(chart.current, range.current.count);
+          chart.current?.priceScale("right").setAutoScale(true);
+          if (chart.current && range.current) showLatest(chart.current, range.current.times.length, isLine);
         }}>Reset</button>
         <button type="button" aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? "Exit full screen" : "Full screen"}</button>
       </div>
     </div>
     <div className="chart-legend">
-      <strong>{pair}</strong><span>{direct ? "Coinbase spot" : "Dwelt mark"}</span>
-      {direct && market.status === "stale" && <span className="chart-status">Delayed</span>}
-      {sampleCount !== undefined && <span>{sampleCount} observation{sampleCount === 1 ? "" : "s"}</span>}
+      <strong>{pair}</strong><span>Dwelt mark</span>
+      {direct && history.status === "stale" && <span className="chart-status">History delayed</span>}
+      {isLine && (mark === undefined ? (hasData || published) && <span>No live mark</span> :
+        <><span className="chart-ohlc chart-mark-value"><b>{format(mark)}</b></span>
+          {hovered === undefined && latest && latest.expiresAtMs <= nowMs && <span className="chart-status">Expired</span>}
+        </>)}
+      {sampleCount !== undefined && <span>{sampleCount} {direct ? "report" : "observation"}{sampleCount === 1 ? "" : "s"}</span>}
       {candle && <span className="chart-ohlc">{sampleCount === 1 ? <span>{format(candle.close)}</span> : <>
         <span>O <b>{format(candle.open)}</b></span><span>H <b>{format(candle.high)}</b></span>
         <span>L <b>{format(candle.low)}</b></span><span>C <b>{format(candle.close)}</b></span>
       </>}</span>}
-      {displayed && !candle && <span>{direct ? "No trades" : "No observations"}</span>}
+      {displayed && !candle && <span>{direct ? "No reports" : "No observations"}</span>}
     </div>
     <div className="chart-frame">
-      {!candles.length && <div className="chart-empty" role="status">{emptyMessage}</div>}
+      {!hasData && <div className="chart-empty" role="status">{emptyMessage}</div>}
       <div className="chart-canvas" ref={element} onPointerDownCapture={() => { navigated.current = true; }}
         onWheelCapture={() => { navigated.current = true; }} />
     </div>

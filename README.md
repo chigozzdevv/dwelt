@@ -6,7 +6,7 @@ Dwelt publishes a direct ADA/USD price oracle from timestamped trades on Coinbas
 
 Dwelt operates a shared ADA/USD publisher on Cardano Preprod. A consuming contract pins the script address and singleton token, reads the report through a reference input, and checks its expiry. [First confirmed report](https://preprod.cexplorer.io/tx/7fdac3aa85de7aadba8e9973250ea7bccd2dc29ad0adfa60399632bcf4253c4d)
 
-Coinbase, Bitstamp and Kraken supply records of trades executed on their own exchanges. Dwelt checks the timing and agreement of those trades, calculates the ADA/USD mark, and signs the report it submits to Cardano.
+The publisher checks timestamped ADA/USD trades from Coinbase, Bitstamp and Kraken. It needs at least two fresh, agreeing venues and signs a Cardano transaction containing the calculated mark and the trades it used. The publisher validator checks authorization and the report update. The perp validator reads the pinned report and requires it to be valid for the entire trade transaction.
 
 | Field | Preprod value |
 | --- | --- |
@@ -29,7 +29,7 @@ Export the full published history from the first Preprod report through the late
 node off-chain/scripts/read-ada.mjs --history > dwelt-ada-preprod.json
 ```
 
-To see prices from before Dwelt's first publication, export separately labeled Coinbase ADA/USD market candles. This data is for historical charts and analysis. Only confirmed Dwelt reports enter the oracle's publication history.
+For an independent comparison with exchange activity, the standalone command below exports Coinbase ADA/USD candles for a chosen time range, including dates before Dwelt's first publication.
 
 ```sh
 node off-chain/scripts/market-history.mjs --from 2026-12-11T00:00:00Z --to 2026-12-11T01:00:00Z
@@ -76,7 +76,7 @@ Run `just frontend` in a third terminal and open `/demo` at the printed URL. `ad
 
 1. On **LP**, connect a funded devnet wallet and post an ADA offer.
 2. On **Trade**, connect a second funded wallet. Choose long or short, enter ADA margin, and select leverage. For example, 5 ADA of margin at 10× opens a 50 ADA position and requires an LP offer of at least 50 ADA. Review the estimated entry and liquidation prices before signing. Traders can add margin or close. Anyone can submit a liquidation if equity reaches maintenance.
-3. On **Trade**, check the Dwelt mark and report age. If the report expires, the last known mark remains visible while opening and closing wait for a fresh report. Use `ada-status` to inspect the on-chain report and its exchange trades.
+3. On **Trade**, the step chart shows when each Dwelt mark became usable on Cardano. A step starts when the report is confirmed and ends at replacement or expiry. If a report expires before the next confirmation, the line breaks. Switch to candles to see the first, highest, lowest and last marks that were usable at confirmation in each 5-minute, 15-minute or hourly interval. If the current report expires, the ticket keeps its last known mark visible and waits for a fresh report. Use `ada-status` to inspect the trades underlying that mark.
 
 Each position uses one LP reserve. The local defaults are 10× maximum leverage, 5% maintenance and a 15-minute outage delay. Stale prices block opening, ordinary settlement and liquidation. Traders can still add margin. After an extended, provable outage either participant can recover posted collateral, forfeiting unrealized P&L. Shared LP liquidity and funding payments are outside the current market.
 

@@ -4,13 +4,16 @@ import { fileURLToPath } from "node:url";
 import { parse } from "dotenv";
 import { defineConfig, type Connect } from "vite";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
-import { isMarketInterval, marketCandleCache } from "../src/market-history.js";
-import { loadActiveDeployment, loadDeployment, publicProvider } from "../src/node.js";
+import { dweltHistoryCache } from "../src/chart-history.js";
+import { resolveDevnetNetwork } from "../src/ledger.js";
+import { createProvider, loadActiveDeployment, loadDeployment, publicProvider } from "../src/node.js";
+import { isDirectMarket } from "../src/oracle.js";
 
 const root = new URL("./", import.meta.url);
 const chainPrefix = "/api/demo/chain/";
-const candlesPath = "/api/demo/market-candles";
-const readMarketCandles = marketCandleCache();
+const historyPath = "/api/demo/dwelt-history";
+const deploymentFolder = fileURLToPath(new URL("../", root));
+let chartHistory: { identity: string; read: ReturnType<typeof dweltHistoryCache> } | undefined;
 
 function readFile(path: string): string {
   try {
@@ -24,12 +27,12 @@ function readFile(path: string): string {
 function connection() {
   const env = { ...parse(readFile("../../.env")), ...parse(readFile("../.env.local")), ...process.env };
   const indexer = env.INDEXER_URL?.trim();
-  if (indexer) return { network: "devnet", kind: "yaci", url: indexer, key: undefined };
+  if (indexer) return { network: "devnet", kind: "yaci", url: indexer, key: undefined } as const;
 
   const network = env.CARDANO_NETWORK?.trim() || "preview";
   if (network !== "preprod" && network !== "preview") throw new Error("Select Preprod or Preview for the demo.");
   const provider = publicProvider(network, env);
-  return { network, kind: "blockfrost", url: provider?.url, key: provider?.projectId };
+  return { network, kind: "blockfrost", url: provider?.url, key: provider?.projectId } as const;
 }
 
 function json(res: ServerResponse, status: number, data: unknown) {
@@ -54,31 +57,43 @@ const chainWrite = /^(?:tx\/submit|utils\/txs\/evaluate(?:\/utxos)?)$/;
 
 const demoApi: Connect.NextHandleFunction = (req, res, next) => {
   const path = new URL(req.url ?? "/", "http://localhost");
-  if (path.pathname !== "/api/demo/config" && path.pathname !== candlesPath &&
+  if (path.pathname !== "/api/demo/config" && path.pathname !== historyPath &&
       !path.pathname.startsWith(chainPrefix)) return next();
 
   void (async () => {
-    if (path.pathname === candlesPath) {
+    const active = connection();
+    if (path.pathname === historyPath) {
       if (req.method !== "GET") {
         res.setHeader("Allow", "GET");
-        return json(res, 405, { message: "Use GET for market candles." });
+        return json(res, 405, { message: "Use GET for Dwelt history." });
       }
-      const requested = path.searchParams.getAll("interval");
-      const interval = Number(requested[0]);
-      if (requested.length !== 1 || String(interval) !== requested[0] || !isMarketInterval(interval)) {
-        return json(res, 400, { message: "Choose a candle interval of 60, 300, 900 or 3600 seconds." });
+      if (path.search) return json(res, 400, { message: "Dwelt history uses the active market." });
+      const deployment = loadActiveDeployment(active.network, deploymentFolder);
+      if (!active.url || !deployment || !isDirectMarket(deployment)) {
+        return json(res, 503, { message: "The active ADA/USD Dwelt history is unavailable." });
+      }
+      const identity = JSON.stringify([active, deployment.feed]);
+      if (chartHistory?.identity !== identity) {
+        const config = { kind: active.kind, url: active.url, projectId: active.key };
+        const read = dweltHistoryCache(async () => {
+          const provider = createProvider(config);
+          const transport = Object.getOwnPropertyDescriptor(provider, "_axiosInstance")?.value;
+          if (transport?.defaults) transport.defaults.timeout = 8_000;
+          const network = active.network === "devnet" ? await resolveDevnetNetwork(provider) : active.network;
+          return { provider, network, deployment };
+        }, active.network);
+        chartHistory = { identity, read };
       }
       try {
-        return json(res, 200, await readMarketCandles(interval));
+        return json(res, 200, await chartHistory.read());
       } catch {
-        return json(res, 503, { message: "Coinbase ADA/USD chart data is temporarily unavailable." });
+        return json(res, 503, { message: "The active ADA/USD Dwelt history could not be verified." });
       }
     }
-    const active = connection();
     if (path.pathname === "/api/demo/config" && req.method === "GET") {
       const selected = path.searchParams.get("market") === "pool"
         ? loadDeployment(fileURLToPath(new URL("../deployment.json", root)))
-        : loadActiveDeployment(active.network, fileURLToPath(new URL("../", root)));
+        : loadActiveDeployment(active.network, deploymentFolder);
       return json(res, 200, {
         network: active.network, kind: active.kind, connected: Boolean(active.url),
         deployment: selected,

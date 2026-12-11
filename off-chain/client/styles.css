@@ -61,7 +61,8 @@ button, input, p, h1, h2 { margin: 0; }
 .chart-panel { min-width: 0; min-height: 0; display: grid; grid-template-rows: 40px auto minmax(0, 1fr); background: var(--page); }
 .chart-panel.chart-expanded { position: fixed; inset: 0; z-index: 9; }
 .chart-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 11px; border-bottom: 1px solid var(--line); }
-.chart-intervals, .chart-actions { display: flex; align-items: stretch; gap: 3px; }
+.chart-options, .chart-intervals, .chart-actions { display: flex; align-items: stretch; gap: 3px; }
+.chart-options > .chart-intervals + .chart-intervals { padding-left: 4px; border-left: 1px solid var(--line); }
 .chart-toolbar button { min-height: 30px; padding: 0 8px; color: var(--muted); background: transparent; border: 0; border-radius: 4px; font-size: 11px; white-space: nowrap; }
 .chart-toolbar button:hover, .chart-toolbar button.selected { color: var(--text); background: var(--raised); }
 .chart-toolbar button.selected { color: var(--positive); }
@@ -145,9 +146,10 @@ th { color: var(--muted); font-size: 11px; font-weight: 500; }
   .workspace-columns { grid-template-columns: minmax(0, 1fr); }
   .workspace-header { flex-wrap: wrap; }
   .chart-toolbar { padding-inline: 8px; }
-  .chart-toolbar button { padding-inline: 7px; }
+  .chart-toolbar button { padding-inline: 5px; }
   .chart-legend { padding-inline: 10px; }
   .chart-ohlc { flex-basis: 100%; gap: 3px 8px; font-size: 10px; }
+  .chart-mark-value { flex-basis: auto; font-size: inherit; }
 }
 
 .position-tabs { display: flex; align-self: stretch; gap: 16px; }
