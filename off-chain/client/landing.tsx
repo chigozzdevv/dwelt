@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { FeedArt } from "./feed-art";
 import { HoldSim } from "./hold-sim";
 import { Brand, GitHub, Header } from "./header";
 import "./landing.css";
@@ -156,12 +155,9 @@ function Landing() {
     <Header />
     <main id="content" tabIndex={-1}>
       <section className="wrap hero">
-        <div className="hero-copy">
-          <h1>Trust-minimized TWAP Oracle for <span>Cardano DeFi</span></h1>
-          <p className="lede">Dwelt gives Cardano tokens a price that DeFi protocols can build on.</p>
-          <Actions />
-        </div>
-        <FeedArt />
+        <h1>Trust-minimized TWAP Oracle for <span>Cardano DeFi</span></h1>
+        <p className="lede">Dwelt gives Cardano tokens a price that DeFi protocols can build on.</p>
+        <Actions />
       </section>
 
       <section className="wrap facts" aria-label="Native feed defaults">
