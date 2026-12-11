@@ -35,12 +35,8 @@ button, input, p, h1, h2 { margin: 0; }
 .app-header nav a { display: flex; align-items: center; position: relative; color: var(--muted); padding: 0 2px; font-weight: 500; }
 .app-header nav a:hover, .app-header nav a[aria-current] { color: var(--text); }
 .app-header nav a[aria-current]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; border-bottom: 2px solid var(--positive); }
-.header-actions { display: flex; align-items: center; gap: 17px; }
-.price-feed { display: grid; align-content: center; gap: 3px; white-space: nowrap; }
-.price-feed span { color: var(--muted); font-size: 11px; }
-.price-feed strong { font-size: 12px; font-weight: 600; }
-.price-feed:hover strong { color: var(--positive); }
-.mobile-price-feed { display: none; }
+.header-actions { display: flex; align-items: center; }
+.price-feed:hover strong, .price-feed:focus-visible strong { color: var(--positive); }
 .feed-status { display: inline-flex; align-items: center; color: var(--muted); text-transform: capitalize; white-space: nowrap; gap: 6px; font-size: 11px; }
 .feed-status i { border-radius: 50%; width: 6px; height: 6px; background: #646d7a; }
 .feed-status.live i { background: var(--positive); }
@@ -145,12 +141,10 @@ th { color: var(--muted); font-size: 11px; font-weight: 500; }
   .brand-mark { width: 15px; height: 13px; border-width: 4px; }
   .brand-mark::after { width: 4px; left: 1px; }
   .app-header nav { gap: 12px; }
-  .header-actions { justify-content: flex-end; gap: 7px; }
-  .header-actions .price-feed { display: none; }
+  .header-actions { justify-content: flex-end; }
   .wallet-button { gap: 4px; font-size: 11px; padding-inline: 7px; }
   .trade-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "market" "order" "positions"; }
   .market-column { grid-template-rows: auto minmax(285px, 47vh); }
-  .mobile-price-feed { display: grid; margin-left: auto; padding: 8px 12px; }
   .order-panel { border-left: 0; border-top: 1px solid var(--line); }
   .workspace { padding: 18px 10px; }
   .workspace-columns { grid-template-columns: minmax(0, 1fr); }

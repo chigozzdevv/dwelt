@@ -29,6 +29,7 @@ export function Oracle({ reading, marks, view, network, enabled, busy, owner, ru
   const fx = reading?.usd;
   const eligible = reading && reading.asOfMs >= reading.nextObservationMs;
   const quote = usd ? view.stable : "ADA";
+  const poolUnit = view.base ? `${quote}/${view.base}` : quote;
   return <main className="workspace oracle-page">
     <header className="workspace-header"><h1>Oracle</h1><FeedStatus view={view} reading={reading} connected={enabled} /></header>
     <div className="metrics oracle-metrics">
@@ -40,13 +41,13 @@ export function Oracle({ reading, marks, view, network, enabled, busy, owner, ru
     </div>
     <section className="panel source-panel"><div className="panel-heading"><h2>{view.fixture ? "Local pool fixture" : "Minswap V2 pool"}</h2><span>{reading?.status ?? "Unavailable"}</span></div>
       <div className="metrics">
-        <Metric label={`Pool spot (${quote})`}>{markText(reading?.spot, decimals)}</Metric>
-        <Metric label={`Confirmed sample (${quote})`}>{markText(reading?.price, decimals)}</Metric>
-        <Metric label={`Pool TWAP (${quote})`}>{markText(reading?.twap, decimals)}</Metric>
+        <Metric label={`Pool spot (${poolUnit})`}>{markText(reading?.spot, decimals)}</Metric>
+        <Metric label={`Filtered price (${poolUnit})`}>{markText(reading?.price, decimals)}</Metric>
+        <Metric label={`Pool TWAP (${poolUnit})`}>{markText(reading?.twap, decimals)}</Metric>
         <Metric label="Observed depth">{reading ? `${units(reading.depth)} ${quote}` : "—"}</Metric>
         <Metric label="Keeper observation">{timestamp(reading?.lastObservationMs)}</Metric>
         {usd && <><Metric label="Reserve change observed after">{reading?.changedAfter ? timestamp(reading.changedAfter) : "Unconfirmed"}</Metric>
-          <Metric label="Pool output"><OutputRef value={reading?.poolOutRef} network={network} /></Metric></>}
+          <Metric label="Sampled pool output"><OutputRef value={reading?.poolOutRef} network={network} /></Metric></>}
       </div>
     </section>
     {usd && <section className="panel source-panel"><div className="panel-heading"><h2>{usd.fixtureFx ? "Local FX fixture" : "FX publisher"} · {view.stable}/USD</h2><span>{fx?.status ?? "Unavailable"}</span></div>

@@ -41,12 +41,6 @@ function WalletMenu({ session, shown, show, onConnect, onDisconnect }: {
   </div>;
 }
 
-function PriceFeed({ mobile = false }: { mobile?: boolean }) {
-  return <a href="/demo#oracle" className={mobile ? "price-feed mobile-price-feed" : "price-feed"}>
-    <span>Price feed</span><strong>Dwelt V1</strong>
-  </a>;
-}
-
 function Trade({ data, view, owner, busy, enabled, now, run, openWallet }: {
   data: MarketState; view: MarketView; owner?: string; busy: boolean;
   enabled: boolean; now: number; run: RunAction; openWallet: () => void;
@@ -54,6 +48,7 @@ function Trade({ data, view, owner, busy, enabled, now, run, openWallet }: {
   const { reading, offers, positions } = data;
   const { usd } = view;
   const mark = activeMark(view, reading);
+  const spot = usd ? reading?.usd?.spot : reading?.spot;
   const largestOffer = offers?.reduce((largest, offer) => offer.reserve > largest ? offer.reserve : largest, 0n);
 
   return <main className="trade-layout">
@@ -63,12 +58,12 @@ function Trade({ data, view, owner, busy, enabled, now, run, openWallet }: {
           {view.base && <span className="market-icon" aria-hidden="true">{view.base.slice(0, 1)}</span>}
           <h1>{view.pair}</h1>
         </div>
-        <PriceFeed mobile />
         <div className="metrics">
           <Metric label={`Dwelt mark (${view.quote})`}>{markText(mark, view.decimals)}</Metric>
-          <Metric label={usd ? `Pool spot (${view.stable})` : "Pool spot"}>{markText(reading?.spot, view.decimals)}</Metric>
+          <a href="/demo#oracle" className="metric price-feed"><span>Price feed</span><strong>Dwelt V1</strong></a>
+          <Metric label={`Pool spot (${view.quote})`}>{markText(spot, view.decimals)}</Metric>
           <Metric label="Largest LP offer">{largestOffer == null ? "—" : `${units(largestOffer)} ADA`}</Metric>
-          <Metric label="Last observation">{reading ? relativeTime(reading.lastObservationMs, now) : "—"}</Metric>
+          <Metric label="Pool observed">{reading ? relativeTime(reading.lastObservationMs, now) : "—"}</Metric>
         </div>
       </div>
       <PriceChart key={view.pair} reading={reading} pair={view.pair} baseDecimals={view.decimals} windowMs={view.windowMs} observedMarks={usd ? data.marks : undefined} />
@@ -238,7 +233,6 @@ function App() {
         <a key={id} href={`/demo#${id}`} aria-current={page === id ? "page" : undefined}>{name}</a>,
       )}</nav>
       <div className="header-actions">
-        <PriceFeed />
         <WalletMenu session={session} shown={walletMenuOpen} show={setWalletMenuOpen} onConnect={connect} onDisconnect={() => setSession(null)} />
       </div>
     </header>
