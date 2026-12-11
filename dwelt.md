@@ -27,6 +27,14 @@ An observation reads one pool state. It establishes a price history for that poo
 
 ContractsLibrary Settings governs observation limits and can pause feed registration and updates. Client trading controls also display the pause. The perp validator's freshness rule ages out existing reads when the keeper stops updating.
 
+### Dwelt USD publisher
+
+The publisher can run independently of a pool or market deployment. It pins the exact Cardano mainnet USDCx policy and token name and publishes its redemption-based USD reference. USDCx is backed 1:1 by USDC through Circle xReserve. The dollar leg depends on that redemption relationship and on the Dwelt publisher's signed report. The Cardano validator checks the signature and publication rules. Exchange executions are observed off-chain. [Circle xReserve and USDCx](https://www.circle.com/blog/usdcx-on-cardano-now-available-via-circle-xreserve)
+
+The publisher reads the latest qualifying USDC/USD trade from each of Gemini and Bitstamp. Both trades must be present, no more than 15 minutes old, and within 50 basis points of each other. Their rounded midpoint is published in microdollars. The older trade's original time sets the report timestamp and its 15-minute expiry. The inline datum also records both venue trade IDs, original timestamps and prices. Repeated polling cannot renew an observation. [Gemini trades API](https://developer.gemini.com/trading/rest-api/market-data) · [Bitstamp API](https://www.bitstamp.net/api/)
+
+Initialization consumes the owner's seed and creates one `FX` token in a script output. The script address commits to the owner, seed, stablecoin and maximum age. An update must preserve the token and its deposited ADA, use a strictly newer observation, and fit fully within the report validity interval. The market reads that output using the existing FX datum format and pins its address and token. A Preprod or local publication exercises the write path for the mainnet asset reference. A market still needs a matching pool asset on its own ledger.
+
 ## Components
 
 | Component | Responsibility |
