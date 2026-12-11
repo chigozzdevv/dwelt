@@ -8,8 +8,12 @@ const links = [
   ["/#read", "Builders"],
 ] as const;
 
+function homeLink() {
+  return window.location.pathname === "/" ? "#overview" : "/";
+}
+
 export function Brand() {
-  return <a className="brand" href="/" aria-label="Dwelt home">
+  return <a className="brand" href={homeLink()} aria-label="Dwelt home">
     <span className="brand-mark" aria-hidden="true" /><strong>Dwelt</strong>
   </a>;
 }
@@ -29,17 +33,30 @@ export function Header({ action }: { action?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
   useEffect(() => {
+    if (!open) return;
+    const desktop = window.matchMedia("(min-width: 801px)");
+    const close = () => setOpen(false);
+    desktop.addEventListener("change", close);
+    return () => desktop.removeEventListener("change", close);
+  }, [open]);
+
+  useEffect(() => {
     if (page !== "/") return;
     const how = document.getElementById("how");
     const read = document.getElementById("read");
     const update = () => {
-      const y = window.innerHeight * .33;
-      setSection(read && read.getBoundingClientRect().top < y ? "/#read"
+      const y = Math.min(480, window.innerHeight / 2);
+      const atBottom = window.scrollY > 0 && window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1;
+      setSection(read && (read.getBoundingClientRect().top < y || atBottom) ? "/#read"
         : how && how.getBoundingClientRect().top < y ? "/#how" : "/");
     };
     update();
     window.addEventListener("scroll", update, { passive: true });
-    return () => window.removeEventListener("scroll", update);
+    window.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
   }, [page]);
   return <header className="site-header" onKeyDown={event => {
     if (event.key === "Escape" && open) { setOpen(false); toggle.current?.focus(); }
@@ -59,7 +76,8 @@ export function Header({ action }: { action?: ReactNode }) {
         </button>
       </div>
       <nav className={open ? "is-open" : ""} aria-label="Primary" id="site-links" onClick={() => setOpen(false)}>
-        {links.map(([href, name]) => <a href={href} key={href} aria-current={section === href ? "page" : undefined}>{name}</a>)}
+        {links.map(([href, name]) => <a key={href} href={href === "/" ? homeLink() : href}
+          aria-current={section === href ? (page === "/" ? "location" : "page") : undefined}>{name}</a>)}
         <GitHub />
       </nav>
       {action && <div className="header-action" onClick={() => setOpen(false)}>{action}</div>}

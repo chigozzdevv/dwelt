@@ -154,7 +154,7 @@ function Landing() {
   return <div className="landing">
     <Header />
     <main id="content" tabIndex={-1}>
-      <section className="wrap hero">
+      <section className="wrap hero" id="overview">
         <h1>Trust-minimized TWAP Oracle for <span>Cardano DeFi</span></h1>
         <p className="lede">Dwelt gives Cardano tokens a price that DeFi protocols can build on.</p>
         <Actions />
