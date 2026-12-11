@@ -20,9 +20,9 @@ export function marketView(deployment?: MarketDeployment | null) {
   const base = usd ? "ADA" : deployment?.baseSymbol ?? "";
   const quote = usd ? "USD" : "ADA";
   return { base, quote, usd, direct, pair: base ? `${base}/${quote}` : "Market unavailable",
-    decimals: usd ? 6 : deployment?.baseDecimals ?? 6, stable: pool?.usd?.stableSymbol || "stable token",
+    decimals: usd ? 6 : deployment?.baseDecimals ?? 6,
     windowMs: pool?.windowMs ?? 60_000, maxStalenessMs: pool?.maxStalenessMs ?? 0,
-    fxMaxAgeMs: pool?.usd?.fx.maxAgeMs ?? 0, fixture: Boolean(pool?.fixture), fixtureFx: Boolean(pool?.usd?.fixtureFx) };
+    fxMaxAgeMs: pool?.usd?.fx.maxAgeMs ?? 0 };
 }
 
 export function readingAt(view: MarketView, reading: PriceReading | null, now: number): PriceReading | null {

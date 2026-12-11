@@ -1,12 +1,14 @@
 import { useState, type FormEvent } from "react";
 import { PRICE_SCALE, liquidationPrice, type Offer, type Side } from "../src/index.js";
 import { ada, amount, leverageText, markText, payoutLimits, units, type MarketView, type RunAction } from "./market";
-import { Metric } from "./oracle";
+import { Metric } from "./metric";
 
 type TradeTicketProps = {
   view: MarketView;
   offers: Offer[] | null;
   mark: bigint | null;
+  lastMark: bigint | null;
+  status: string;
   owner?: string;
   busy: boolean;
   enabled: boolean;
@@ -14,7 +16,7 @@ type TradeTicketProps = {
   openWallet: () => void;
 };
 
-export function TradeTicket({ view, offers, mark, owner, busy, enabled, run, openWallet }: TradeTicketProps) {
+export function TradeTicket({ view, offers, mark, lastMark, status, owner, busy, enabled, run, openWallet }: TradeTicketProps) {
   const [side, setSide] = useState<Side>("long");
   const [sizeInput, setSize] = useState("");
   const [marginInput, setMargin] = useState("");
@@ -74,7 +76,9 @@ export function TradeTicket({ view, offers, mark, owner, busy, enabled, run, ope
       </div>}
       <div className="order-details">
         {usd && <Metric label="Position size">{size === null ? "—" : `${units(size)} ADA`}</Metric>}
-        <Metric label="Est. entry price">{mark === null ? "—" : `${markText(mark, view.decimals)} ${view.quote}`}</Metric>
+        {mark === null && lastMark !== null
+          ? <Metric label="Last known mark">{markText(lastMark, view.decimals)} {view.quote}<small className="mark-status">{status}</small></Metric>
+          : <Metric label="Est. entry price">{mark === null ? "—" : `${markText(mark, view.decimals)} ${view.quote}`}</Metric>}
         <Metric label="Position value">{notional === null ? "—" : `${units(notional)} ${view.quote}`}</Metric>
         {!usd && <Metric label="Entry leverage">{leverageText(size, mark, margin)}</Metric>}
         {usd && <Metric label="Est. liquidation (USD)">{!preview || !meetsMaintenance ? "—" : threshold === null ? "None" : markText(threshold, 6)}</Metric>}

@@ -1,22 +1,22 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { DirectOracle, type Offer, type Position, type PriceReading } from "../src/index.js";
+import { USD_MICROS, type Offer, type Position, type PriceReading } from "../src/index.js";
 import { PriceChart, type MarkPoint } from "./price-chart";
 import { activeMark, ada, connectMarket, enableWallet, explorer, getConfig, marketView, markText, readingAt, relativeTime, share, shorten, units, wallets, type DemoConfig, type MarketConnection, type MarketView, type RunAction, type Session } from "./market";
-import { Metric, Oracle } from "./oracle";
+import { Metric } from "./metric";
 import { Positions } from "./positions";
 import { TradeTicket } from "./trade-ticket";
 import "./styles.css";
 
-const pages = { trade: "Trade", lp: "LP", oracle: "Oracle" } as const;
+const pages = { trade: "Trade", lp: "LP" } as const;
 type Page = keyof typeof pages;
-type MarketState = { reading: PriceReading | null; offers: Offer[] | null; positions: Position[] | null; marks: MarkPoint[]; provenOutage: boolean };
-const emptyMarket: MarketState = { reading: null, offers: null, positions: null, marks: [], provenOutage: false };
+type MarketState = { reading: PriceReading | null; offers: Offer[] | null; positions: Position[] | null; marks: MarkPoint[]; lastMark: MarkPoint | null; provenOutage: boolean };
+const emptyMarket: MarketState = { reading: null, offers: null, positions: null, marks: [], lastMark: null, provenOutage: false };
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 function currentPage(): Page {
   const hash = window.location.hash.slice(1);
-  return hash === "lp" || hash === "oracle" ? hash : "trade";
+  return hash === "lp" ? "lp" : "trade";
 }
 
 function WalletMenu({ session, shown, show, onConnect, onDisconnect }: {
@@ -50,7 +50,14 @@ function Trade({ data, view, owner, busy, enabled, now, run, openWallet }: {
   const mark = activeMark(view, reading);
   const pool = reading?.kind === "direct" ? null : reading;
   const spot = usd ? pool?.usd?.spot : pool?.spot;
-  const observed = reading?.kind === "direct" ? reading.feed?.observedAtMs : pool?.lastObservationMs;
+  const displayed = mark ?? data.lastMark?.value ?? null;
+  const lastKnown = mark === null && displayed !== null;
+  const sourceStatus = pool?.status === "live" && usd ? pool.usd?.status : reading?.status;
+  const status = sourceStatus === "stale" || sourceStatus === "expired" ? "Stale"
+    : sourceStatus === "paused" ? "Paused" : sourceStatus === "warming" ? "Warming"
+      : sourceStatus === "thin" ? "Low depth" : "Unavailable";
+  const observed = lastKnown ? data.lastMark?.at :
+    reading?.kind === "direct" ? reading.feed?.observedAtMs : pool?.lastObservationMs;
   const largestOffer = offers?.reduce((largest, offer) => offer.reserve > largest ? offer.reserve : largest, 0n);
 
   return <main className="trade-layout">
@@ -61,17 +68,19 @@ function Trade({ data, view, owner, busy, enabled, now, run, openWallet }: {
           <h1>{view.pair}</h1>
         </div>
         <div className="metrics">
-          <Metric label={`Dwelt mark (${view.quote})`}>{markText(mark, view.decimals)}</Metric>
-          <a href="#oracle" className="metric price-feed"><span>Price feed</span><strong>Dwelt V1</strong></a>
+          <Metric label={`Dwelt mark (${view.quote})`}>{markText(displayed, view.decimals)}
+            {mark === null && (reading || lastKnown) && <small className="mark-status">{status}</small>}
+          </Metric>
+          <Metric label="Price feed">Dwelt V1</Metric>
           {!view.direct && <Metric label={`Pool spot (${view.quote})`}>{markText(spot, view.decimals)}</Metric>}
           <Metric label="Largest LP offer">{largestOffer == null ? "—" : `${units(largestOffer)} ADA`}</Metric>
           <Metric label={view.direct ? "Report observed" : "Pool observed"}>{observed == null ? "—" : relativeTime(observed, now)}</Metric>
         </div>
       </div>
-      <PriceChart key={view.pair} reading={reading} pair={view.pair} direct={view.direct} baseDecimals={view.decimals} windowMs={view.windowMs} observedMarks={usd ? data.marks : undefined} />
+      <PriceChart key={view.pair} reading={reading} pair={view.pair} direct={view.direct} baseDecimals={view.decimals} windowMs={view.windowMs} observedMarks={usd && !view.direct ? data.marks : undefined} />
     </section>
 
-    <TradeTicket key={view.pair} view={view} offers={offers} mark={mark} owner={owner} busy={busy} enabled={enabled} run={run} openWallet={openWallet} />
+    <TradeTicket key={view.pair} view={view} offers={offers} mark={mark} lastMark={lastKnown ? displayed : null} status={status} owner={owner} busy={busy} enabled={enabled} run={run} openWallet={openWallet} />
 
     <Positions view={view} positions={positions} reading={reading} owner={owner} busy={busy} provenOutage={data.provenOutage} run={run} openWallet={openWallet} />
   </main>;
@@ -124,10 +133,14 @@ function App() {
   const [refresh, refreshMarket] = useState(0);
   const [now, setNow] = useState(Date.now);
   const submitting = useRef(false);
-  const history = useRef({ market: "", marks: [] as MarkPoint[], loaded: false });
+  const history = useRef({ market: "", marks: [] as MarkPoint[], lastMark: null as MarkPoint | null });
 
   useEffect(() => {
-    const handlePage = () => setPage(currentPage());
+    const handlePage = () => {
+      if (window.location.hash === "#oracle") window.history.replaceState(null, "", "#trade");
+      setPage(currentPage());
+    };
+    handlePage();
     window.addEventListener("hashchange", handlePage);
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => { window.removeEventListener("hashchange", handlePage); window.clearInterval(timer); };
@@ -153,41 +166,14 @@ function App() {
   }, [session]);
 
   useEffect(() => {
-    if (!connection) return;
-    const { market } = connection;
-    const key = `${connection.network}/${market.address}`;
-    if (history.current.market !== key) history.current = { market: key, marks: [], loaded: false };
-    const archive = history.current;
-    const oracle = market.oracle;
-    if (!(oracle instanceof DirectOracle) || archive.loaded) return;
-
-    const controller = new AbortController();
-    let timer: number;
-    let retryMs = 8_000;
-    function append(published: MarkPoint[]) {
-      const byTime = new Map(archive.marks.map(point => [point.at, point]));
-      for (const point of published) byTime.set(point.at, point);
-      if (byTime.size === archive.marks.length) return;
-      archive.marks = [...byTime.values()].sort((a, b) => Number(a.at - b.at)).slice(-1440);
-      setData(data => ({ ...data, marks: archive.marks }));
-    }
-    async function load(oracle: DirectOracle) {
-      const points = await oracle.history(append, controller.signal).catch(() => []);
-      if (controller.signal.aborted) return;
-      if (points.length) { archive.loaded = true; return; }
-      timer = window.setTimeout(() => void load(oracle), retryMs);
-      retryMs = Math.min(retryMs * 2, 60_000);
-    }
-    void load(oracle);
-    return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [connection]);
-
-  useEffect(() => {
     if (!connection) { setData(emptyMarket); return; }
     let active = true;
     let timer: number;
     const market = connection.market;
     const view = marketView(market.deployment);
+    const key = `${connection.network}/${market.address}`;
+    if (history.current.market !== key) history.current = { market: key, marks: [], lastMark: null };
+    const archive = history.current;
     async function poll() {
       const state = await Promise.allSettled([market.readPrice(), market.listOffers(), market.listPositions()]);
       if (!active) return;
@@ -195,16 +181,23 @@ function App() {
       const failed = state.find((item) => item.status === "rejected");
       failSetup(failed ? message(failed.reason) : undefined);
       const price = readingAt(view, reading.status === "fulfilled" ? reading.value : null, Date.now());
-      const usdMark = view.usd ? activeMark(view, price) : null;
-      const observed = price?.kind === "direct" ? price.feed?.observedAtMs : price?.asOfMs;
-      const marks = history.current.marks;
-      if (usdMark != null && observed != null && (marks.length === 0 || observed > marks[marks.length - 1].at)) {
-        history.current.marks = [...marks.slice(-1439), { at: observed, value: usdMark }];
+      const live = activeMark(view, price);
+      if (price?.kind === "direct") {
+        const feed = price.feed;
+        if (feed && price.status !== "future" && feed.observedAtMs <= BigInt(Date.now())) {
+          archive.lastMark = { at: feed.observedAtMs, value: feed.usdMicros * USD_MICROS };
+        }
+      } else if (price && live !== null) {
+        archive.lastMark = { at: price.lastObservationMs, value: live };
+        const previous = archive.marks.at(-1);
+        if (view.usd && (!previous || price.asOfMs > previous.at)) {
+          archive.marks = [...archive.marks.slice(-1439), { at: price.asOfMs, value: live }];
+        }
       }
       const provenOutage = !price && market.deployment.usd
         ? await market.oracle.outageProof().then(() => true, () => false) : false;
       if (!active) return;
-      setData({ reading: price, marks: history.current.marks, provenOutage,
+      setData({ reading: price, marks: archive.marks, lastMark: archive.lastMark, provenOutage,
         offers: offers.status === "fulfilled" ? offers.value : null,
         positions: positions.status === "fulfilled" ? positions.value : null });
       timer = window.setTimeout(poll, 3500);
@@ -269,7 +262,6 @@ function App() {
     {setupError && <p className="system-message" role="status">{setupError}</p>}
     {page === "trade" && <Trade data={visible} view={view} enabled={enabled} now={now} owner={owner} busy={busy} run={run} openWallet={openWallet} />}
     {page === "lp" && <Liquidity data={visible} view={view} owner={owner} enabled={enabled} busy={busy} run={run} openWallet={openWallet} />}
-    {page === "oracle" && <Oracle reading={visible.reading} marks={visible.marks} view={view} network={config?.network} enabled={enabled} busy={busy} owner={owner} run={run} openWallet={openWallet} />}
     {notice && <div className={`toast${notice.error ? " toast-error" : ""}`} role={notice.error ? "alert" : "status"}>
       <span>{notice.label}</span>{txUrl ? <a href={txUrl} target="_blank" rel="noreferrer">View transaction ↗</a> : notice.hash && <code>{shorten(notice.hash)}</code>}
       <button type="button" aria-label="Dismiss message" onClick={() => setNotice(undefined)}>×</button></div>}

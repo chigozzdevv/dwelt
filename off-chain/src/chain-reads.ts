@@ -1,6 +1,4 @@
 import type { UTxO } from "@meshsdk/core";
-import { outRef } from "./ledger.js";
-import { ADA, samplePoolReserves, type PoolSource } from "./pool.js";
 
 interface OutputRow {
   address: string;
@@ -48,21 +46,4 @@ export async function readOutput(policy: string, token: string, address: string,
     },
   };
   return { utxo, datum: row.inline_datum.bytes, confirmedAt: new Date(row.block_time * 1000).toISOString() };
-}
-
-const mainnetPoolAddress = "addr1z84q0denmyep98ph3tmzwsmw0j7zau9ljmsqx6a4rvaau66j2c79gy9l76sdg0xwhd7r0c0kna0tycz4y5s6mlenh8pq777e2a";
-const mainnetPool = {
-  poolScriptHash: "ea07b733d932129c378af627436e7cbc2ef0bf96e0036bb51b3bde6b",
-  authPolicy: "f5808c2c990d86da54bfc97d89cee6efa20cd8461616359478d96b4c",
-  authName: "4d5350",
-  lpName: "4c414a51eac26e5f913a91265c2882e013e1d74dab9a5fe2f875f7df7c9bb4c1",
-  base: ADA,
-  quote: { policyId: "1f3aec8bfe7ea4fe14c5f121e2a92e301afe414147860d557cac7e34", tokenName: "5553444378" },
-} satisfies PoolSource;
-
-export async function readMainnetPoolComparison() {
-  const { utxo, confirmedAt } = await readOutput(mainnetPool.authPolicy, mainnetPool.lpName, mainnetPoolAddress, "mainnet");
-  const sample = samplePoolReserves(utxo, mainnetPool);
-  return { pair: "ADA/USDCx", venue: "Minswap V2", network: "mainnet",
-    output: outRef(utxo), confirmedAt, spot: sample.price.toString() };
 }

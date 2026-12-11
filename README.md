@@ -49,7 +49,7 @@ The reader uses public Preprod data and needs no signing wallet. Set `DEMETER_AP
 
 ## Local development
 
-[Trade, LP and Oracle](http://127.0.0.1:5173/demo) run on a local Cardano devnet with live exchange observations. Separate fixture deployments use controlled test prices for repeatable settlement tests.
+[Trade and LP](http://127.0.0.1:5173/demo) run on a local Cardano devnet with live exchange observations. Separate fixture deployments use controlled test prices for repeatable settlement tests.
 
 Install [just](https://just.systems), [Aiken v1.1.24](https://aiken-lang.org/installation-instructions), Node.js 22.12+ with npm, and [Yaci DevKit 0.12.0](https://devkit.yaci.xyz/getting-started/npm).
 
@@ -76,7 +76,7 @@ Run `just frontend` in a third terminal and open `/demo` at the printed URL. `ad
 
 1. On **LP**, connect a funded devnet wallet and post an ADA offer.
 2. On **Trade**, connect a second funded wallet. Choose long or short, enter ADA margin, and select leverage. For example, 5 ADA of margin at 10× opens a 50 ADA position and requires an LP offer of at least 50 ADA. Review the estimated entry and liquidation prices before signing. Traders can add margin or close. Anyone can submit a liquidation if equity reaches maintenance.
-3. On **Oracle**, inspect the settlement mark, the exchange trades in its report, and the independently observed Cardano mainnet pool comparison. The chart loads recent confirmed reports from Cardano and follows subsequent publications.
+3. On **Trade**, check the Dwelt mark and report age. If the report expires, the last known mark remains visible while opening and closing wait for a fresh report. Use `ada-status` to inspect the on-chain report and its exchange trades.
 
 Each position uses one LP reserve. The local defaults are 10× maximum leverage, 5% maintenance and a 15-minute outage delay. Stale prices block opening, ordinary settlement and liquidation. Traders can still add margin. After an extended, provable outage either participant can recover posted collateral, forfeiting unrealized P&L. Shared LP liquidity and funding payments are outside the current market.
 
