@@ -14,6 +14,9 @@ import { DweltMarket } from "./market.js";
 import { submitConfirmed, topupOnDevnet, waitUntil } from "./node.js";
 import { type DirectMarketDeployment, fixtureMarketConfig, type MarketDeployment, registerFeed } from "./oracle.js";
 import { bootstrapFixture, invertPoolSource, PRICE_SCALE, setFixtureReserves } from "./pool.js";
+import { buildMarketPublication, createMarketPublisher, findMarketPublisher, marketPublisherOracle,
+  type MarketQuote } from "./pool-publisher.js";
+import { NIGHT_ADA_POOL } from "./pool-source.js";
 import { FIXTURE_PARAMS, launchSettings } from "./settings.js";
 import {
   adaPublisherOracle, buildAdaPublication, buildUsdPublication, createAdaPublisher, createPublisher,
@@ -44,6 +47,51 @@ async function fundedWallet(provider: YaciProvider, amount: string) {
   await topupOnDevnet(provider, address, amount);
   return wallet;
 }
+
+it.runIf(canRun)("mints and updates an authenticated NIGHT/ADA report on the devnet", async () => {
+  const provider = new YaciProvider(indexer!, admin!);
+  const wallet = await fundedWallet(provider, "200");
+  const network = await resolveDevnetNetwork(provider);
+  const input = { network, provider, wallet };
+  const deployment = await createMarketPublisher(input, "NIGHT/ADA");
+  const oracle = marketPublisherOracle(deployment, network);
+  const price = PRICE_SCALE * 2n / 5n;
+
+  function quote(observedAtMs: bigint): MarketQuote {
+    const start = observedAtMs - 900_000n;
+    const points = [start, start + 450_000n, observedAtMs].map((time, index) => {
+      const baseReserve = BigInt(index + 1) * 1_000_000_000_000n;
+      return {
+        txHash: time.toString(16).padStart(64, "0"), outputIndex: 0, observedAtMs: time,
+        baseReserve, quoteReserve: baseReserve * 2n / 5n,
+      };
+    });
+    return {
+      report: { price, observedAtMs, expiresAtMs: observedAtMs + BigInt(oracle.maxAgeMs) },
+      evidence: { pool: {
+        identity: { script: NIGHT_ADA_POOL.poolScriptHash, policy: NIGHT_ADA_POOL.authPolicy, name: NIGHT_ADA_POOL.lpName },
+        price, observedAtMs, windowStartMs: start, windowEndMs: observedAtMs, points,
+      } },
+      sourceValidFromMs: observedAtMs,
+    };
+  }
+
+  const first = quote(BigInt(await chainTime(provider)) - 1_000n);
+  const mint = await submitConfirmed(provider, await buildMarketPublication(input, deployment, first), "market");
+  const current = await findMarketPublisher(provider, oracle);
+  if (!current) throw new Error("The authenticated NIGHT/ADA report was not indexed.");
+  expect(current.utxo.input.txHash).toBe(mint);
+  expect(current.report).toEqual(first.report);
+  expect(current.evidence).toEqual(first.evidence);
+  await expect(buildMarketPublication(input, deployment, first, current)).rejects.toThrow(/no newer observation/);
+
+  const next = quote(BigInt(await chainTime(provider)) - 1_000n);
+  const update = await submitConfirmed(provider, await buildMarketPublication(input, deployment, next, current), "market");
+  const latest = await findMarketPublisher(provider, oracle);
+  expect(latest?.utxo.input.txHash).toBe(update);
+  expect(latest?.utxo.output.amount).toEqual(current.utxo.output.amount);
+  expect(latest?.report).toEqual(next.report);
+}, 180_000);
 
 it.runIf(canRun)("publishes, expires and renews Dwelt's USD reference on the devnet", async () => {
   const provider = new YaciProvider(indexer!, admin!);

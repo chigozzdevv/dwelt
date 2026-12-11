@@ -12,6 +12,17 @@ The Trade and Oracle charts load confirmed publications of the pinned `AD` token
 
 In the 24 hours ending December 11, 2026 at 02:50 WAT, both Coinbase and Bitstamp recorded a trade in 1,153 of 1,440 minutes, and both had traded in at least one of the two preceding completed minutes at 1,349 of 1,439 minute boundaries. With Kraken included over its available 719 closed minutes, at least two venues had trades in 680 minutes. These are historical market-activity measurements. Publisher uptime depends on delivery, exact trade agreement, and on-chain confirmation. [Coinbase candles](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles) · [Bitstamp API](https://www.bitstamp.net/api/) · [Kraken OHLC](https://docs.kraken.com/api-reference/market-data/get-ohlc-data)
 
+## Additional Preprod feeds
+
+**BTC/USD and ETH/USD** use fiat trades from Coinbase, Bitstamp and Kraken and the direct spot validator. Each requires at least two fresh venues and applies the same 50 basis point agreement and 120-second expiry rules as ADA/USD. Each has a separate owner, one-shot seed, script address and singleton. Venue evidence includes the exact market pair, which the publisher and read-only client verify. The price is in microdollars per BTC or ETH.
+
+**NIGHT/ADA and USDCx/USD** use dedicated `MP` singletons. Both use a 15-minute reserve-ratio TWAP ending at the latest eligible mainnet reserve change. The reader verifies the pool identity, predecessor links, asset pair, depth and at least two reserve changes at distinct timestamps. The signed evidence preserves the ordered pool output references, reserves and times. The validator recomputes the TWAP and requires each update to advance at least one source without moving either source backwards. Price integers use 12 decimals in whole-quote units per whole-base unit. Mainnet pool contents are authenticated off-chain and attested by the publisher because the report lives on Preprod.
+
+- **NIGHT/ADA** uses the pinned Minswap V2 pool and publishes ADA per NIGHT. The last eligible reserve change expires after 10 minutes.
+- **USDCx/USD** uses the pinned SundaeSwap V3 pool. Dwelt subtracts protocol fees from its ADA reserves and divides the authenticated ADA/USD reference by the USDCx-per-ADA TWAP. The validator checks the exact Dwelt ADA/USD singleton in a Preprod reference input and checks the arithmetic. The price expires at the earlier of the ADA/USD report expiry and 15 minutes after the last eligible pool change.
+
+Both pool publishers wait for recent, sufficiently active reserves. Polling an idle pool cannot refresh it. New feeds start with `missing` status until the first valid publication is confirmed. A stale report keeps its original timestamps. Consumers choose the exact feed identity and check the price expiry before using it.
+
 ## Market
 
 The ADA/USD market prices ADA in US dollars. Size, collateral, LP reserves, transaction fees and payouts are denominated in ADA. Every open consumes one LP offer. Margin belongs to that position. The local deployment uses a simulated six-decimal quote token and a simulated stablecoin/USD publisher. A public deployment requires an independently identified source for each leg on its own network.
