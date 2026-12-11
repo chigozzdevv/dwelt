@@ -15,39 +15,48 @@ export type MarketView = ReturnType<typeof marketView>;
 
 export function marketView(deployment?: MarketDeployment | null) {
   const usd = deployment?.usd;
+  const direct = deployment?.kind === "direct";
+  const pool = direct ? undefined : deployment;
   const base = usd ? "ADA" : deployment?.baseSymbol ?? "";
   const quote = usd ? "USD" : "ADA";
-  return { base, quote, usd, pair: base ? `${base}/${quote}` : "Market unavailable",
-    decimals: usd ? 6 : deployment?.baseDecimals ?? 6, stable: usd?.stableSymbol || "stable token",
-    windowMs: deployment?.windowMs ?? 60_000, maxStalenessMs: deployment?.maxStalenessMs ?? 0, fixture: Boolean(deployment?.fixture) };
+  return { base, quote, usd, direct, pair: base ? `${base}/${quote}` : "Market unavailable",
+    decimals: usd ? 6 : deployment?.baseDecimals ?? 6, stable: pool?.usd?.stableSymbol || "stable token",
+    windowMs: pool?.windowMs ?? 60_000, maxStalenessMs: pool?.maxStalenessMs ?? 0,
+    fxMaxAgeMs: pool?.usd?.fx.maxAgeMs ?? 0, fixture: Boolean(pool?.fixture), fixtureFx: Boolean(pool?.usd?.fixtureFx) };
 }
 
 export function readingAt(view: MarketView, reading: PriceReading | null, now: number): PriceReading | null {
   if (!reading) return null;
   const time = BigInt(now);
+  if (reading.kind === "direct") {
+    if (reading.status !== "live" || !reading.feed || time < reading.feed.expiresAtMs) return reading;
+    return { ...reading, mark: null, status: time >= reading.feed.reportedExpiresAtMs ? "expired" : "stale" };
+  }
   const maxAge = BigInt(view.maxStalenessMs);
   const poolExpired = time - reading.lastObservationMs > maxAge ||
     (reading.changedAfter != null && reading.changedAfter > 0n && time - reading.changedAfter > maxAge);
   const status = reading.status === "live" && poolExpired ? "stale" : reading.status;
   let usd = reading.usd;
   if (view.usd && usd?.status === "live" && usd.stableUsdMicros != null && usd.observedAtMs != null && usd.expiresAtMs != null) {
-    const fx = fxReportStatus({ stableUsdMicros: usd.stableUsdMicros, observedAtMs: usd.observedAtMs, expiresAtMs: usd.expiresAtMs }, view.usd.fx.maxAgeMs, time);
+    const fx = fxReportStatus({ stableUsdMicros: usd.stableUsdMicros, observedAtMs: usd.observedAtMs, expiresAtMs: usd.expiresAtMs }, view.fxMaxAgeMs, time);
     if (fx !== "live") usd = { ...usd, status: fx, twap: null, confirmed: null, spot: null };
   }
   return status === reading.status && usd === reading.usd ? reading : { ...reading, status, usd };
 }
 
 export function activeMark(view: MarketView, reading: PriceReading | null) {
+  if (reading?.kind === "direct") return reading.status === "live" ? reading.mark : null;
   if (!view.usd) return reading?.status === "live" ? reading.twap : null;
   return reading?.status === "live" && reading.usd?.status === "live" ? reading.usd.twap : null;
 }
 
 export function isLive(view: MarketView, reading: PriceReading | null) {
-  return reading?.status === "live" && (!view.usd || reading.usd?.status === "live") && activeMark(view, reading) !== null;
+  return reading?.status === "live" && activeMark(view, reading) !== null;
 }
 
 export function outageDeadline(view: MarketView, reading: PriceReading | null) {
   if (!view.usd || !reading) return null;
+  if (reading.kind === "direct") return reading.feed ? reading.feed.expiresAtMs + BigInt(view.usd.outageMs) : null;
   let earliest = reading.lastObservationUpperMs;
   if (reading.changedAfter && reading.changedAfter < earliest) earliest = reading.changedAfter;
   const fxExpiry = reading.usd?.expiresAtMs;
@@ -73,7 +82,8 @@ export async function connectMarket(config: DemoConfig, wallet?: BrowserWallet) 
 }
 
 export async function getConfig(): Promise<DemoConfig> {
-  const response = await fetch("/api/demo/config", { cache: "no-store" });
+  const pool = new URLSearchParams(window.location.search).get("market") === "pool";
+  const response = await fetch(pool ? "/api/demo/config?market=pool" : "/api/demo/config", { cache: "no-store" });
   if (!response.ok) {
     const body = await response.json().catch(() => undefined);
     throw new Error(body?.message ?? "Could not read the demo configuration.");

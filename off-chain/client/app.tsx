@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { type Offer, type Position, type PriceReading } from "../src/index.js";
+import { DirectOracle, type Offer, type Position, type PriceReading } from "../src/index.js";
 import { PriceChart, type MarkPoint } from "./price-chart";
 import { activeMark, ada, connectMarket, enableWallet, explorer, getConfig, marketView, markText, readingAt, relativeTime, share, shorten, units, wallets, type DemoConfig, type MarketConnection, type MarketView, type RunAction, type Session } from "./market";
 import { Metric, Oracle } from "./oracle";
@@ -48,7 +48,9 @@ function Trade({ data, view, owner, busy, enabled, now, run, openWallet }: {
   const { reading, offers, positions } = data;
   const { usd } = view;
   const mark = activeMark(view, reading);
-  const spot = usd ? reading?.usd?.spot : reading?.spot;
+  const pool = reading?.kind === "direct" ? null : reading;
+  const spot = usd ? pool?.usd?.spot : pool?.spot;
+  const observed = reading?.kind === "direct" ? reading.feed?.observedAtMs : pool?.lastObservationMs;
   const largestOffer = offers?.reduce((largest, offer) => offer.reserve > largest ? offer.reserve : largest, 0n);
 
   return <main className="trade-layout">
@@ -60,10 +62,10 @@ function Trade({ data, view, owner, busy, enabled, now, run, openWallet }: {
         </div>
         <div className="metrics">
           <Metric label={`Dwelt mark (${view.quote})`}>{markText(mark, view.decimals)}</Metric>
-          <a href="/demo#oracle" className="metric price-feed"><span>Price feed</span><strong>Dwelt V1</strong></a>
-          <Metric label={`Pool spot (${view.quote})`}>{markText(spot, view.decimals)}</Metric>
+          <a href="#oracle" className="metric price-feed"><span>Price feed</span><strong>Dwelt V1</strong></a>
+          {!view.direct && <Metric label={`Pool spot (${view.quote})`}>{markText(spot, view.decimals)}</Metric>}
           <Metric label="Largest LP offer">{largestOffer == null ? "—" : `${units(largestOffer)} ADA`}</Metric>
-          <Metric label="Pool observed">{reading ? relativeTime(reading.lastObservationMs, now) : "—"}</Metric>
+          <Metric label={view.direct ? "Report observed" : "Pool observed"}>{observed == null ? "—" : relativeTime(observed, now)}</Metric>
         </div>
       </div>
       <PriceChart key={view.pair} reading={reading} pair={view.pair} baseDecimals={view.decimals} windowMs={view.windowMs} observedMarks={usd ? data.marks : undefined} />
@@ -158,6 +160,14 @@ function App() {
     const marketKey = `${connection.network}/${market.address}`;
     if (history.current.market !== marketKey) history.current = { market: marketKey, marks: [] };
     const view = marketView(market.deployment);
+    if (market.oracle instanceof DirectOracle && history.current.marks.length < 2) {
+      void market.oracle.history().then((published) => {
+        if (!active || history.current.market !== marketKey) return;
+        const byTime = new Map([...published, ...history.current.marks].map((point) => [point.at, point]));
+        history.current.marks = [...byTime.values()].sort((a, b) => Number(a.at - b.at));
+        setData((data) => ({ ...data, marks: history.current.marks }));
+      }).catch(() => undefined);
+    }
     async function poll() {
       const state = await Promise.allSettled([market.readPrice(), market.listOffers(), market.listPositions()]);
       if (!active) return;
@@ -165,11 +175,11 @@ function App() {
       const failed = state.find((item) => item.status === "rejected");
       failSetup(failed ? message(failed.reason) : undefined);
       const price = readingAt(view, reading.status === "fulfilled" ? reading.value : null, Date.now());
-      const usdMark = price?.usd?.twap;
+      const usdMark = view.usd ? activeMark(view, price) : null;
+      const observed = price?.kind === "direct" ? price.feed?.observedAtMs : price?.asOfMs;
       const marks = history.current.marks;
-      if (price?.status === "live" && price.usd?.status === "live" && usdMark != null &&
-          (marks.length === 0 || price.asOfMs > marks[marks.length - 1].at)) {
-        history.current.marks = [...marks.slice(-1439), { at: price.asOfMs, value: usdMark }];
+      if (usdMark != null && observed != null && (marks.length === 0 || observed > marks[marks.length - 1].at)) {
+        history.current.marks = [...marks.slice(-1439), { at: observed, value: usdMark }];
       }
       const provenOutage = !price && market.deployment.usd
         ? await market.oracle.outageProof().then(() => true, () => false) : false;
@@ -230,7 +240,7 @@ function App() {
     <header className="app-header">
       <a className="brand" href="/demo" aria-label="Dwelt Trade"><span className="brand-mark" aria-hidden="true" /><strong>Dwelt</strong></a>
       <nav aria-label="Demo navigation">{Object.entries(pages).map(([id, name]) =>
-        <a key={id} href={`/demo#${id}`} aria-current={page === id ? "page" : undefined}>{name}</a>,
+        <a key={id} href={`#${id}`} aria-current={page === id ? "page" : undefined}>{name}</a>,
       )}</nav>
       <div className="header-actions">
         <WalletMenu session={session} shown={walletMenuOpen} show={setWalletMenuOpen} onConnect={connect} onDisconnect={() => setSession(null)} />

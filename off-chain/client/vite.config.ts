@@ -4,10 +4,13 @@ import { fileURLToPath } from "node:url";
 import { parse } from "dotenv";
 import { defineConfig, type Connect } from "vite";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
-import { publicProvider } from "../src/node.js";
+import { readMainnetPoolComparison } from "../src/chain-reads.js";
+import { loadActiveDeployment, loadDeployment, publicProvider } from "../src/node.js";
 
 const root = new URL("./", import.meta.url);
 const chainPrefix = "/api/demo/chain/";
+const poolPath = "/api/demo/cardano-pool";
+let poolSnapshot: { until: number; request: ReturnType<typeof readMainnetPoolComparison> } | undefined;
 
 function readFile(path: string): string {
   try {
@@ -51,15 +54,23 @@ const chainWrite = /^(?:tx\/submit|utils\/txs\/evaluate(?:\/utxos)?)$/;
 
 const demoApi: Connect.NextHandleFunction = (req, res, next) => {
   const path = new URL(req.url ?? "/", "http://localhost");
-  if (path.pathname !== "/api/demo/config" && !path.pathname.startsWith(chainPrefix)) return next();
+  if (path.pathname !== "/api/demo/config" && path.pathname !== poolPath && !path.pathname.startsWith(chainPrefix)) return next();
 
   void (async () => {
+    if (path.pathname === poolPath && req.method === "GET") {
+      if (!poolSnapshot || poolSnapshot.until <= Date.now()) {
+        poolSnapshot = { until: Date.now() + 30_000, request: readMainnetPoolComparison() };
+      }
+      return json(res, 200, await poolSnapshot.request);
+    }
     const active = connection();
     if (path.pathname === "/api/demo/config" && req.method === "GET") {
-      const saved = readFile("../deployment.json");
+      const selected = path.searchParams.get("market") === "pool"
+        ? loadDeployment(fileURLToPath(new URL("../deployment.json", root)))
+        : loadActiveDeployment(active.network, fileURLToPath(new URL("../", root)));
       return json(res, 200, {
         network: active.network, kind: active.kind, connected: Boolean(active.url),
-        deployment: saved ? JSON.parse(saved) : null,
+        deployment: selected,
       });
     }
     if (!active.url) return json(res, 503, { message: "Configure a Cardano provider for the demo." });

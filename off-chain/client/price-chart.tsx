@@ -11,14 +11,14 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { PriceReading } from "../src/index.js";
+import type { PoolPriceReading, PriceReading } from "../src/index.js";
 import { formatPrice, displayPrice } from "./market";
 
 const intervals = [{ label: "15s", seconds: 15 }, { label: "1m", seconds: 60 }, { label: "5m", seconds: 300 }, { label: "15m", seconds: 900 }];
 
 export type MarkPoint = { at: bigint; value: bigint };
 
-function checkpointMarks(reading: PriceReading | null, windowMs: number): MarkPoint[] {
+function checkpointMarks(reading: PoolPriceReading | null, windowMs: number): MarkPoint[] {
   if (!reading) return [];
   const checkpoints = [...reading.checkpoints].sort((a, b) => Number(a.time - b.time));
   const points = checkpoints.flatMap((end) => {
@@ -55,9 +55,10 @@ export function PriceChart({ reading, pair, baseDecimals, windowMs, observedMark
   const series = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const spot = useRef<IPriceLine | null>(null);
   const range = useRef<number | null>(null);
-  const candles = useMemo(() => candlesFrom(observedMarks ?? checkpointMarks(reading, windowMs), baseDecimals, interval),
-    [reading, observedMarks, baseDecimals, interval, windowMs]);
-  const spotPrice = observedMarks ? null : reading?.spot;
+  const pool = reading?.kind === "direct" ? null : reading;
+  const candles = useMemo(() => candlesFrom(observedMarks ?? checkpointMarks(pool, windowMs), baseDecimals, interval),
+    [pool, observedMarks, baseDecimals, interval, windowMs]);
+  const spotPrice = observedMarks ? null : pool?.spot;
 
   useEffect(() => {
     if (!element.current) return;
@@ -120,7 +121,7 @@ export function PriceChart({ reading, pair, baseDecimals, windowMs, observedMark
     </div>
     <div className="chart-frame">
       <div className="chart-legend">
-        <strong>{pair}</strong><span>{observedMarks ? "USD marks observed this session" : "Dwelt mark"}</span>
+        <strong>{pair}</strong><span>{reading?.kind === "direct" ? "Published Dwelt marks" : observedMarks ? "USD marks observed this session" : "Dwelt mark"}</span>
         {displayed && <span className="chart-ohlc">O {formatPrice(displayed.open)} · H {formatPrice(displayed.high)} · L {formatPrice(displayed.low)} · C {formatPrice(displayed.close)}</span>}
       </div>
       {!candles.length && <div className="chart-empty">{reading ? "Waiting for price history" : "No market data"}</div>}
