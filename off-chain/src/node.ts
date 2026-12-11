@@ -9,6 +9,7 @@ import {
   YaciProvider,
 } from "@meshsdk/core";
 
+import { KoiosPreprodProvider } from "./koios-provider.js";
 import { chainTime, resolveDevnetNetwork, signAndSubmit } from "./ledger.js";
 import { DweltMarket } from "./market.js";
 import { isDirectMarket, type MarketDeployment } from "./oracle.js";
@@ -16,10 +17,11 @@ import { isDirectMarket, type MarketDeployment } from "./oracle.js";
 const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
 export type Network = keyof typeof NETWORK_IDS;
 
-export type ChainProvider = BlockfrostProvider | YaciProvider;
+export type ChainProvider = BlockfrostProvider | YaciProvider | KoiosPreprodProvider;
 
 type PublicProvider = { kind: "blockfrost"; url: string; projectId?: string };
-export type ProviderConfig = { kind: "yaci"; url: string; adminUrl?: string } | PublicProvider;
+type KoiosConfig = { kind: "koios"; token?: string };
+export type ProviderConfig = { kind: "yaci"; url: string; adminUrl?: string } | PublicProvider | KoiosConfig;
 
 export function publicProvider(network: Network, env: NodeJS.ProcessEnv): PublicProvider | undefined {
   const projectId = env.BLOCKFROST_PROJECT_ID?.trim();
@@ -37,7 +39,7 @@ export function publicProvider(network: Network, env: NodeJS.ProcessEnv): Public
 
 export function providerError(error: unknown, env = process.env): string {
   let message = error instanceof Error ? error.message : String(error);
-  for (const raw of [env.DEMETER_API_KEY, env.BLOCKFROST_PROJECT_ID, env.MNEMONIC]) {
+  for (const raw of [env.DEMETER_API_KEY, env.BLOCKFROST_PROJECT_ID, env.KOIOS_API_TOKEN, env.MNEMONIC]) {
     const key = raw?.trim();
     if (key) message = message.replaceAll(key, "[redacted]").replaceAll(key.toLowerCase(), "[redacted]");
   }
@@ -78,7 +80,12 @@ export function loadEnv(
     provider = { kind: "yaci", url: indexerUrl, adminUrl: adminUrl || undefined };
   } else if (knownNetwork) {
     try {
-      provider = publicProvider(network, process.env);
+      if (process.env.CARDANO_PROVIDER?.trim() === "koios") {
+        if (network !== "preprod") throw new RangeError("Koios publisher access requires CARDANO_NETWORK=preprod.");
+        provider = { kind: "koios", token: process.env.KOIOS_API_TOKEN?.trim() || undefined };
+      } else {
+        provider = publicProvider(network, process.env);
+      }
       if (!provider) missing.push("BLOCKFROST_PROJECT_ID or DEMETER_API_KEY (or run a local devnet)");
     } catch (error) {
       if (!(error instanceof RangeError)) throw error;
@@ -101,6 +108,7 @@ export function loadEnv(
 }
 
 export function createProvider(config: ProviderConfig): ChainProvider {
+  if (config.kind === "koios") return new KoiosPreprodProvider(config.token);
   if (config.kind === "yaci") {
     return config.adminUrl
       ? new YaciProvider(config.url, config.adminUrl)
