@@ -16,6 +16,13 @@ The [public manifest](deployments/preprod.json) identifies the exact network, Se
 
 Native Preprod registration confirmed in [transaction `0eb58bc3…`](https://preprod.cardanoscan.io/transaction/0eb58bc3fd8e1f816f07ef8e41404953458a230268abed16cd498451aea215dc). Its policy is `394ad4015adafaaa412b22faf700bdb98d902da5a3d2e7f5a07bbf0b` and its token name is `f9e524c1f215fd93408a393a6dab77096c1ee2cd4e5758b53e79640b`. The keeper runs on the VPS with independent read-only monitoring. The native perpetual consumer has a [100 test ADA LP offer](https://preprod.cardanoscan.io/transaction/844f22037a499eeb5b59571d52c7b139a177cc7e157ce965046177d846683aec).
 
+A separate Preprod trader [opened](https://preprod.cardanoscan.io/transaction/874eb6d768e818572729d6cbf542e995abfba5dc965eea8f8e3e76069128bcbc) and [settled](https://preprod.cardanoscan.io/transaction/d1eab0bb9cb88a9eb8914a754922a193c9967e2e800db12767694eeccaff8abc) a native perp using the configured 30-minute window and five warm-up confirmations on December 11, 2026. The position posted 5 test ADA of margin and used the same pinned native feed as the default demo.
+
+The [first native observation](https://preprod.cardanoscan.io/transaction/8b1eb91b16d0e26ffcf68e92afbfe1f029488889d2e3ee014b7bb6a389a0f416) paid 0.452237 test ADA in transaction fees for 5,501 bytes with the script attached directly. Fees depend on the datum, execution and witness size.
+
+Verification from a fresh public checkout at `284ccc5` passed `just build` and `CARDANO_INIT_REQUIRE_DEVNET=1 just test`, including 112 Aiken tests, 122 off-chain unit tests and six ledger integration tests. The public feed was also read with only `CARDANO_NETWORK=preprod` and `CARDANO_PROVIDER=koios`, without a wallet or API credential.
+
+
 The Preprod source is a Minswap V2 **tMIN/ADA testnet pool**. Its reserve ratio prices test tokens in test ADA. The token has no published decimal metadata. The configuration displays one raw token unit using `baseDecimals: 0`. Production token prices require a deployment against a verified mainnet pool. The default consumer demo at `/demo` selects a native feed for its configured network. `/feeds` shows its state, depth, cost estimates and TWAP checkpoints without connecting a wallet.
 
 ### Register and operate a feed
