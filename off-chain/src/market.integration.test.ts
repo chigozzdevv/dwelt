@@ -4,14 +4,16 @@ import { config as dotenv } from "dotenv";
 import { deserializeAddress, MeshWallet, YaciProvider } from "@meshsdk/core";
 import { expect, it } from "vitest";
 
-import { bootstrapFixtureFx, readFxOracle, updateFixtureFx } from "./fx.js";
+import { bootstrapFixtureFx, fxReportStatus, readFxOracle, updateFixtureFx } from "./fx.js";
 import { hasBundledBlueprint } from "./blueprint.js";
-import { resolveDevnetNetwork } from "./ledger.js";
+import { chainTime, resolveDevnetNetwork } from "./ledger.js";
 import { DweltMarket } from "./market.js";
 import { submitConfirmed, topupOnDevnet, waitUntil } from "./node.js";
 import { fixtureMarketConfig, type MarketDeployment, registerFeed } from "./oracle.js";
 import { bootstrapFixture, invertPoolSource, PRICE_SCALE, setFixtureReserves } from "./pool.js";
 import { FIXTURE_PARAMS, launchSettings } from "./settings.js";
+import { buildUsdPublication, createPublisher, publisherOracle, readPublisherEvidence } from "./usd-publisher.js";
+import type { LiveUsdQuote } from "./usd-source.js";
 
 if (existsSync("../.env")) dotenv({ path: "../.env", override: false });
 const indexer = process.env.INDEXER_URL?.trim();
@@ -36,6 +38,41 @@ async function fundedWallet(provider: YaciProvider, amount: string) {
   await topupOnDevnet(provider, address, amount);
   return wallet;
 }
+
+it.runIf(canRun)("publishes, expires and renews Dwelt's USD reference on the devnet", async () => {
+  const provider = new YaciProvider(indexer!, admin!);
+  const wallet = await fundedWallet(provider, "200");
+  const network = await resolveDevnetNetwork(provider);
+  const input = { provider, wallet, network };
+  const deployment = await createPublisher(input);
+  const oracle = publisherOracle(deployment, network);
+
+  function quote(time: bigint, usdMicros: bigint): LiveUsdQuote {
+    return {
+      report: { stableUsdMicros: usdMicros, observedAtMs: time, expiresAtMs: time + 25_000n },
+      observations: [{ venue: "gemini", pair: "USDC/USD", tradeId: time.toString(), observedAtMs: time, usdMicros },
+        { venue: "bitstamp", pair: "USDC/USD", tradeId: time.toString(), observedAtMs: time + 1n, usdMicros }],
+    };
+  }
+
+  const first = quote(BigInt(await chainTime(provider)) - 1_000n, 999_850n);
+  const mint = await submitConfirmed(provider, await buildUsdPublication(input, deployment, first), "fx");
+  const initial = await readFxOracle(provider, oracle);
+  expect(initial.utxo.input.txHash).toBe(mint);
+  expect(initial.report).toEqual(first.report);
+  expect(readPublisherEvidence(initial)).toEqual(first.observations);
+  await expect(buildUsdPublication(input, deployment, first, initial)).rejects.toThrow(/no newer observation/);
+  await waitUntil(provider, Number(first.report.expiresAtMs) + 1_000);
+  expect(fxReportStatus(initial.report, oracle.maxAgeMs, BigInt(await chainTime(provider)))).toBe("expired");
+
+  const second = quote(BigInt(await chainTime(provider)) - 1_000n, 991_020n);
+  const update = await submitConfirmed(provider, await buildUsdPublication(input, deployment, second, initial), "fx");
+  const latest = await readFxOracle(provider, oracle);
+  expect(latest.utxo.input.txHash).toBe(update);
+  expect(latest.utxo.output.amount).toEqual(initial.utxo.output.amount);
+  expect(latest.report).toEqual(second.report);
+  expect(readPublisherEvidence(latest)).toEqual(second.observations);
+}, 180_000);
 
 it.runIf(canRun)("publishes Dwelt observations and settles isolated long and short positions on the devnet", async () => {
   const provider = new YaciProvider(indexer!, admin!);
