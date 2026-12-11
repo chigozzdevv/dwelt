@@ -14,14 +14,9 @@ CARDANO_NETWORK=preprod CARDANO_PROVIDER=koios node dist/cli.js feed-read ../dep
 
 The [public manifest](deployments/preprod.json) identifies the exact network, Settings identity, pool and singleton. The reader derives the feed address and policy from the blueprint and prints both. It works without a signing wallet. A Demeter or Blockfrost credential can be supplied through the standard environment keys when operating a keeper.
 
-Native Preprod registration confirmed in [transaction `0eb58bc3…`](https://preprod.cardanoscan.io/transaction/0eb58bc3fd8e1f816f07ef8e41404953458a230268abed16cd498451aea215dc). Its policy is `394ad4015adafaaa412b22faf700bdb98d902da5a3d2e7f5a07bbf0b` and its token name is `f9e524c1f215fd93408a393a6dab77096c1ee2cd4e5758b53e79640b`. The keeper runs on the VPS with independent read-only monitoring. The native perpetual consumer has a [100 test ADA LP offer](https://preprod.cardanoscan.io/transaction/844f22037a499eeb5b59571d52c7b139a177cc7e157ce965046177d846683aec).
-
-A separate Preprod trader [opened](https://preprod.cardanoscan.io/transaction/874eb6d768e818572729d6cbf542e995abfba5dc965eea8f8e3e76069128bcbc) and [settled](https://preprod.cardanoscan.io/transaction/d1eab0bb9cb88a9eb8914a754922a193c9967e2e800db12767694eeccaff8abc) a native perp using the configured 30-minute window and five warm-up confirmations on December 11, 2026. The position posted 5 test ADA of margin and used the same pinned native feed as the default demo.
+Native Preprod registration confirmed in [transaction `0eb58bc3…`](https://preprod.cardanoscan.io/transaction/0eb58bc3fd8e1f816f07ef8e41404953458a230268abed16cd498451aea215dc). Its policy is `394ad4015adafaaa412b22faf700bdb98d902da5a3d2e7f5a07bbf0b` and its token name is `f9e524c1f215fd93408a393a6dab77096c1ee2cd4e5758b53e79640b`. The keeper runs on the VPS with independent read-only monitoring.
 
 The [first native observation](https://preprod.cardanoscan.io/transaction/8b1eb91b16d0e26ffcf68e92afbfe1f029488889d2e3ee014b7bb6a389a0f416) paid 0.452237 test ADA in transaction fees for 5,501 bytes with the script attached directly. Fees depend on the datum, execution and witness size.
-
-Verification from a fresh public checkout at `284ccc5` passed `just build` and `CARDANO_INIT_REQUIRE_DEVNET=1 just test`, including 112 Aiken tests, 122 off-chain unit tests and six ledger integration tests. The public feed was also read with only `CARDANO_NETWORK=preprod` and `CARDANO_PROVIDER=koios`, without a wallet or API credential.
-
 
 The Preprod source is a Minswap V2 **tMIN/ADA testnet pool**. Its reserve ratio prices test tokens in test ADA. The token has no published decimal metadata. The configuration displays one raw token unit using `baseDecimals: 0`. Production token prices require a deployment against a verified mainnet pool. The default consumer demo at `/demo` selects a native feed for its configured network. `/feeds` shows its state, depth, cost estimates and confirmed feed history without connecting a wallet.
 
@@ -83,14 +78,14 @@ docker compose --profile native up -d native native-monitor native-backfill
 
 ## Additional signed feed services
 
-The exchange publishers and cross-network pool reports below require an authorized Dwelt publisher for each feed. Their reports use a separate trust model from the native same-chain pool oracle. The explicit `/demo?market=direct` path opens the existing signed ADA/USD experiment. `/demo?market=pool` opens the earlier pool-plus-USD fixture configuration.
+The exchange publishers and cross-network pool reports below require an authorized Dwelt publisher for each feed. Their reports use a separate trust model from the native same-chain pool oracle. The lending demo consumes its pinned native feed.
 
 
 ## Read the public ADA/USD feed
 
 Dwelt operates a shared ADA/USD publisher on Cardano Preprod. A consuming contract pins the script address and singleton token, reads the report through a reference input, and checks its expiry. [First confirmed report](https://preprod.cexplorer.io/tx/7fdac3aa85de7aadba8e9973250ea7bccd2dc29ad0adfa60399632bcf4253c4d)
 
-The publisher checks timestamped ADA/USD trades from Coinbase, Bitstamp and Kraken. It needs at least two fresh, agreeing venues and signs a Cardano transaction containing the calculated mark and the trades it used. The publisher validator checks authorization and the report update. The perp validator reads the pinned report and requires it to be valid for the entire trade transaction.
+The publisher checks timestamped ADA/USD trades from Coinbase, Bitstamp and Kraken. It needs at least two fresh, agreeing venues and signs a Cardano transaction containing the calculated mark and the trades it used. The publisher validator checks authorization and the report update. Consumers pin the exact report identity and require it to be valid across their transaction interval.
 
 | Field | Preprod value |
 | --- | --- |
@@ -111,12 +106,6 @@ Export the full published history from the first Preprod report through the late
 
 ```sh
 node off-chain/scripts/read-ada.mjs --history > dwelt-ada-preprod.json
-```
-
-For an independent comparison with exchange activity, the standalone command below exports Coinbase ADA/USD candles for a chosen time range, including dates before Dwelt's first publication.
-
-```sh
-node off-chain/scripts/market-history.mjs --from 2026-12-11T00:00:00Z --to 2026-12-11T01:00:00Z
 ```
 
 ## Read the Preprod feed catalog
@@ -153,32 +142,46 @@ just -f off-chain/Justfile cli feed-register fixture
 just -f off-chain/Justfile cli feed-keeper
 ```
 
-Run `just frontend` in another terminal. Open `/feeds` for the oracle and `/demo` for its Trade and LP consumer.
-
-1. On **LP**, connect a funded devnet wallet and post an ADA offer.
-2. On **Trade**, connect another funded wallet. Choose long or short, enter ADA margin, and select leverage or enter a native-token size. The ticket calculates exposure from the fresh Dwelt TWAP and matches an LP reserve covering its entry value.
-3. Open a position after warm-up and history collection. Its entry is computed against the pinned feed. The native consumer supports adding margin and closing against a fresh TWAP. Settlement bounds profit by the LP reserve and loss by the trader's margin.
-
-The native ticket offers leverage presets through 10× and manual size entry. These controls calculate exposure. The native contract's economic bound is its funded LP reserve. Each position consumes one LP offer.
+Initialize a lending pool against the native feed, then start the interface.
 
 ```sh
-just -f off-chain/Justfile cli feed-read
-just -f off-chain/Justfile cli feed-swap native-feed.json ada 250000000
+just -f off-chain/Justfile cli lending-init native-feed.json lending-pool.json
+just frontend
 ```
 
-The test pool applies a 0.3% swap fee and preserves its constant-product invariant. The devnet integration test executes a spike and reversal, a sustained move, an authorized off-anchor report, Settings pause/resume, and native perp entry/settlement. It verifies warm and stale prices are refused. On-chain checkpoints and the archive record prices only after actual observations are published.
+Open `/demo`. **Markets** shows shared liquidity, outstanding debt, utilization and the pinned native feed. **Supply** deposits ADA into one shared pool and issues lender share receipts. A lender can withdraw all or part of a receipt when enough pool cash is available. **Borrow** locks the configured collateral token, opens ADA debt and manages existing loans.
 
-### Signed ADA/USD experiment
+The contract sets a 60% borrowing LTV, a 75% liquidation threshold, a 5% liquidation bonus and a 0.5% upfront borrowing fee. A 20 ADA loan pays 19.9 ADA to the borrower and records 20 ADA of debt. The fee stays in the pool. Lender share value includes available cash and outstanding debt. Underwater liquidation writes off unrecovered debt and reduces lender equity.
 
-The separate exchange-publisher demonstration uses the explicit `/demo?market=direct` URL. Its source observations and authorization are specified in [the signed feed rules](spec/README.md#direct-adausd-market).
+Repay all or part of a loan, add collateral, or withdraw excess collateral. Repayment and collateral top-ups work without a price. Borrowing, withdrawing collateral and liquidation require a usable native TWAP for the transaction. Anyone can liquidate an eligible loan by repaying the required amount to the shared pool. The borrower receives surplus collateral and their loan-output ADA deposit.
+
+Pool initialization reserves 3 ADA for its state. Each lender receipt and loan locks a separate 2 ADA output deposit, returned when that receipt or loan closes. Network fees are additional. The interface displays these amounts before signing.
 
 ```sh
-just -f off-chain/Justfile cli ada-init
-just -f off-chain/Justfile cli deploy-ada
-just -f off-chain/Justfile cli ada-keeper
+just -f off-chain/Justfile cli lending-status
+just -f off-chain/Justfile cli lending-supply 60000000
+just -f off-chain/Justfile cli lending-borrow 20000000 40000000
+just -f off-chain/Justfile cli lending-repay 1 5000000
+just -f off-chain/Justfile cli lending-top-up 1 10000000
 ```
 
-Its `ada-quote` command reads exchanges, `ada-publish` publishes once and `ada-status` reads the on-chain report. `price-proof` returns that report's output, validity interval and venue evidence. Keep `ada-publisher.json` and `ada-market.json` with the operator configuration. Earlier composite pool and fixture markets use `deployment.json`, the `pool` CLI prefix and `/demo?market=pool`.
+Amounts above use lovelace and collateral atomic units. Read the actual IDs from `lending-status` and choose collateral from the active feed's price and decimals. Pass `--manifest <path>` to select a public or local pool manifest. See [the lending rules](spec/lending.md) for accounting and exact rounding.
+
+The test pool applies a 0.3% swap fee and preserves its constant-product invariant. Ledger tests exercise shared borrowing across two lenders, partial and full withdrawals and repayments, collateral changes, stale-price restrictions, signed anchor checks, liquidations and explicit lender losses. On-chain history and the archive record actual published observations.
+
+### Operate the Preprod lending keeper
+
+Use a dedicated Preprod wallet funded with test ADA for loan repayments, transaction fees and a separate ADA-only Plutus collateral output. This service is for testnet funds only. In the private `off-chain/lending/` directory, place the pool manifest at `lending-pool.json` and set `MNEMONIC` and either `DEMETER_API_KEY` or `BLOCKFROST_PROJECT_ID` in `.env`. The container's `node` user (UID 1000) needs read access to those files and write access to the directory.
+
+```sh
+just build
+cd off-chain
+docker build -t dwelt-offchain:native .
+docker compose --profile lending up -d lending-keeper
+docker compose logs -f lending-keeper
+```
+
+Run one keeper per market. Preserve `lending/lending-keeper-pending.json` when replacing the container. It records the signed transaction so the keeper can check or retry the same submission after a restart. The keeper checks for eligible loans every 30 seconds, settles one liquidation at a time and waits while the feed is stale, paused or warming. A `low-funds` status means the wallet needs more test ADA or a usable Plutus collateral output.
 
 ## Publish Dwelt's USD reference
 
@@ -193,7 +196,7 @@ just -f off-chain/Justfile cli usd-status
 
 Build the blueprint and use a dedicated, funded publisher wallet with a separate ADA collateral output for transactions. The CLI locks 4 ADA in the publisher state and saves its identity to `off-chain/usd-publisher.json`. Keep that file with the operator configuration. The root `.env` supplies the local devnet endpoint. Public networks use the selected `CARDANO_NETWORK` and a configured chain provider when the local endpoint is blank.
 
-The publisher reports the redemption-based USD value of the exact mainnet USDCx asset. The fixture market continues to use its simulated token. A USD perp that uses this publisher must pin its reported oracle identity and an eligible ADA/USDCx pool on the same network. [Publisher specification](spec/README.md#dwelt-usd-publisher)
+The publisher reports the redemption-based USD value of the exact mainnet USDCx asset. A pool-derived consumer must pin the report identity and an eligible pool containing that exact quote asset on the same network. [Publisher specification](spec/README.md#dwelt-usd-publisher)
 
 ## Operate the ADA/USD feed on Preprod
 
@@ -267,22 +270,21 @@ Keep one writer and one state directory per feed. The `*-publisher.json` file pi
 
 ## Pool-derived feeds on Preprod
 
-Run `just -f off-chain/Justfile cli inspect-preprod` for a read-only check of the public Minswap tADA/tUSDM pool and the historical Charli3 ADA/USD reference. It works without a wallet, deployment or provider key. The date and expiry belong to the reported observation. [Public source checks](spec/README.md#preprod-ada-price-sources)
+Run `just -f off-chain/Justfile cli inspect-preprod` for a read-only check of the public Minswap tADA/tUSDM pool and the historical Charli3 ADA/USD reference. It works without a wallet, deployment or provider key. The date and expiry belong to the reported observation. [Native source rules](spec/README.md#native-oracle-implementation)
 
 The pool-derived setup requires an active pool and a verified conversion report for the exact quote token. The existing Preprod tUSDM pool and the historical Charli3 report do not satisfy those requirements together.
 
-For the existing MIN/ADA market configuration, stop the local devnet so its endpoint no longer takes precedence. Set `CARDANO_NETWORK=preprod`, configure `BLOCKFROST_PROJECT_ID` or `DEMETER_API_KEY` server-side and use a funded Preprod test wallet for deployment. Start with a separate deployment file or preserve the previous one before switching. [MIN/ADA source configuration](off-chain/preprod-source.json)
+For a native MIN/ADA feed, stop the local devnet so its endpoint no longer takes precedence. Set `CARDANO_NETWORK=preprod` and configure `BLOCKFROST_PROJECT_ID` or `DEMETER_API_KEY` server-side. The published feed can be read without operating a keeper. Use a dedicated funded testnet wallet when registering a new feed. [Source configuration](off-chain/preprod-source.json)
 
 ```sh
-CARDANO_NETWORK=preprod just -f off-chain/Justfile cli deploy preprod-source.json
-CARDANO_NETWORK=preprod just -f off-chain/Justfile cli keeper
+CARDANO_NETWORK=preprod just -f off-chain/Justfile cli feed-read ../deployments/preprod.json
 CARDANO_NETWORK=preprod just frontend
 ```
 
 ## Project layout
 
 - `on-chain/` builds the Aiken validators into the generated `blueprint/plutus.json`.
-- `off-chain/src/` contains the CLI, oracle, market transaction builders and tests.
+- `off-chain/src/` contains the CLI, oracle, lending transaction builders and tests.
 - `off-chain/client/` contains the landing page at `/` and the React demo at `/demo`, with its chart and CIP-30 wallet integration.
 - `devnet/` runs Yaci and publishes its connection values to the root `.env`.
 - [Protocol specification](dwelt.md)

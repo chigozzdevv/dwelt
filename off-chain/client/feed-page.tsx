@@ -80,7 +80,7 @@ function Feeds() {
           <Metric label="Last observation">{reading ? relativeTime(reading.lastObservationMs, now) : "—"}</Metric>
         </div>
       </div>
-      <div className="feed-chart"><PriceChart native reading={reading ?? null} pair={pair}
+      <div className="feed-chart"><PriceChart pair={pair}
         nativeIdentity={snapshot && { policyId: snapshot.identity.policyId, feedName: snapshot.identity.tokenName }}
         baseDecimals={deployment?.baseDecimals ?? 6} quoteDecimals={quoteDecimals} windowMs={deployment?.windowMs ?? 1_800_000} /></div>
       <section className="metrics feed-metrics" aria-label="Feed verification">

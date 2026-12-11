@@ -246,9 +246,9 @@ function Landing() {
         <div className="wrap" data-reveal>
           <Mark />
           <h2>Try the demo.</h2>
-          <p className="lede">A perpetual market that settles on a Dwelt price.</p>
+          <p className="lede">Supply ADA or borrow against collateral priced by Dwelt.</p>
           <div className="actions">
-            <a className="btn btn-solid" href="/feeds">View feeds <span aria-hidden="true">→</span></a>
+            <a className="btn btn-solid" href="/demo">Open lending <span aria-hidden="true">→</span></a>
             <a className="btn btn-line" href={REPO} target="_blank" rel="noreferrer">GitHub</a>
           </div>
         </div>

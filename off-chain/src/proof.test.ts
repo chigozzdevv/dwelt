@@ -23,8 +23,7 @@ const market: MarketDeployment = {
   source: { poolScriptHash: poolPolicy, authPolicy: poolPolicy, authName: "4d", lpName: null, base: ADA, quote },
   poolAddress, feedName: "ff".repeat(28), windowMs: 16_000, maxStalenessMs: 40_000, warmup: 2,
   baseDecimals: 6, baseSymbol: "ADA",
-  usd: { maxLeverage: 10, maintenanceBps: 500, outageMs: 100_000,
-    fx: { address: fxAddress, policyId: fxPolicy, tokenName: "46", stableAsset: quote, maxAgeMs: 60_000 } },
+  usd: { fx: { address: fxAddress, policyId: fxPolicy, tokenName: "46", stableAsset: quote, maxAgeMs: 60_000 } },
 };
 
 function proofFixture(reserve = 600_000n) {
@@ -96,7 +95,6 @@ function directFixture() {
   const deployment: DirectMarketDeployment = {
     kind: "direct", network: "devnet", baseSymbol: "ADA", baseDecimals: 6,
     feed: { address: fxAddress, policyId: fxPolicy, tokenName: "4144", stableAsset: ADA, maxAgeMs: 30_000 },
-    usd: { maxLeverage: 10, maintenanceBps: 500, outageMs: 100_000 },
   };
   const report = { stableUsdMicros: 124_579n, observedAtMs: now - 2_000n, expiresAtMs: now + 80_000n };
   const output: UTxO = { input: { txHash: fxHash, outputIndex: 2 }, output: {
@@ -134,16 +132,12 @@ it("rejects a different market identity, a mismatched policy and an output witho
   await expect(oracle.priceProof()).rejects.toThrow(/singleton/);
 });
 
-it("retains expired report provenance and permits outage refunds only after effective expiry plus the delay", async () => {
+it("retains expired report provenance without reporting a live mark", async () => {
   const { oracle, tip, fetchAddressUTxOs } = directFixture();
   tip.time += 127; tip.slot += 127;
   expect(await oracle.read()).toMatchObject({ mark: null, status: "expired", feed: { usdMicros: 124_579n } });
-  await expect(oracle.outageProof()).rejects.toThrow(/not yet/);
-  tip.time++; tip.slot++;
-  expect((await oracle.outageProof()).range.from).toBe(Number(now + 128_000n));
   fetchAddressUTxOs.mockResolvedValue([]);
   expect(await oracle.read()).toMatchObject({ status: "missing", mark: null, feed: null });
-  await expect(oracle.outageProof()).rejects.toThrow(/missing/);
 });
 
 it("requires six-decimal precision and a plain reference output for every directly consumable report", async () => {

@@ -4,19 +4,17 @@ import { fileURLToPath } from "node:url";
 import { parse } from "dotenv";
 import { defineConfig, type Connect } from "vite";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
-import { dweltHistoryCache } from "../src/chart-history.js";
 import { resolveDevnetNetwork } from "../src/ledger.js";
+import { parseLendingDeployment, type LendingDeployment } from "../src/lending.js";
 import { nativeChartCache } from "../src/native-chart.js";
 import { nativeHistoryIdentity, nativeHistoryProvider } from "../src/native-history.js";
-import { createProvider, loadActiveDeployment, loadDeployment, publicProvider } from "../src/node.js";
+import { createProvider, loadDeployment, publicProvider } from "../src/node.js";
 import { DweltOracle, isDirectMarket, type NativeFeedDeployment } from "../src/oracle.js";
 
 const root = new URL("./", import.meta.url);
 const chainPrefix = "/api/demo/chain/";
-const historyPath = "/api/demo/dwelt-history";
 const nativeHistoryPath = "/api/demo/native-history";
-const deploymentFolder = fileURLToPath(new URL("../", root));
-let chartHistory: { identity: string; read: ReturnType<typeof dweltHistoryCache> } | undefined;
+const lendingConfigPath = "/api/demo/lending-config";
 let nativeChartHistory: { identity: string; ready: Promise<ReturnType<typeof nativeChartCache>> } | undefined;
 
 function readFile(path: string): string {
@@ -56,6 +54,32 @@ function nativeDeployment(network: string): NativeFeedDeployment | null {
   return null;
 }
 
+function lendingDeployment(network: string, feed: NativeFeedDeployment | null): LendingDeployment | null {
+  if (!feed) return null;
+  for (const path of ["../lending-pool.json", "../../deployments/preprod-lending.json"]) {
+    const file = readFile(path);
+    if (!file) continue;
+    const deployment = parseLendingDeployment(JSON.parse(file));
+    if (deployment.network !== network) continue;
+    const pinned = deployment.feed;
+    if (pinned.feedName !== feed.feedName || pinned.registrationSeed?.txHash !== feed.registrationSeed?.txHash ||
+        pinned.registrationSeed?.outputIndex !== feed.registrationSeed?.outputIndex ||
+        pinned.settings.seedUtxo.txHash !== feed.settings.seedUtxo.txHash ||
+        pinned.settings.seedUtxo.outputIndex !== feed.settings.seedUtxo.outputIndex ||
+        pinned.settings.authKeyHash !== feed.settings.authKeyHash || pinned.settings.applyDelay !== feed.settings.applyDelay ||
+        pinned.source.poolScriptHash !== feed.source.poolScriptHash || pinned.source.authPolicy !== feed.source.authPolicy ||
+        pinned.source.authName !== feed.source.authName || pinned.source.lpName !== feed.source.lpName ||
+        pinned.source.base.policyId !== feed.source.base.policyId || pinned.source.base.tokenName !== feed.source.base.tokenName ||
+        pinned.source.quote.policyId !== feed.source.quote.policyId || pinned.source.quote.tokenName !== feed.source.quote.tokenName ||
+        pinned.baseDecimals !== feed.baseDecimals || pinned.quoteDecimals !== feed.quoteDecimals ||
+        pinned.windowMs !== feed.windowMs || pinned.maxStalenessMs !== feed.maxStalenessMs || pinned.warmup !== feed.warmup) {
+      throw new Error("The lending pool is pinned to a different native feed.");
+    }
+    return deployment;
+  }
+  return null;
+}
+
 async function requestBody(req: IncomingMessage) {
   const buffers: Buffer[] = [];
   let length = 0;
@@ -73,11 +97,20 @@ const chainWrite = /^(?:tx\/submit|utils\/txs\/evaluate(?:\/utxos)?)$/;
 
 const demoApi: Connect.NextHandleFunction = (req, res, next) => {
   const path = new URL(req.url ?? "/", "http://localhost");
-  if (path.pathname !== "/api/feeds" && path.pathname !== "/api/demo/config" && path.pathname !== historyPath &&
-      path.pathname !== nativeHistoryPath && !path.pathname.startsWith(chainPrefix)) return next();
+  if (path.pathname !== "/api/feeds" &&
+      path.pathname !== nativeHistoryPath && path.pathname !== lendingConfigPath && !path.pathname.startsWith(chainPrefix)) return next();
 
   void (async () => {
     const active = connection();
+    if (path.pathname === lendingConfigPath) {
+      if (req.method !== "GET") {
+        res.setHeader("Allow", "GET");
+        return json(res, 405, { message: "Use GET for lending configuration." });
+      }
+      const feed = nativeDeployment(active.network);
+      return json(res, 200, { network: active.network, kind: active.kind, connected: Boolean(active.url),
+        feed, deployment: lendingDeployment(active.network, feed) });
+    }
     if (path.pathname === "/api/feeds") {
       if (req.method !== "GET") {
         res.setHeader("Allow", "GET");
@@ -129,45 +162,6 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
         if (nativeChartHistory === entry) nativeChartHistory = undefined;
         return json(res, 503, { message: "The active native feed history could not be initialized." });
       }
-    }
-    if (path.pathname === historyPath) {
-      if (req.method !== "GET") {
-        res.setHeader("Allow", "GET");
-        return json(res, 405, { message: "Use GET for Dwelt history." });
-      }
-      if (path.search) return json(res, 400, { message: "Dwelt history uses the active market." });
-      const deployment = loadActiveDeployment(active.network, deploymentFolder);
-      if (!active.url || !deployment || !isDirectMarket(deployment)) {
-        return json(res, 503, { message: "The active ADA/USD Dwelt history is unavailable." });
-      }
-      const identity = JSON.stringify([active, deployment.feed]);
-      if (chartHistory?.identity !== identity) {
-        const config = { kind: active.kind, url: active.url, projectId: active.key };
-        const read = dweltHistoryCache(async () => {
-          const provider = createProvider(config);
-          const transport = Object.getOwnPropertyDescriptor(provider, "_axiosInstance")?.value;
-          if (transport?.defaults) transport.defaults.timeout = 8_000;
-          const network = active.network === "devnet" ? await resolveDevnetNetwork(provider) : active.network;
-          return { provider, network, deployment };
-        }, active.network);
-        chartHistory = { identity, read };
-      }
-      try {
-        return json(res, 200, await chartHistory.read());
-      } catch {
-        return json(res, 503, { message: "The active ADA/USD Dwelt history could not be verified." });
-      }
-    }
-    if (path.pathname === "/api/demo/config" && req.method === "GET") {
-      const selected = path.searchParams.get("market") === "pool"
-        ? loadDeployment(fileURLToPath(new URL("../deployment.json", root)))
-        : path.searchParams.get("market") === "direct"
-          ? loadActiveDeployment(active.network, deploymentFolder)
-          : nativeDeployment(active.network);
-      return json(res, 200, {
-        network: active.network, kind: active.kind, connected: Boolean(active.url),
-        deployment: selected,
-      });
     }
     if (!active.url) return json(res, 503, { message: "Configure a Cardano provider for the demo." });
 

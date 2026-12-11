@@ -73,7 +73,7 @@ A local throwaway chain for development and integration tests. Its `dev` is a **
 
 ## Dwelt validators and Settings
 
-The direct ADA/USD market uses `spot_feed` for signed price reports and `spot_perp` for deposits, positions and settlement. The pool-derived market uses `tracked` for pool history and `dollar` to combine it with the pinned stablecoin/USD report. The `publisher` validator authenticates Dwelt's stablecoin dollar reference, and `pool` and `fx` supply fixture prices. Existing token/ADA deployments use `feed` and `perp`. See [the Dwelt protocol spec](dwelt.md) for the transaction rules.
+The `native` validator in `feed.ak` maintains permissionless pool observations. The `lending` validator supplies shared ADA liquidity, lender share receipts and native-token collateral loans for `/demo`. It pins the exact native feed identity. The signed `spot_feed`, `publisher` and `market_feed` validators use separate publisher trust models. `pool` and `fx` supply controlled fixture prices. See [the Dwelt protocol spec](dwelt.md) and [lending rules](spec/lending.md) for transaction invariants.
 
 The feed reads its parameters and pause flag from a Settings reference input. The precompiled Settings validator ships with `@contracts-library/meshjs`. Keep that package and `input-output-hk/contracts-library-aiken` pinned and update them together. Both are pre-release and unaudited. The deployment CLI initializes Settings. To change the pause flag, run `just -f off-chain/Justfile cli pause` or `unpause` through the same recipe, then run `just -f off-chain/Justfile cli apply-settings` after the delay.
 

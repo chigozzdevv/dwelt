@@ -2,9 +2,7 @@ import { mConStr0, mConStr2, serializeData, type Data, type UTxO } from "@meshsd
 import { expect, it, vi } from "vitest";
 
 import { decodeFxReport, fxReportData, fxReportStatus, verifyStableDecimals } from "./fx.js";
-import { settlePosition, type Side } from "./market.js";
-import { PRICE_SCALE } from "./pool.js";
-import { isLiquidatable, liquidationPrice, stablePriceToUsd } from "./pricing.js";
+import { stablePriceToUsd } from "./pricing.js";
 
 const report = { stableUsdMicros: 995_000n, observedAtMs: 1_000n, expiresAtMs: 2_000n };
 
@@ -26,30 +24,6 @@ it("distinguishes expired point quotes from half-open transaction ranges", () =>
 
 it("uses the stable/USD quote instead of assuming parity", () => {
   expect(stablePriceToUsd(600_000_000_000n, 980_000n)).toBe(588_000_000_000n);
-});
-
-const position = { size: 100_000_000n, margin: 20_000_000n, reserve: 100_000_000n, entryPrice: PRICE_SCALE };
-
-it("settles signed USD-linear P&L in ADA, rounding toward zero", () => {
-  const exitPrice = 1_200_000_000_000n;
-  expect(settlePosition({ ...position, side: "long" }, exitPrice, "usd"))
-    .toEqual({ pnl: 16_666_666n, trader: 36_666_666n, lp: 83_333_334n });
-  expect(settlePosition({ ...position, side: "short" }, exitPrice, "usd"))
-    .toEqual({ pnl: -16_666_666n, trader: 3_333_334n, lp: 116_666_666n });
-  expect(settlePosition({ ...position, side: "long" }, PRICE_SCALE / 2n, "usd").pnl).toBe(-position.margin);
-  expect(settlePosition({ ...position, side: "short" }, PRICE_SCALE / 3n, "usd").pnl).toBe(position.reserve);
-});
-
-it.each(["long", "short"] as const)("matches the exact maintenance trigger on a %s", (side: Side) => {
-  const directional = { ...position, side };
-  const boundary = liquidationPrice(directional, 500)!;
-  expect(isLiquidatable(directional, boundary, 500)).toBe(true);
-  expect(isLiquidatable(directional, boundary + (side === "long" ? 1n : -1n), 500)).toBe(false);
-  expect(isLiquidatable(directional, PRICE_SCALE, 500)).toBe(false);
-});
-
-it("has no positive short liquidation price when equity remains above maintenance", () => {
-  expect(liquidationPrice({ ...position, side: "short", margin: 200_000_000n }, 500)).toBeNull();
 });
 
 const policyId = "11".repeat(28);

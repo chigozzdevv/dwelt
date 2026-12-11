@@ -1,7 +1,6 @@
 import { expect, it } from "vitest";
 
 import { applySample, initialFeed, readNativePrice, readTwap } from "./oracle.js";
-import { settlePosition, type Side } from "./market.js";
 import { ADA, PRICE_SCALE } from "./pool.js";
 import { anchorOk, costToMove } from "./pricing.js";
 import { FIXTURE_PARAMS } from "./settings.js";
@@ -67,13 +66,4 @@ it("checks the anchor boundary and floors the conservative cost in quote atomic 
   expect(costToMove(depth, 500)).toBe(296_875_000n);
   expect(costToMove(depth, 1_000)).toBe(1_125_000_000n);
   expect(() => costToMove(depth, 10_001)).toThrow(RangeError);
-});
-
-it.each([
-  ["long", 2n * PRICE_SCALE, 3n, 5n, 0n],
-  ["short", 2n * PRICE_SCALE, -2n, 0n, 5n],
-  ["long", PRICE_SCALE - 1n, 0n, 2n, 3n],
-] as const)("settles a %s with bounded P&L", (side: Side, price, pnl, trader, lp) => {
-  expect(settlePosition({ side, size: 10n, margin: 2n, reserve: 3n, entryPrice: PRICE_SCALE }, price))
-    .toEqual({ pnl, trader, lp });
 });

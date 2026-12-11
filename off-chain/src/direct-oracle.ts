@@ -2,10 +2,10 @@ import { networkConfig, slotToBeginUnixTime, type UTxO } from "@meshsdk/core";
 
 import { asInt, decodeData, fieldsOf } from "./data.js";
 import { decodeFxReport, findFxOracle, fxReportStatus, fxScriptHash, type FxReading, type FxStatus } from "./fx.js";
-import { chainTime, hasAsset, lovelace, outRef, validityAtTip, type MarketInput, type Validity } from "./ledger.js";
+import { chainTime, hasAsset, lovelace, outRef, validityAtTip, type MarketInput } from "./ledger.js";
 import type { DirectMarketDeployment, PoolComparison } from "./oracle.js";
 import { ADA, PRICE_SCALE, readPool, sameAsset, samplePoolReserves } from "./pool.js";
-import { USD_MICROS, validateUsdRisk } from "./pricing.js";
+import { USD_MICROS } from "./pricing.js";
 import { readAdaPublisherEvidence } from "./usd-publisher.js";
 
 export type DirectReport = {
@@ -71,9 +71,8 @@ export class DirectOracle {
       (deployment.network !== undefined && deployment.network !== name) ||
       !feed.stableAsset || !sameAsset(feed.stableAsset, ADA) || feed.tokenName !== "4144" ||
       fxScriptHash(feed, network) !== feed.policyId) {
-      throw new Error("The direct ADA/USD market requires its AD singleton at the publisher's script address on this network.");
+      throw new Error("The direct ADA/USD feed requires its AD singleton at the publisher's script address on this network.");
     }
-    validateUsdRisk(deployment.usd, feed.maxAgeMs);
     this.policyId = feed.policyId;
     this.address = feed.address;
   }
@@ -248,13 +247,5 @@ export class DirectOracle {
   async priceProof() {
     const { current, range, price } = await this.resolveTrade();
     return { kind: "direct" as const, price, scale: PRICE_SCALE, range, feed: this.describe(current) };
-  }
-
-  async outageProof(): Promise<{ utxo: UTxO; range: Validity }> {
-    const [current, range] = await Promise.all([this.current(), validityAtTip(this.input, 90_000)]);
-    if (BigInt(range.from) < this.expiry(current) + BigInt(this.input.deployment.usd.outageMs)) {
-      throw new Error("The ADA/USD report does not yet prove an outage of the configured duration.");
-    }
-    return { utxo: current.utxo, range };
   }
 }

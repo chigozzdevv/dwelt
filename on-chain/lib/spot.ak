@@ -1,70 +1,16 @@
 use aiken/builtin
 use aiken/collection/list
-use aiken/crypto.{ScriptHash}
-use aiken/math.{min}
 use cardano/address.{from_script}
-use cardano/assets.{AssetName, PolicyId, has_nft_strict, lovelace_of}
+use cardano/assets.{PolicyId, has_nft_strict, lovelace_of}
 use cardano/transaction.{InlineDatum, Output, Transaction}
 use history.{bounds}
 
 pub const marker = "AD"
 
-pub const micros = 1_000_000
-
-pub type SpotMarket {
-  feed_script_hash: ScriptHash,
-  feed_policy: PolicyId,
-  feed_name: AssetName,
-  max_staleness_ms: Int,
-  max_leverage: Int,
-  maintenance_bps: Int,
-  outage_ms: Int,
-}
-
 pub type SpotReport {
   micro_usd: Int,
   observed_at: Int,
   expires_at: Int,
-}
-
-pub fn valid_outage_delay(market: SpotMarket) -> Bool {
-  market.max_staleness_ms > 0 && market.outage_ms > market.max_staleness_ms
-}
-
-pub fn mark(tx: Transaction, market: SpotMarket) -> Int {
-  let (lower, upper) = bounds(tx.validity_range)
-  expect Some(report) = find_report(tx, market)
-  expect valid_outage_delay(market)
-  expect
-    report.observed_at <= lower && upper <= effective_expiry(report, market)
-  report.micro_usd * micros
-}
-
-pub fn confirmed_outage(tx: Transaction, market: SpotMarket) -> Bool {
-  let (lower, _) = bounds(tx.validity_range)
-  expect valid_outage_delay(market)
-  expect Some(report) = find_report(tx, market)
-  effective_expiry(report, market) + market.outage_ms <= lower
-}
-
-fn effective_expiry(report: SpotReport, market: SpotMarket) -> Int {
-  min(report.expires_at, report.observed_at + market.max_staleness_ms)
-}
-
-fn find_report(tx: Transaction, market: SpotMarket) -> Option<SpotReport> {
-  // The combined minting/spending validator publishes AD under its own hash.
-  expect
-    market.feed_script_hash == market.feed_policy && market.feed_name == marker
-  when
-    list.filter(
-      tx.reference_inputs,
-      fn(input) { is_report_output(input.output, market.feed_policy) },
-    )
-  is {
-    [] -> None
-    [input] -> Some(read_report(input.output))
-    _ -> fail
-  }
 }
 
 pub fn is_report_output(out: Output, policy: PolicyId) -> Bool {

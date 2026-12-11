@@ -1,109 +1,35 @@
-import { BlockfrostProvider, BrowserWallet, deserializeAddress, YaciProvider, type BuiltTx } from "@meshsdk/core";
-import { DweltMarket, PRICE_SCALE, fxReportStatus, resolveDevnetNetwork, settlePosition, type MarketDeployment, type Position, type PriceReading } from "../src/index.js";
+import { BrowserWallet, deserializeAddress } from "@meshsdk/core";
+import { PRICE_SCALE } from "../src/index.js";
 
 export type DemoNetwork = "preprod" | "preview" | "devnet";
 
-export interface DemoConfig {
-  network: DemoNetwork;
-  kind: "blockfrost" | "yaci";
-  connected: boolean;
-  deployment: MarketDeployment | null;
-}
+type WalletAddresses = Pick<BrowserWallet, "getChangeAddress" | "getUsedAddresses" | "getUnusedAddresses">;
 
-export type RunAction = (action: (market: DweltMarket) => Promise<BuiltTx>, label: string) => void;
-export type MarketView = ReturnType<typeof marketView>;
-
-export function marketView(deployment?: MarketDeployment | null) {
-  const usd = deployment?.usd;
-  const direct = deployment?.kind === "direct";
-  const native = !direct && deployment?.feedVersion === "native";
-  const pool = direct ? undefined : deployment;
-  const base = usd ? "ADA" : deployment?.baseSymbol ?? "";
-  const quote = usd ? "USD" : "ADA";
-  return { base, quote, usd, direct, native, pair: base ? `${base}/${quote}` : "Market unavailable",
-    decimals: usd ? 6 : deployment?.baseDecimals ?? 6,
-    windowMs: pool?.windowMs ?? 60_000, maxStalenessMs: pool?.maxStalenessMs ?? 0,
-    fxMaxAgeMs: pool?.usd?.fx.maxAgeMs ?? 0 };
-}
-
-export function readingAt(view: MarketView, reading: PriceReading | null, now: number): PriceReading | null {
-  if (!reading) return null;
-  const time = BigInt(now);
-  if (reading.kind === "direct") {
-    if (reading.status !== "live" || !reading.feed || time < reading.feed.expiresAtMs) return reading;
-    return { ...reading, mark: null, status: time >= reading.feed.reportedExpiresAtMs ? "expired" : "stale" };
+export async function walletAccount(wallet: WalletAddresses) {
+  const [address, used, unused] = await Promise.all([
+    wallet.getChangeAddress(), wallet.getUsedAddresses(), wallet.getUnusedAddresses(),
+  ]);
+  const paymentKey = deserializeAddress(address).pubKeyHash;
+  if (!paymentKey) throw new Error("This wallet does not expose a payment key address.");
+  const keys = new Set([paymentKey]);
+  for (const candidate of new Set([...used, ...unused])) {
+    const key = deserializeAddress(candidate).pubKeyHash;
+    if (key) keys.add(key);
   }
-  const maxAge = BigInt(view.maxStalenessMs);
-  const poolExpired = time - reading.lastObservationMs > maxAge ||
-    (reading.changedAfter != null && reading.changedAfter > 0n && time - reading.changedAfter > maxAge);
-  const status = reading.status === "live" && poolExpired ? "stale" : reading.status;
-  let usd = reading.usd;
-  if (view.usd && usd?.status === "live" && usd.stableUsdMicros != null && usd.observedAtMs != null && usd.expiresAtMs != null) {
-    const fx = fxReportStatus({ stableUsdMicros: usd.stableUsdMicros, observedAtMs: usd.observedAtMs, expiresAtMs: usd.expiresAtMs }, view.fxMaxAgeMs, time);
-    if (fx !== "live") usd = { ...usd, status: fx, twap: null, confirmed: null, spot: null };
-  }
-  return status === reading.status && usd === reading.usd ? reading : { ...reading, status, usd };
+  return { address, paymentKey, paymentKeys: [...keys] };
 }
 
-export function activeMark(view: MarketView, reading: PriceReading | null) {
-  if (reading?.kind === "direct") return reading.status === "live" ? reading.mark : null;
-  if (!view.usd) return reading?.status === "live" ? reading.twap : null;
-  return reading?.status === "live" && reading.usd?.status === "live" ? reading.usd.twap : null;
-}
-
-export function isLive(view: MarketView, reading: PriceReading | null) {
-  return reading?.status === "live" && activeMark(view, reading) !== null;
-}
-
-export function outageDeadline(view: MarketView, reading: PriceReading | null) {
-  if (!view.usd || !reading) return null;
-  if (reading.kind === "direct") return reading.feed ? reading.feed.expiresAtMs + BigInt(view.usd.outageMs) : null;
-  let earliest = reading.lastObservationUpperMs;
-  if (reading.changedAfter && reading.changedAfter < earliest) earliest = reading.changedAfter;
-  const fxExpiry = reading.usd?.expiresAtMs;
-  if (fxExpiry != null && fxExpiry < earliest) earliest = fxExpiry;
-  return earliest + BigInt(view.usd.outageMs);
-}
-
-export function timestamp(ms: bigint | null | undefined) {
-  if (ms == null) return "—";
-  return new Date(Number(ms)).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric",
-    hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
-}
-
-export async function connectMarket(config: DemoConfig, wallet?: BrowserWallet) {
-  if (!config.connected) throw new Error("Configure a Cardano provider in .env.local.");
-  if (!config.deployment) throw new Error("Deploy the demo market to load live prices and positions.");
-
-  const url = new URL("/api/demo/chain/", window.location.origin).href;
-  const provider = config.kind === "yaci" ? new YaciProvider(url) : new BlockfrostProvider(url);
-  const network = config.network === "devnet" ? await resolveDevnetNetwork(provider) : config.network;
-  const market = new DweltMarket({ provider, network, wallet, deployment: config.deployment });
-  return { market, provider, network: config.network };
-}
-
-export async function getConfig(): Promise<DemoConfig> {
-  const selected = new URLSearchParams(window.location.search).get("market");
-  const suffix = selected === "pool" || selected === "direct" ? `?market=${selected}` : "";
-  const response = await fetch(`/api/demo/config${suffix}`, { cache: "no-store" });
-  if (!response.ok) {
-    const body = await response.json().catch(() => undefined);
-    throw new Error(body?.message ?? "Could not read the demo configuration.");
-  }
-  return response.json();
+export function sameWalletAccount(connected: readonly string[], current: readonly string[]) {
+  return connected.some(key => current.includes(key));
 }
 
 export async function enableWallet(name: string) {
   const wallet = await BrowserWallet.enable(name);
   if (await wallet.getNetworkId() !== 0) throw new Error("Switch your wallet to the demo testnet.");
-  const address = await wallet.getChangeAddress();
-  const paymentKey = deserializeAddress(address).pubKeyHash;
-  if (!paymentKey) throw new Error("This wallet does not expose a payment key address.");
-  return { wallet, address, paymentKey };
+  return { wallet, ...await walletAccount(wallet) };
 }
 
 export type Session = Awaited<ReturnType<typeof enableWallet>>;
-export type MarketConnection = Awaited<ReturnType<typeof connectMarket>>;
 export const wallets = () => BrowserWallet.getInstalledWallets();
 
 export const ada = (value: string) => amount(value, 6);
@@ -133,27 +59,6 @@ export function formatPrice(price: number) {
 
 export function markText(raw: bigint | null | undefined, decimals: number, quoteDecimals = 6) {
   return raw === null || raw === undefined ? "—" : formatPrice(displayPrice(raw, decimals, quoteDecimals));
-}
-
-export function leverageText(size: bigint | null, entryPrice: bigint | null, margin: bigint | null) {
-  if (!size || !entryPrice || !margin) return "—";
-  const exposure = size * entryPrice * 100n;
-  const collateral = margin * PRICE_SCALE;
-  if (exposure < collateral) return "<0.01×";
-  const hundredths = (exposure + collateral / 2n) / collateral;
-  return `${units(hundredths, 2)}×`;
-}
-
-export function payoutLimits(position: Pick<Position, "side" | "size" | "margin" | "reserve" | "entryPrice">, usd: boolean) {
-  // At this upper mark, integer P&L has reached its limit for either direction.
-  const upper = usd ? position.size * position.entryPrice + 1n : position.entryPrice + (position.reserve + position.margin) * PRICE_SCALE;
-  const lowPnl = settlePosition(position, 1n, usd ? "usd" : undefined).pnl;
-  const highPnl = settlePosition(position, upper, usd ? "usd" : undefined).pnl;
-  return position.side === "long" ? { profit: highPnl, loss: -lowPnl } : { profit: lowPnl, loss: -highPnl };
-}
-
-export function share(id: { txHash: string; outputIndex: number }) {
-  return `${id.txHash}#${id.outputIndex}`;
 }
 
 export function shorten(value: string) {

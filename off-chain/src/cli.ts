@@ -5,24 +5,20 @@ import type { BuiltTx, NetworkInput, UTxO } from "@meshsdk/core";
 import { clearAdaDelivery, recordAdaDelivery, restoreAdaDelivery, type DeliveryReference } from "./ada-delivery.js";
 import { hasBundledBlueprint } from "./blueprint.js";
 import { chainTime, type MarketInput, outRef } from "./ledger.js";
-import { DweltMarket, type Side } from "./market.js";
-import { changePoolSettings, runNativeCommand } from "./native-cli.js";
+import { type LendingCommand, lendingCommands, runLendingCommand } from "./lending-cli.js";
+import { runNativeCommand } from "./native-cli.js";
 import {
-  ADA_MARKET_FILE, connectMarket, createProvider, createWalletFromEnv, DEPLOYMENT_FILE, loadActiveDeployment, loadDeployment, loadEnv,
-  providerError, resolveNetwork, saveDeployment, submitConfirmed, topupOnDevnet, waitUntil,
+  createProvider, createWalletFromEnv, loadEnv, providerError, resolveNetwork, submitConfirmed, topupOnDevnet, waitUntil,
 } from "./node.js";
-import { type DirectMarketDeployment, DweltOracle, type FeedConfig, fixtureMarketConfig, isDirectMarket,
-  type MarketConfig, type PoolMarketDeployment, registerFeed } from "./oracle.js";
 import { ADA, bootstrapFixture, invertPoolSource, poolSample, readPool, sameAsset, setFixtureReserves } from "./pool.js";
 import { buildMarketPublication, createMarketPublisher, findMarketPublisher, marketPublisherOracle, marketQuoteAdvances,
   PREPROD_ADA_ORACLE, readMarketPublisherEvidence, readMarketQuote, type MarketQuote } from "./pool-publisher.js";
 import { bootstrapFixtureFx, findFxOracle, type FxOracle, type FxReading, type FxReport, fxReportStatus,
   updateFixtureFx, validateFxOracle, verifyStableDecimals } from "./fx.js";
 import { inspectPreprod } from "./preprod.js";
-import { DEFAULT_PARAMS, FIXTURE_PARAMS, launchSettings, readSettings } from "./settings.js";
 import { adaPublisherOracle, buildAdaPublication, buildMajorUsdPublication, buildUsdPublication, createAdaPublisher,
   createMajorUsdPublisher, createPublisher, majorUsdPublisherOracle, readAdaPublisherEvidence, publisherOracle,
-  readMajorUsdPublisherEvidence, readPublisherEvidence, USD_REFERENCE_ASSET, type AdaPublisher } from "./usd-publisher.js";
+  readMajorUsdPublisherEvidence, readPublisherEvidence, USD_REFERENCE_ASSET } from "./usd-publisher.js";
 import { readLiveAdaQuote, readLiveMajorUsdQuote, readLiveUsdQuote, type MajorUsdPair } from "./usd-source.js";
 import { publisherExchangeFetch } from "./venue-fetch.js";
 
@@ -276,129 +272,13 @@ async function runPublisher<
   }
 }
 
-async function deployAda() {
-  if (loadDeployment(ADA_MARKET_FILE)) throw new Error(`${ADA_MARKET_FILE} already exists. Keep its identity if the market has funds.`);
-  if (!existsSync(ADA_PUBLISHER_FILE)) throw new Error("Run ada-init to publish the first ADA/USD report.");
-  const env = environment(false);
-  const provider = createProvider(env.provider);
-  const network = await resolveNetwork(env, provider);
-  const publisher = JSON.parse(readFileSync(ADA_PUBLISHER_FILE, "utf8")) as AdaPublisher;
-  const feed = adaPublisherOracle(publisher, network);
-  const market: DirectMarketDeployment = {
-    kind: "direct", network: publisher.network, baseSymbol: "ADA", baseDecimals: 6, feed,
-    usd: { maxLeverage: 10, maintenanceBps: 500, outageMs: 900_000 },
-  };
-  const contract = new DweltMarket({ provider, network, deployment: market });
-  await contract.oracle.tradingPrice();
-  saveDeployment(market, ADA_MARKET_FILE);
-  show({ network: publisher.network, market: contract.address, feed, deployment: ADA_MARKET_FILE });
-}
-
-type SourceConfig = Omit<FeedConfig, "settings"> & MarketConfig & {
-  baseSymbol: string;
-  baseDecimals: number;
-  applyDelay?: number;
-  usd?: PoolMarketDeployment["usd"];
-};
-
-async function deploy(mode: "fixture" | "dex", sourcePath?: string) {
-  if (mode === "fixture" && sourcePath) throw new Error("Usage: deploy-fixture");
-  if (loadDeployment()) throw new Error(`${DEPLOYMENT_FILE} already exists. Keep a copy before deploying another market.`);
-  const env = environment();
-  if (mode === "fixture" && (env.provider.kind !== "yaci" || !env.provider.adminUrl)) {
-    throw new Error("Fixture deployment needs a running local devnet with a faucet.");
-  }
-  if (mode === "dex" && !sourcePath) throw new Error("Usage: deploy <path-to-source-config.json>");
-  const manifest: SourceConfig | undefined = sourcePath
-    ? JSON.parse(readFileSync(sourcePath, "utf8")) as SourceConfig
-    : undefined;
-  if (manifest && (!manifest.poolAddress || !manifest.source || !manifest.baseSymbol ||
-    !Number.isSafeInteger(manifest.baseDecimals) || manifest.baseDecimals < 0 || manifest.baseDecimals > 30 ||
-    ![manifest.windowMs, manifest.maxStalenessMs, manifest.warmup].every((n) => Number.isSafeInteger(n) && n > 0) ||
-    manifest.warmup > 36)) {
-    throw new Error("The market needs a pool identity, base asset, price window and freshness limits.");
-  }
-  if (manifest?.usd) {
-    const { usd, source } = manifest;
-    if (!sameAsset(source.base, ADA) || !source.quote.policyId || manifest.baseDecimals !== 6 ||
-      manifest.baseSymbol !== "ADA" || usd.fixtureFx || !usd.fx?.stableAsset || !sameAsset(usd.fx.stableAsset, source.quote) ||
-      ![usd.maxLeverage, usd.maintenanceBps, usd.outageMs, usd.fx.maxAgeMs].every(n => Number.isSafeInteger(n) && n > 0) ||
-      usd.maintenanceBps * usd.maxLeverage >= 10_000 ||
-      usd.outageMs <= Math.max(manifest.maxStalenessMs, usd.fx.maxAgeMs)) {
-      throw new Error("Invalid ADA/USD source identity, risk limits or recovery interval.");
-    }
-  } else if (manifest && !sameAsset(manifest.source.quote, ADA)) {
-    throw new Error("A legacy market requires ADA as its quote asset.");
-  }
-  const { wallet, provider } = await createWalletFromEnv(env);
-  if (mode === "fixture") {
-    const address = await wallet.getChangeAddress();
-    await topupOnDevnet(provider, address, "10");
-    await topupOnDevnet(provider, address, "10000");
-    await topupOnDevnet(provider, address, "10000");
-  }
-  const network = await resolveNetwork(env, provider);
-  const input = { wallet, provider, network };
-  if (manifest) {
-    const pool = await readPool(provider, manifest.poolAddress, manifest.source);
-    if (poolSample(pool, manifest.source).depth < BigInt(DEFAULT_PARAMS.minDepth)) {
-      throw new Error("The selected pool falls below the public feed's minimum depth.");
-    }
-    if (manifest.usd) {
-      const { fx } = manifest.usd;
-      const [{ report }] = await Promise.all([
-        validateFxOracle(input, fx, manifest.source.quote),
-        verifyStableDecimals(provider, manifest.source.quote),
-      ]);
-      const time = BigInt(await chainTime(provider));
-      const status = fxReportStatus(report, fx.maxAgeMs, time, time + BigInt(DEFAULT_PARAMS.maxWidthMs));
-      if (status !== "live") throw new Error(`The stable/USD source is ${status}. Deployment requires a fresh observation.`);
-    }
-  }
-  const { built, deployment: settings } = await launchSettings({
-    ...input, params: mode === "fixture" ? FIXTURE_PARAMS : DEFAULT_PARAMS,
-    applyDelay: mode === "fixture" ? 0 : manifest?.applyDelay ?? 3_600_000,
-  });
-  console.log(`Settings transaction ${built.txHash}`);
-  await submitConfirmed(provider, built, "settings");
-
-  const fixture = mode === "fixture" ? await bootstrapFixture(input, 500_000_000n, 1_000_000_000n) : undefined;
-  if (fixture) {
-    console.log(`Fixture pool transaction ${fixture.built.txHash}`);
-    await submitConfirmed(provider, fixture.built, "pool");
-  }
-  const source = fixture ? invertPoolSource(fixture.source) : manifest!.source;
-  const poolAddress = fixture?.poolAddress ?? manifest!.poolAddress;
-  let usd = manifest?.usd;
-  if (fixture) {
-    const fx = await bootstrapFixtureFx(input, { stableAsset: source.quote, priceMicros: 980_000n });
-    await submitConfirmed(provider, fx.built, "fx");
-    usd = { fx: { ...fx.oracle, maxAgeMs: 120_000 }, stableSymbol: "tDWLT", fixtureFx: fx.fixture,
-      maxLeverage: 10, maintenanceBps: 500, outageMs: 900_000 };
-  }
-  const { built: registration, feedName } = await registerFeed(input, { settings, source, poolAddress, tracked: !!usd });
-  const market: PoolMarketDeployment = {
-    settings, source, poolAddress, feedName,
-    ...fixtureMarketConfig(),
-    ...(manifest && { windowMs: manifest.windowMs, maxStalenessMs: manifest.maxStalenessMs, warmup: manifest.warmup }),
-    baseSymbol: manifest?.baseSymbol ?? "ADA", baseDecimals: manifest?.baseDecimals ?? 6,
-    ...(usd && { usd }),
-    ...(fixture && { fixture: fixture.fixture }),
-  };
-  await submitConfirmed(provider, registration, "feed");
-  saveDeployment(market);
-  console.log(`Feed registration ${registration.txHash}. Saved ${DEPLOYMENT_FILE}.`);
-}
-
-function quantity(value: string | undefined, label: string): bigint {
-  if (!value || !/^\d+$/.test(value) || BigInt(value) <= 0n) throw new Error(`${label} must be a positive whole number.`);
-  return BigInt(value);
-}
-
 async function main() {
-  const [entry = "status", ...tail] = process.argv.slice(2);
-  const explicitPool = entry === "pool";
-  const [command = "status", ...args] = explicitPool ? tail : [entry, ...tail];
+  const [command = "status", ...args] = process.argv.slice(2);
+  const lending = lendingCommands.find((item: LendingCommand) => item === command);
+  if (lending) {
+    await runLendingCommand(lending, args, environment(lending !== "lending-status"));
+    return;
+  }
   if (["feed-register", "feed-read", "feed-status", "feed-observe", "feed-keeper", "feed-swap",
     "feed-pause", "feed-unpause", "feed-apply-settings"].includes(command)) {
     await runNativeCommand(command, args, environment(command !== "feed-read" && command !== "feed-status"));
@@ -432,140 +312,19 @@ async function main() {
     else if (publisher[1] === "usdcx" || publisher[1] === "night") await runPublisher(publisher[1], action, poolMarketPublisher(publisher[1]));
     return;
   }
-  if (command === "deploy-ada") {
-    await deployAda();
-    return;
-  }
   if (command === "inspect-preprod") {
     const report = await inspectPreprod();
     show(report);
     if (!report.lookupsComplete) process.exitCode = 1;
     return;
   }
-  if (command === "deploy-fixture" || command === "deploy") {
-    await deploy(command === "deploy-fixture" ? "fixture" : "dex", args[0]);
+  if (command === "status") {
+    console.log(hasBundledBlueprint()
+      ? "Use lending-status for the shared ADA pool or feed-status for the native oracle."
+      : "No blueprint bundled. Run `just build-on-chain` first.");
     return;
   }
-  const readOnly = command === "price-proof" || command === "status" || command === "list";
-  if (command === "status" && !hasBundledBlueprint()) {
-    console.log("No blueprint bundled. Run `just build-on-chain` first.");
-    return;
-  }
-  if (command === "status" && !existsSync(DEPLOYMENT_FILE) && !existsSync(ADA_MARKET_FILE)) {
-    console.log("No market deployment saved. Run deploy-ada or deploy-fixture first.");
-    return;
-  }
-  const env = environment(!readOnly);
-  const networkName = env.provider.kind === "yaci" ? "devnet" : env.network;
-  const poolCommand = explicitPool || ["observe", "keeper", "fixture-keeper", "fixture-reserves", "fixture-fx",
-    "pause", "unpause", "apply-settings"].includes(command);
-  const config = poolCommand ? loadDeployment() : loadActiveDeployment(networkName);
-  if (!config) throw new Error("No market deployed on the selected network.");
-  if (readOnly) {
-    const provider = createProvider(env.provider);
-    const market = new DweltMarket({ provider, network: await resolveNetwork(env, provider), deployment: config });
-    if (command === "price-proof") show(await market.oracle.priceProof());
-    else if (command === "status") show({ market: market.address, feed: market.oracle.address, ...await market.readPrice() });
-    else show({ offers: await market.listOffers(), positions: await market.listPositions() });
-    return;
-  }
-  const context = await connectMarket(env, config);
-  const { market, provider } = context;
-  const pool = isDirectMarket(config) ? null : config;
-  const offer = async (id: string) => {
-    const result = (await market.listOffers()).find((value) => outRef(value.utxo) === id);
-    if (!result) throw new Error(`Open LP offer ${id} was not found.`);
-    return result;
-  };
-  const position = async (id: string) => {
-    const result = (await market.listPositions()).find((value) => outRef(value.utxo) === id);
-    if (!result) throw new Error(`Open position ${id} was not found.`);
-    return result;
-  };
-  switch (command) {
-    case "observe":
-      console.log(await submitConfirmed(provider, await market.observe(), "feed"));
-      return;
-    case "keeper":
-    case "fixture-keeper": {
-      if (!pool) throw new Error("The pool keeper needs a pool deployment.");
-      const oracle = new DweltOracle({ ...context, deployment: pool });
-      const simulate = command === "fixture-keeper";
-      if (simulate && (env.provider.kind !== "yaci" || !pool.fixture || !pool.usd?.fixtureFx)) {
-        throw new Error("The fixture keeper requires a local ADA/USD simulation.");
-      }
-      const stableReserves = [505n, 516n, 527n, 512n, 501n, 492n];
-      const maxValidityMs = simulate ? Math.floor(pool.windowMs / 2) : undefined;
-      let step = 0;
-      for (;;) {
-        try {
-          const [{ datum }, settings] = await Promise.all([
-            oracle.current(), readSettings(provider, oracle.settings),
-          ]);
-          if (settings.params.paused) {
-            await sleep(5_000);
-            continue;
-          }
-          if (simulate && pool.fixture && pool.usd?.fixtureFx) {
-            const stableReserve = stableReserves[step % stableReserves.length] * 1_000_000n;
-            await submitConfirmed(provider, await setFixtureReserves(context, pool.fixture, pool.source,
-              pool.poolAddress, 1_000_000_000n, stableReserve), "pool");
-            await submitConfirmed(provider, await updateFixtureFx(context, pool.usd.fixtureFx, 980_000n), "fx");
-            step++;
-          }
-          await waitUntil(provider, Number(datum.lastObservationUpperMs) + settings.params.minGapMs);
-          console.log(`Published ${await submitConfirmed(provider, await oracle.observe(maxValidityMs), "feed")}`);
-        } catch (error) {
-          console.error(providerError(error));
-          await sleep(5_000);
-        }
-      }
-    }
-    case "offer":
-      console.log(await submitConfirmed(provider, await market.createOffer(quantity(args[0], "Reserve")), "offer"));
-      return;
-    case "withdraw":
-      console.log(await submitConfirmed(provider, await market.withdrawOffer(await offer(args[0]))));
-      return;
-    case "open":
-      console.log(await submitConfirmed(provider, await market.openPosition(await offer(args[0]), {
-        side: args[1] as Side, size: quantity(args[2], "Size"), margin: quantity(args[3], "Margin"),
-      }), "position"));
-      return;
-    case "margin":
-      console.log(await submitConfirmed(provider, await market.addMargin(await position(args[0]), quantity(args[1], "Amount")), "position"));
-      return;
-    case "close":
-      console.log(await submitConfirmed(provider, await market.closePosition(await position(args[0]))));
-      return;
-    case "liquidate":
-      console.log(await submitConfirmed(provider, await market.liquidatePosition(await position(args[0]))));
-      return;
-    case "outage-refund":
-      console.log(await submitConfirmed(provider, await market.exitOnOutage(await position(args[0]))));
-      return;
-    case "fixture-fx":
-      if (env.provider.kind !== "yaci" || !pool?.usd?.fixtureFx) throw new Error("The fixture FX command needs a local USD market.");
-      console.log(await submitConfirmed(provider, await updateFixtureFx(
-        context, pool.usd.fixtureFx, quantity(args[0], "Microdollars per test quote token")), "fx"));
-      return;
-    case "fixture-reserves":
-      if (!pool?.fixture || env.provider.kind !== "yaci") throw new Error("Fixture reserves can only change on a local fixture market.");
-      console.log(await submitConfirmed(provider, await setFixtureReserves(
-        context, pool.fixture, pool.source, pool.poolAddress,
-        quantity(args[0], "Base reserve"), quantity(args[1], "Quote reserve"),
-      ), "pool"));
-      return;
-    case "pause":
-    case "unpause":
-    case "apply-settings": {
-      if (!pool) throw new Error("Settings apply to pool deployments.");
-      await changePoolSettings(context, pool.settings, command, env.provider.kind === "yaci");
-      return;
-    }
-    default:
-      throw new Error("Use feed-register | feed-{read,status,observe,keeper,swap,pause,unpause,apply-settings} | status | price-proof | {ada,usd,btc,eth,usdcx,night}-{quote,init,publish,keeper,status} | deploy-ada | inspect-preprod | deploy-fixture | deploy | observe | keeper | list | offer | withdraw | open | margin | close | liquidate | outage-refund | fixture-keeper | fixture-reserves | fixture-fx | pause | unpause | apply-settings.");
-  }
+  throw new Error("Use lending-{init,status,supply,withdraw,borrow,repay,top-up,withdraw-collateral,liquidate,keeper} | feed-{register,read,status,observe,keeper,swap,pause,unpause,apply-settings} | {ada,usd,btc,eth,usdcx,night}-{quote,init,publish,keeper,status} | inspect-preprod.");
 }
 
 main().catch((error: unknown) => {

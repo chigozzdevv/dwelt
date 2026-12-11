@@ -24,8 +24,7 @@ import type { DirectPriceReading } from "./direct-oracle.js";
 import { chainTime, hasAsset, lovelace, type MarketInput, outRef, type Validity, validityAtTip } from "./ledger.js";
 import { type AssetId, assetData, decodeAsset, type FixtureDeployment, poolSample, type PoolSource, poolSourceData,
   PRICE_SCALE, readPool, sameAsset, samplePoolReserves } from "./pool.js";
-import { anchorOk, costToMove, type MarketPricing, readUsdPrice, stablePriceToUsd, type UsdConfig, type UsdReading,
-  type UsdRisk } from "./pricing.js";
+import { anchorOk, costToMove, type MarketPricing, readUsdPrice, stablePriceToUsd, type UsdConfig, type UsdReading } from "./pricing.js";
 import { type DweltParams, readSettings, settingsRefFor, type SettingsDeployment } from "./settings.js";
 
 export type MarketConfig = { windowMs: number; maxStalenessMs: number; warmup: number };
@@ -62,7 +61,6 @@ export type DirectMarketDeployment = {
   baseSymbol: "ADA";
   baseDecimals: 6;
   feed: FxOracle;
-  usd: UsdRisk;
   comparison?: PoolComparison;
 };
 export type MarketDeployment = PoolMarketDeployment | DirectMarketDeployment;
@@ -419,7 +417,7 @@ export class DweltOracle {
     return nativeReading !== undefined && anchorOk(reported, nativeReading, maxDeviationBps);
   }
 
-  private async resolveTradePrice() {
+  private async resolveTradePrice(maxUntilMs?: bigint) {
     const { deployment, provider } = this.input;
     const [feed, fx] = await Promise.all([
       this.current(), deployment.usd ? readFxOracle(provider, deployment.usd.fx) : undefined,
@@ -438,7 +436,8 @@ export class DweltOracle {
       const observedExpiry = report.observedAtMs + BigInt(deployment.usd.fx.maxAgeMs);
       fxExpiresAt = observedExpiry < report.expiresAtMs ? observedExpiry : report.expiresAtMs;
     }
-    const expiresAt = fxExpiresAt !== undefined && fxExpiresAt < feedExpiresAt ? fxExpiresAt : feedExpiresAt;
+    const feedExpiry = fxExpiresAt !== undefined && fxExpiresAt < feedExpiresAt ? fxExpiresAt : feedExpiresAt;
+    const expiresAt = maxUntilMs !== undefined && maxUntilMs < feedExpiry ? maxUntilMs : feedExpiry;
     const range = await validityAtTip(this.input, 90_000, Number(expiresAt));
     const lower = BigInt(range.from);
     const upper = BigInt(range.until);
@@ -451,8 +450,8 @@ export class DweltOracle {
     return { feed, fx, twap, price, range, feedExpiresAt, fxExpiresAt };
   }
 
-  async tradingPrice(): Promise<MarketPricing & { range: Validity }> {
-    const { feed, fx, price, range } = await this.resolveTradePrice();
+  async tradingPrice(options: { maxUntilMs?: bigint } = {}): Promise<MarketPricing & { range: Validity }> {
+    const { feed, fx, price, range } = await this.resolveTradePrice(options.maxUntilMs);
     return { utxo: feed.utxo, price, range, fxUtxo: fx?.utxo };
   }
 
@@ -490,22 +489,6 @@ export class DweltOracle {
       fx: { outRef: outRef(fx.utxo), stableUsdMicros: fx.report.stableUsdMicros, observedAtMs: fx.report.observedAtMs,
         reportedExpiresAtMs: fx.report.expiresAtMs, expiresAtMs: fxExpiresAt },
     };
-  }
-
-  async outageProof(): Promise<{ utxo: UTxO; range: Validity }> {
-    const { deployment, provider } = this.input;
-    if (!deployment.usd) throw new Error("Outage refunds apply to USD markets.");
-    const [range, tracked, fx] = await Promise.all([
-      validityAtTip(this.input, 90_000), this.current().catch(() => undefined),
-      readFxOracle(provider, deployment.usd.fx).catch(() => undefined),
-    ]);
-    const cutoff = BigInt(range.from) - BigInt(deployment.usd.outageMs);
-    if (tracked && (tracked.datum.lastObservationUpperMs <= cutoff ||
-      (tracked.changedAfter !== undefined && tracked.changedAfter > 0n && tracked.changedAfter <= cutoff))) {
-      return { utxo: tracked.utxo, range };
-    }
-    if (fx && fx.report.expiresAtMs <= cutoff) return { utxo: fx.utxo, range };
-    throw new Error("Neither authenticated price input proves an outage of the configured duration.");
   }
 
   async observe(maxValidityMs?: number, state?: PoolFeedState): Promise<BuiltTx> {

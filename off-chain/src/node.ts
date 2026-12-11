@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 import { config as loadDotenv } from "dotenv";
 import {
@@ -11,8 +11,7 @@ import {
 
 import { KoiosPreprodProvider } from "./koios-provider.js";
 import { chainTime, resolveDevnetNetwork, signAndSubmit } from "./ledger.js";
-import { DweltMarket } from "./market.js";
-import { isDirectMarket, type MarketDeployment } from "./oracle.js";
+import type { MarketDeployment } from "./oracle.js";
 
 export * from "./native-history.js";
 
@@ -144,23 +143,10 @@ export async function resolveNetwork(
 }
 
 export const DEPLOYMENT_FILE = "deployment.json";
-export const ADA_MARKET_FILE = "ada-market.json";
 
 export function loadDeployment(path = DEPLOYMENT_FILE): MarketDeployment | null {
   if (!existsSync(path)) return null;
   return JSON.parse(readFileSync(path, "utf-8")) as MarketDeployment;
-}
-
-export function loadActiveDeployment(network: string, fromDirectory = "."): MarketDeployment | null {
-  const direct = loadDeployment(`${fromDirectory}/${ADA_MARKET_FILE}`);
-  if (direct && isDirectMarket(direct) && direct.network === network) return direct;
-  return loadDeployment(`${fromDirectory}/${DEPLOYMENT_FILE}`);
-}
-
-export function saveDeployment(deployment: MarketDeployment, path = DEPLOYMENT_FILE): void {
-  writeFileSync(path, `${JSON.stringify(deployment, null, 2)}\n`, {
-    flag: "wx",
-  });
 }
 
 export async function createWalletFromEnv(env: DweltEnv): Promise<{
@@ -180,13 +166,6 @@ export async function createWalletFromEnv(env: DweltEnv): Promise<{
   });
   await wallet.init();
   return { wallet, provider };
-}
-
-export async function connectMarket<D extends MarketDeployment>(env: DweltEnv, deployment: D) {
-  const { wallet, provider } = await createWalletFromEnv(env);
-  const network = await resolveNetwork(env, provider);
-  const market = new DweltMarket({ provider, wallet, network, deployment });
-  return { market, network, wallet, provider };
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
