@@ -191,7 +191,8 @@ async function buildPublication(
     report.expiresAtMs > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new Error(`Invalid ${label} publication or source evidence.`);
   }
-  const range = await validityAtTip(input, MAX_VALIDITY_MS, Number(report.expiresAtMs));
+  const maxWidth = label === "ADA/USD" ? deployment.maxAgeMs : MAX_VALIDITY_MS;
+  const range = await validityAtTip(input, maxWidth, Number(report.expiresAtMs));
   if (quote.observations.some((trade) => trade.observedAtMs > BigInt(range.from))) {
     throw new Error("The chain tip has not reached the source timestamp yet.");
   }

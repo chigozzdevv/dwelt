@@ -22,6 +22,8 @@ node_modules/
 /off-chain/deployment.json
 /off-chain/usd-publisher.json
 /off-chain/ada-publisher.json
+/off-chain/ada-pending.json
+/off-chain/ada-pending.json.*.tmp
 /off-chain/ada-market.json
 
 # IDE

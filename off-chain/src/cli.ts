@@ -2,12 +2,13 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { BuiltTx, NetworkInput } from "@meshsdk/core";
 
+import { clearAdaDelivery, recordAdaDelivery, restoreAdaDelivery } from "./ada-delivery.js";
 import { hasBundledBlueprint } from "./blueprint.js";
 import { chainTime, type MarketInput, outRef } from "./ledger.js";
 import { DweltMarket, type Side } from "./market.js";
 import {
   ADA_MARKET_FILE, connectMarket, createProvider, createWalletFromEnv, DEPLOYMENT_FILE, loadActiveDeployment, loadDeployment, loadEnv,
-  providerError, resolveNetwork, saveDeployment, submitConfirmed, topupOnDevnet, trackAdaPublication, waitUntil,
+  providerError, resolveNetwork, saveDeployment, submitConfirmed, topupOnDevnet, waitUntil,
 } from "./node.js";
 import { type DirectMarketDeployment, DweltOracle, type FeedConfig, fixtureMarketConfig, isDirectMarket,
   type MarketConfig, type PoolMarketDeployment, registerFeed } from "./oracle.js";
@@ -83,7 +84,7 @@ async function runPublisher<
   const deployment = saved ? JSON.parse(readFileSync(ops.file, "utf8")) as D : await ops.create(input);
   const oracle = ops.oracle(deployment, input.network);
   const identity = { network: deployment.network, oracle, reference: ops.reference };
-  let pending: { txHash: string; quote: Q; check: Awaited<ReturnType<typeof trackAdaPublication>> } | undefined;
+  let pending = kind === "ada" && action !== "status" ? await restoreAdaDelivery(input, oracle.policyId) : undefined;
   let lastReading: FxReading | undefined;
 
   function health(current: FxReading | undefined, now: number) {
@@ -97,8 +98,11 @@ async function runPublisher<
     const result = await delivery.check(tipTime, current?.utxo.input.txHash);
     const status = { ...identity, txHash: delivery.txHash, ...health(current, Math.max(tipTime, Date.now())), publication: result.state };
     if (result.state === "pending") return { ...status, validUntilMs: result.validUntilMs, deliveryError: result.deliveryError };
+    clearAdaDelivery();
     pending = undefined;
-    return result.state === "confirmed" ? { ...status, updated: true, ...delivery.quote } : status;
+    return result.state === "confirmed" && current
+      ? { ...status, updated: true, report: current.report, observations: ops.evidence(current) }
+      : status;
   }
 
   async function tick() {
@@ -135,7 +139,7 @@ async function runPublisher<
       writeFileSync(ops.file, `${JSON.stringify(deployment, null, 2)}\n`, { flag: "wx", mode: 0o600 });
     }
     if (notAfterMs !== undefined) {
-      pending = { txHash: built.txHash, quote, check: await trackAdaPublication(built) };
+      pending = await recordAdaDelivery(built, oracle.policyId);
       return reconcile(pending, current, notAfterMs);
     }
     const txHash = await submitConfirmed(provider, built, ops.output);

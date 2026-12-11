@@ -209,10 +209,18 @@ export async function submitConfirmed(provider: ChainProvider, built: BuiltTx, o
   return txHash;
 }
 
-export async function trackAdaPublication(built: Pick<BuiltTx, "txHash" | "validity" | "sign" | "submit">) {
+export async function trackAdaPublication(
+  built: Pick<BuiltTx, "txHash" | "validity" | "sign" | "submit">,
+  onSigned?: () => void,
+) {
+  await built.sign({ partial: false });
+  onSigned?.();
+  return watchAdaPublication(built);
+}
+
+export function watchAdaPublication(built: Pick<BuiltTx, "txHash" | "validity" | "submit">) {
   const until = built.validity?.until;
   if (until === undefined) throw new Error("The ADA/USD publication needs a bounded validity interval.");
-  await built.sign({ partial: false });
 
   let accepted = false;
   let retryAt = 0;

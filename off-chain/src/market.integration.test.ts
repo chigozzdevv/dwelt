@@ -1,14 +1,17 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { config as dotenv } from "dotenv";
 import { type BuiltTx, deserializeAddress, MeshWallet, YaciProvider } from "@meshsdk/core";
 import { expect, it } from "vitest";
 
+import { recordAdaDelivery, restoreAdaDelivery } from "./ada-delivery.js";
 import { bootstrapFixtureFx, fxReportStatus, readFxOracle, updateFixtureFx } from "./fx.js";
 import { hasBundledBlueprint } from "./blueprint.js";
 import { chainTime, lovelace, outRef, resolveDevnetNetwork } from "./ledger.js";
 import { DweltMarket } from "./market.js";
-import { submitConfirmed, topupOnDevnet, trackAdaPublication, waitUntil } from "./node.js";
+import { submitConfirmed, topupOnDevnet, waitUntil } from "./node.js";
 import { type DirectMarketDeployment, fixtureMarketConfig, type MarketDeployment, registerFeed } from "./oracle.js";
 import { bootstrapFixture, invertPoolSource, PRICE_SCALE, setFixtureReserves } from "./pool.js";
 import { FIXTURE_PARAMS, launchSettings } from "./settings.js";
@@ -265,11 +268,19 @@ it.runIf(canRun)("settles and recovers direct ADA/USD positions against the publ
     ];
     const report = reportFromAdaTrades(observations, lifetimeMs);
     const built = await buildAdaPublication(publisherInput, publisherDeployment, { report, observations }, previous);
-    const check = await trackAdaPublication(built);
-    await expect.poll(async () => {
-      const current = await market.oracle.current().catch(() => undefined);
-      return (await check(await chainTime(provider), current?.utxo.input.txHash)).state;
-    }, { timeout: 20_000, interval: 500 }).toBe("confirmed");
+    const directory = mkdtempSync(join(tmpdir(), "dwelt-publication-"));
+    const record = join(directory, "ada-pending.json");
+    try {
+      await recordAdaDelivery(built, feed.policyId, record);
+      const restored = await restoreAdaDelivery(publisherInput, feed.policyId, record);
+      expect(restored?.txHash).toBe(built.txHash);
+      await expect.poll(async () => {
+        const current = await market.oracle.current().catch(() => undefined);
+        return (await restored!.check(await chainTime(provider), current?.utxo.input.txHash)).state;
+      }, { timeout: 20_000, interval: 500 }).toBe("confirmed");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
     const current = await market.oracle.current();
     expect(current.utxo.input.txHash).toBe(built.txHash);
     expect(current.utxo.output.amount).toContainEqual({ unit: feed.policyId + "4144", quantity: "1" });
