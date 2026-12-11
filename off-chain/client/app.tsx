@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState, type FormEvent } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { PRICE_SCALE, liquidationPrice, type Offer, type Position, type PriceReading, type Side } from "../src/index.js";
+import { type Offer, type Position, type PriceReading } from "../src/index.js";
 import { PriceChart, type MarkPoint } from "./price-chart";
-import { activeMark, ada, amount, connectMarket, enableWallet, explorer, getConfig, isLive, leverageText, marketView, markText, payoutLimits, readingAt, relativeTime, share, shorten, units, wallets, type DemoConfig, type MarketConnection, type MarketView, type RunAction, type Session } from "./market";
-import { FeedStatus, Metric, Oracle } from "./oracle";
+import { activeMark, ada, connectMarket, enableWallet, explorer, getConfig, marketView, markText, readingAt, relativeTime, share, shorten, units, wallets, type DemoConfig, type MarketConnection, type MarketView, type RunAction, type Session } from "./market";
+import { Metric, Oracle } from "./oracle";
 import { Positions } from "./positions";
+import { TradeTicket } from "./trade-ticket";
 import "./styles.css";
 
 const pages = { trade: "Trade", lp: "LP", oracle: "Oracle" } as const;
@@ -40,76 +41,40 @@ function WalletMenu({ session, shown, show, onConnect, onDisconnect }: {
   </div>;
 }
 
+function PriceFeed({ mobile = false }: { mobile?: boolean }) {
+  return <a href="/demo#oracle" className={mobile ? "price-feed mobile-price-feed" : "price-feed"}>
+    <span>Price feed</span><strong>Dwelt V1</strong>
+  </a>;
+}
+
 function Trade({ data, view, owner, busy, enabled, now, run, openWallet }: {
   data: MarketState; view: MarketView; owner?: string; busy: boolean;
   enabled: boolean; now: number; run: RunAction; openWallet: () => void;
 }) {
   const { reading, offers, positions } = data;
-  const [side, chooseSide] = useState<Side>("long");
-  const [sizeInput, setSize] = useState("");
-  const [marginInput, setMargin] = useState("");
-  const size = amount(sizeInput, view.decimals);
-  const margin = ada(marginInput);
+  const { usd } = view;
   const mark = activeMark(view, reading);
-  const live = isLive(view, reading);
-  const usd = view.usd;
-  const scaledValue = size && mark ? size * mark : null;
-  const notional = scaledValue === null ? null : scaledValue / PRICE_SCALE;
-  const exposure = usd ? size : notional;
-  const available = offers?.reduce((total, offer) => total + offer.reserve, 0n);
-  const matching = offers?.filter((offer) => scaledValue !== null && exposure && exposure > 0n &&
-    (usd ? exposure <= offer.reserve : scaledValue <= offer.reserve * PRICE_SCALE)) ?? [];
-  const quote = matching.find((offer) => offer.owner !== owner) ?? matching[0];
-  const preview = size && mark && margin ? { side, size, entryPrice: mark, margin } : null;
-  const limits = preview && quote ? payoutLimits({ ...preview, reserve: quote.reserve }, Boolean(usd)) : null;
-  const threshold = preview && usd ? liquidationPrice(preview, usd.maintenanceBps) : null;
-  const underMargined = usd && size && margin && (size > margin * BigInt(usd.maxLeverage) || margin * 10_000n <= size * BigInt(usd.maintenanceBps));
-  const tradeReason = !owner ? "Connect wallet to trade" : !live ? "Waiting for a fresh price" : !size || !margin ? "Enter size and margin"
-    : underMargined ? "Increase margin" : !quote ? "No matching liquidity" : null;
-
-  function open(event: FormEvent) {
-    event.preventDefault();
-    if (!owner) { openWallet(); return; }
-    if (!quote || !size || !margin || tradeReason) return;
-    run((market) => market.openPosition(quote, { side, size, margin }), "Position opened");
-  }
+  const largestOffer = offers?.reduce((largest, offer) => offer.reserve > largest ? offer.reserve : largest, 0n);
 
   return <main className="trade-layout">
     <section className="market-column">
       <div className="market-header">
-        <div className="market-identity"><span className="market-icon" aria-hidden="true">{view.base.slice(0, 1)}</span><div><h1>{view.pair}</h1><span>{view.fixture ? "Local fixture · Isolated perpetual" : "Isolated perpetual"}</span></div></div>
+        <div className="market-identity">
+          {view.base && <span className="market-icon" aria-hidden="true">{view.base.slice(0, 1)}</span>}
+          <h1>{view.pair}</h1>
+        </div>
+        <PriceFeed mobile />
         <div className="metrics">
           <Metric label={`Dwelt mark (${view.quote})`}>{markText(mark, view.decimals)}</Metric>
           <Metric label={usd ? `Pool spot (${view.stable})` : "Pool spot"}>{markText(reading?.spot, view.decimals)}</Metric>
-          <Metric label="Available liquidity">{available == null ? "—" : `${units(available)} ADA`}</Metric>
+          <Metric label="Largest LP offer">{largestOffer == null ? "—" : `${units(largestOffer)} ADA`}</Metric>
           <Metric label="Last observation">{reading ? relativeTime(reading.lastObservationMs, now) : "—"}</Metric>
         </div>
-        <div className="mobile-health"><FeedStatus reading={reading} connected={enabled} view={view} /></div>
       </div>
       <PriceChart key={view.pair} reading={reading} pair={view.pair} baseDecimals={view.decimals} windowMs={view.windowMs} observedMarks={usd ? data.marks : undefined} />
     </section>
 
-    <aside className="order-panel">
-      <div className="panel-heading"><h2>Trade</h2><span>Market</span></div>
-      <form className="order-form" onSubmit={open}>
-        <div className="side-picker" aria-label="Position direction">
-          <button type="button" className={`long ${side === "long" ? "active" : ""}`} aria-pressed={side === "long"} onClick={() => chooseSide("long")}>Long</button>
-          <button type="button" className={`short ${side === "short" ? "active" : ""}`} aria-pressed={side === "short"} onClick={() => chooseSide("short")}>Short</button>
-        </div>
-        <label className="ticket-field">Size<div><input value={sizeInput} onChange={(event) => setSize(event.target.value)} inputMode="decimal" placeholder="0.00" /><span>{view.base}</span></div></label>
-        <label className="ticket-field">Margin<div><input value={marginInput} onChange={(event) => setMargin(event.target.value)} inputMode="decimal" placeholder="0.00" /><span>ADA</span></div></label>
-        <div className="order-details">
-          <Metric label="Entry price">{mark === null ? "—" : `${markText(mark, view.decimals)} ${view.quote}`}</Metric>
-          <Metric label="Position value">{notional === null ? "—" : `${units(notional)} ${view.quote}`}</Metric>
-          <Metric label="Entry leverage">{leverageText(size, usd ? PRICE_SCALE : mark, margin)}{usd && ` / ${usd.maxLeverage}× max`}</Metric>
-          {usd && <Metric label="Liquidation price (USD)">{!preview || underMargined ? "—" : threshold === null ? "None" : markText(threshold, 6)}</Metric>}
-          {quote?.owner === owner && owner && <Metric label="Counterparty">Your LP offer</Metric>}
-          <Metric label="Max profit">{limits ? `${units(limits.profit)} ADA` : "—"}</Metric>
-          <Metric label="Max loss">{limits ? `${units(limits.loss)} ADA` : "—"}</Metric>
-        </div>
-        <button className="primary-button" disabled={busy || Boolean(owner && (!enabled || tradeReason))}>{busy ? "Transaction in progress…" : tradeReason ?? `Open ${side}`}</button>
-      </form>
-    </aside>
+    <TradeTicket key={view.pair} view={view} offers={offers} mark={mark} owner={owner} busy={busy} enabled={enabled} run={run} openWallet={openWallet} />
 
     <Positions view={view} positions={positions} reading={reading} owner={owner} busy={busy} provenOutage={data.provenOutage} run={run} openWallet={openWallet} />
   </main>;
@@ -272,8 +237,10 @@ function App() {
       <nav aria-label="Demo navigation">{Object.entries(pages).map(([id, name]) =>
         <a key={id} href={`/demo#${id}`} aria-current={page === id ? "page" : undefined}>{name}</a>,
       )}</nav>
-      <div className="header-actions"><span className="network">{config?.network ?? "testnet"}</span><FeedStatus reading={visible.reading} connected={enabled} view={view} />
-        <WalletMenu session={session} shown={walletMenuOpen} show={setWalletMenuOpen} onConnect={connect} onDisconnect={() => setSession(null)} /></div>
+      <div className="header-actions">
+        <PriceFeed />
+        <WalletMenu session={session} shown={walletMenuOpen} show={setWalletMenuOpen} onConnect={connect} onDisconnect={() => setSession(null)} />
+      </div>
     </header>
     {setupError && <p className="system-message" role="status">{setupError}</p>}
     {page === "trade" && <Trade data={visible} view={view} enabled={enabled} now={now} owner={owner} busy={busy} run={run} openWallet={openWallet} />}

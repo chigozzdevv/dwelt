@@ -3,10 +3,10 @@ import type { PriceReading } from "../src/index.js";
 import { activeMark, explorer, markText, shorten, timestamp, units, type DemoConfig, type MarketView, type RunAction } from "./market";
 import { PriceChart, type MarkPoint } from "./price-chart";
 
-export function FeedStatus({ reading, connected, view }: { reading: PriceReading | null; connected?: boolean; view: MarketView }) {
+function FeedStatus({ reading, connected, view }: { reading: PriceReading | null; connected: boolean; view: MarketView }) {
   const fx = reading?.usd?.status ?? "missing";
   const status = view.usd && reading?.status === "live" && fx !== "live" ? `FX ${fx}` : reading?.status ?? (connected ? "waiting" : "offline");
-  return <span className={`feed-status ${status}`}><i />{status === "live" ? "Feed live" : status === "thin" ? "Low depth" : status === "waiting" ? "Waiting for feed" : status}</span>;
+  return <span className={`feed-status ${status}`}><i />{status === "thin" ? "Low depth" : status === "waiting" ? "Waiting for feed" : status}</span>;
 }
 
 export function Metric({ label, children }: { label: string; children: ReactNode }) {

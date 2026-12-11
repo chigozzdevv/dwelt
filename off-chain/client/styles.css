@@ -36,7 +36,11 @@ button, input, p, h1, h2 { margin: 0; }
 .app-header nav a:hover, .app-header nav a[aria-current] { color: var(--text); }
 .app-header nav a[aria-current]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; border-bottom: 2px solid var(--positive); }
 .header-actions { display: flex; align-items: center; gap: 17px; }
-.network { text-transform: capitalize; color: var(--muted); font-size: 11px; }
+.price-feed { display: grid; align-content: center; gap: 3px; white-space: nowrap; }
+.price-feed span { color: var(--muted); font-size: 11px; }
+.price-feed strong { font-size: 12px; font-weight: 600; }
+.price-feed:hover strong { color: var(--positive); }
+.mobile-price-feed { display: none; }
 .feed-status { display: inline-flex; align-items: center; color: var(--muted); text-transform: capitalize; white-space: nowrap; gap: 6px; font-size: 11px; }
 .feed-status i { border-radius: 50%; width: 6px; height: 6px; background: #646d7a; }
 .feed-status.live i { background: var(--positive); }
@@ -59,7 +63,6 @@ button, input, p, h1, h2 { margin: 0; }
 .market-identity { display: flex; align-items: center; gap: 10px; padding: 10px 15px; border-right: 1px solid var(--line); white-space: nowrap; }
 .market-icon { display: grid; place-items: center; border-radius: 50%; width: 30px; height: 30px; background: #1c362e; color: var(--positive); font-size: 14px; font-weight: 650; }
 .market-identity h1 { font-size: 15px; letter-spacing: -.025em; font-weight: 650; }
-.market-identity div > span { color: var(--muted); font-size: 10px; }
 .metrics { display: flex; flex-wrap: wrap; align-items: center; }
 .metric { display: grid; gap: 5px; padding: 10px 15px; min-width: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .metric span, .panel-heading > span { color: var(--muted); font-size: 11px; line-height: 1.15; }
@@ -91,6 +94,13 @@ button, input, p, h1, h2 { margin: 0; }
 .ticket-field input { border: 0; background: transparent; color: var(--text); width: 100%; min-width: 0; padding: 0; font-size: 19px; font-variant-numeric: tabular-nums; outline: 0; }
 .ticket-field:focus-within { border-color: var(--positive); }
 .ticket-field > div span { font-size: 11px; font-weight: 550; }
+.leverage-picker { display: grid; gap: 7px; }
+.leverage-label { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 11px; }
+.leverage-label strong { color: var(--text); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.leverage-picker input { width: 100%; height: 20px; accent-color: var(--positive); cursor: pointer; }
+.leverage-presets { display: flex; gap: 5px; }
+.leverage-presets button { flex: 1; min-height: 32px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: 11px; }
+.leverage-presets button:hover, .leverage-presets button[aria-pressed="true"] { border-color: var(--positive); color: var(--positive); }
 .order-details { display: grid; gap: 10px; margin-block: 4px; }
 .order-details .metric { display: flex; justify-content: space-between; padding: 0; }
 .primary-button { background: var(--text); color: var(--page); min-height: 36px; border: 0; border-radius: 4px; font-weight: 650; font-size: 12px; padding: 6px 12px; }
@@ -136,10 +146,11 @@ th { color: var(--muted); font-size: 11px; font-weight: 500; }
   .brand-mark::after { width: 4px; left: 1px; }
   .app-header nav { gap: 12px; }
   .header-actions { justify-content: flex-end; gap: 7px; }
-  .header-actions .feed-status, .network { display: none; }
+  .header-actions .price-feed { display: none; }
   .wallet-button { gap: 4px; font-size: 11px; padding-inline: 7px; }
   .trade-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "market" "order" "positions"; }
   .market-column { grid-template-rows: auto minmax(285px, 47vh); }
+  .mobile-price-feed { display: grid; margin-left: auto; padding: 8px 12px; }
   .order-panel { border-left: 0; border-top: 1px solid var(--line); }
   .workspace { padding: 18px 10px; }
   .workspace-columns { grid-template-columns: minmax(0, 1fr); }
@@ -157,10 +168,3 @@ th { color: var(--muted); font-size: 11px; font-weight: 500; }
 .source-panel .metric strong { white-space: normal; }
 .source-panel .metric a, .oracle-metrics .metric a { color: var(--positive); }
 .feed-status.FX i { background: #d7a265; }
-
-.mobile-health { display: none; }
-@media (max-width: 700px) {
-  .market-header .market-identity { order: 0; }
-  .market-header .mobile-health { order: 1; display: flex; align-items: center; margin-left: auto; padding: 8px; }
-  .market-header .metrics { order: 2; }
-}

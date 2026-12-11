@@ -29,7 +29,7 @@ just -f off-chain/Justfile cli fixture-keeper
 Run `just frontend` in a third terminal and open `/demo` at the printed URL. The fixture keeper moves the test reserves, updates the simulated stablecoin/USD report and publishes pool observations. The ordinary `keeper` command only observes a pool. The mark becomes tradable after the feed has recorded a reserve change and accumulated enough history.
 
 1. On **LP**, connect a funded devnet wallet and post an ADA offer.
-2. On **Trade**, connect a second funded wallet. Choose long or short, enter the ADA exposure and margin, and sign. For example, 50 ADA of exposure with 5 ADA of margin is 10× leverage and requires an LP offer of at least 50 ADA. Traders can add margin or close. Anyone can submit a liquidation if equity reaches maintenance.
+2. On **Trade**, connect a second funded wallet. Choose long or short, enter ADA margin, and select leverage. For example, 5 ADA of margin at 10× opens a 50 ADA position and requires an LP offer of at least 50 ADA. Review the estimated entry and liquidation prices before signing. Traders can add margin or close. Anyone can submit a liquidation if equity reaches maintenance.
 3. On **Oracle**, inspect the pool price, the stablecoin/USD report, the composite mark and their on-chain references. The USD chart collects fresh marks while the page is open.
 
 Each position uses one LP reserve. The local defaults are 10× maximum leverage, 5% maintenance and a 15-minute outage delay. Stale prices block opening, ordinary settlement and liquidation. Traders can still add margin. After an extended, provable outage either participant can recover posted collateral, forfeiting unrealized P&L. Shared LP liquidity and funding payments are outside the current market.
