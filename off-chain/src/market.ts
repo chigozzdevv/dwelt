@@ -5,7 +5,7 @@ import {
   mConStr0,
   mConStr1,
   mConStr2,
-  mConStr3,
+  mConStr,
   minCoin,
   networkConfig,
   output,
@@ -14,15 +14,18 @@ import {
   serializeAddressObj,
   spend,
   TxBuilder,
+  type TxPart,
   type UTxO,
   validity,
 } from "@meshsdk/core";
 
 import { scriptFromBlueprint } from "./blueprint.js";
 import { asBytes, asInt, constructorOf, decodeData, fieldsOf } from "./data.js";
-import { activeSigner, lovelace, type MarketInput, outRef, type Signer } from "./ledger.js";
+import { fxScriptHash } from "./fx.js";
+import { activeSigner, lovelace, type MarketInput, outRef, type Signer, type Validity } from "./ledger.js";
 import { DweltOracle, type MarketDeployment } from "./oracle.js";
-import { PRICE_SCALE } from "./pool.js";
+import { ADA, PRICE_SCALE, sameAsset } from "./pool.js";
+import { isLiquidatable, type MarketPricing, usdPnlNumerator } from "./pricing.js";
 
 export type Side = "long" | "short";
 export type Offer = { utxo: UTxO; owner: string; reserve: bigint };
@@ -78,12 +81,18 @@ function decodeMarketState(utxo: UTxO): MarketState | undefined {
 export function settlePosition(
   position: Pick<Position, "side" | "size" | "entryPrice" | "margin" | "reserve">,
   exitPrice: bigint,
+  mode: "ada" | "usd" = "ada",
 ): Settlement {
-  const { side, size, entryPrice, margin, reserve } = position;
-  const move = side === "long" ? exitPrice - entryPrice : entryPrice - exitPrice;
-  const raw = size * move / PRICE_SCALE;
+  const { margin, reserve } = position;
+  if (mode === "usd" && exitPrice <= 0n) throw new Error("A USD position needs a positive exit price.");
+  const raw = usdPnlNumerator(position, exitPrice) / (mode === "usd" ? exitPrice : PRICE_SCALE);
   const pnl = raw > reserve ? reserve : raw < -margin ? -margin : raw;
   return { pnl, trader: margin + pnl, lp: reserve - pnl };
+}
+
+function pricingParts(reading: MarketPricing & { range: Validity }): TxPart[] {
+  return [referenceInput({ utxo: reading.utxo }), validity(reading.range),
+    ...(reading.fxUtxo ? [referenceInput({ utxo: reading.fxUtxo })] : [])];
 }
 
 export class DweltMarket {
@@ -104,9 +113,28 @@ export class DweltMarket {
     this.networkId = networkConfig(network).networkId;
     this.builder = new TxBuilder(input);
     this.oracle = new DweltOracle(input);
-    this.script = scriptFromBlueprint("perp.spend", [
-      this.oracle.policyId, deployment.feedName, deployment.windowMs, deployment.maxStalenessMs, deployment.warmup,
-    ]);
+    const usd = deployment.usd;
+    if (usd) {
+      const { source } = deployment;
+      if (!sameAsset(source.base, ADA) || !/^[0-9a-f]{56}$/.test(source.quote.policyId) ||
+        !usd.fx?.stableAsset || !sameAsset(source.quote, usd.fx.stableAsset) || deployment.baseDecimals !== 6) {
+        throw new Error("The USD market needs an ADA base, a six-decimal stable quote, and its matching stable/USD oracle.");
+      }
+      if (![usd.maxLeverage, usd.maintenanceBps, usd.outageMs].every((v) => Number.isSafeInteger(v) && v > 0) ||
+        usd.maintenanceBps > 10_000 || usd.outageMs <= Math.max(deployment.maxStalenessMs, usd.fx.maxAgeMs)) {
+        throw new Error("Invalid USD market leverage, maintenance, or outage delay.");
+      }
+      this.script = scriptFromBlueprint("dollar.spend", [mConStr0([
+        this.oracle.policyId, deployment.feedName, source.quote.policyId, source.quote.tokenName,
+        fxScriptHash(usd.fx, network), usd.fx.policyId, usd.fx.tokenName, deployment.windowMs,
+        deployment.maxStalenessMs, deployment.warmup, usd.fx.maxAgeMs, usd.maxLeverage,
+        usd.maintenanceBps, usd.outageMs,
+      ])]);
+    } else {
+      this.script = scriptFromBlueprint("perp.spend", [
+        this.oracle.policyId, deployment.feedName, deployment.windowMs, deployment.maxStalenessMs, deployment.warmup,
+      ]);
+    }
     this.address = this.builder.scriptAddress(this.script);
   }
 
@@ -177,13 +205,21 @@ export class DweltMarket {
     }
     const signer = await activeSigner(this.builder, this.input.wallet);
     const [live, reading] = await Promise.all([this.current("offer", offer.utxo), this.oracle.tradingPrice()]);
-    const notional = input.size * reading.price;
-    if (notional < PRICE_SCALE || notional > live.reserve * PRICE_SCALE) {
-      throw new Error("Position notional must be at least one lovelace and no greater than the offer reserve.");
+    const usd = this.deployment.usd;
+    if (usd) {
+      if (input.size > live.reserve || input.size > input.margin * BigInt(usd.maxLeverage) ||
+        input.margin * 10_000n <= input.size * BigInt(usd.maintenanceBps)) {
+        throw new Error("Size exceeds funded reserve or allowed leverage, or margin is at or below maintenance.");
+      }
+    } else {
+      const notional = input.size * reading.price;
+      if (notional < PRICE_SCALE || notional > live.reserve * PRICE_SCALE) {
+        throw new Error("Position notional must be at least one lovelace and no greater than the offer reserve.");
+      }
     }
     const position = { trader: signer.key, lp: live.owner, entryPrice: reading.price, reserve: live.reserve, ...input };
     return this.builder.build([
-      guard.pubKey({ keyHash: signer.key }), referenceInput({ utxo: reading.utxo }), validity(reading.range),
+      guard.pubKey({ keyHash: signer.key }), ...pricingParts(reading),
       spend.plutus({ utxo: live.utxo, script: this.script,
         redeemer: { data: mConStr1([signer.key, sideData(input.side), input.size, input.margin]) } }),
       output({ label: "position", address: this.address, value: { lovelace: position.margin + position.reserve },
@@ -205,16 +241,60 @@ export class DweltMarket {
     ], { payer: signer.wallet });
   }
 
-  async closePosition(position: Position): Promise<BuiltTx> {
+  closePosition(position: Position): Promise<BuiltTx> {
+    return this.pricedExit(position, false);
+  }
+
+  liquidatePosition(position: Position): Promise<BuiltTx> {
+    return this.pricedExit(position, true);
+  }
+
+  private async pricedExit(position: Position, liquidation: boolean): Promise<BuiltTx> {
+    const usd = this.deployment.usd;
+    if (liquidation && !usd) throw new Error("Liquidation applies to USD markets.");
     const signer = await activeSigner(this.builder, this.input.wallet);
     const [live, reading] = await Promise.all([this.current("position", position.utxo), this.oracle.tradingPrice()]);
-    if (live.trader !== signer.key) throw new Error("Only the trader can close this position.");
-    const split = settlePosition(live, reading.price);
+    if (!liquidation && live.trader !== signer.key) throw new Error("Only the trader can close this position.");
+    if (liquidation && !isLiquidatable(live, reading.price, usd!.maintenanceBps)) {
+      throw new Error("This position remains above its maintenance margin at the current price.");
+    }
+    const split = settlePosition(live, reading.price, usd ? "usd" : "ada");
+    return this.finishPosition(live, signer, liquidation ? 4 : 3, split, [signer.key], pricingParts(reading));
+  }
+
+  async refundPosition(position: Position): Promise<BuiltTx> {
+    if (!this.deployment.usd) throw new Error("Mutual refunds apply to USD markets.");
+    const { signer, live } = await this.refundContext(position);
+    return this.finishPosition(live, signer, 5, { trader: live.margin, lp: live.reserve }, [live.trader, live.lp]);
+  }
+
+  async exitOnOutage(position: Position): Promise<BuiltTx> {
+    if (!this.deployment.usd) throw new Error("Outage refunds apply to USD markets.");
+    const [{ signer, live }, proof] = await Promise.all([this.refundContext(position), this.oracle.outageProof()]);
+    return this.finishPosition(live, signer, 6, { trader: live.margin, lp: live.reserve }, [signer.key], [
+      referenceInput({ utxo: proof.utxo }), validity(proof.range),
+    ]);
+  }
+
+  private async refundContext(position: Position) {
+    const [signer, live] = await Promise.all([
+      activeSigner(this.builder, this.input.wallet), this.current("position", position.utxo),
+    ]);
+    if (signer.key !== live.trader && signer.key !== live.lp) {
+      throw new Error("Only the trader or LP may request a refund for this position.");
+    }
+    return { signer, live };
+  }
+
+  private async finishPosition(
+    live: Position, signer: Signer, action: number, split: Pick<Settlement, "trader" | "lp">,
+    signers: string[], references: TxPart[] = [],
+  ): Promise<BuiltTx> {
     const payouts = new Map([[live.trader, split.trader]]);
     payouts.set(live.lp, (payouts.get(live.lp) ?? 0n) + split.lp);
     return this.builder.build([
-      guard.pubKey({ keyHash: signer.key }), referenceInput({ utxo: reading.utxo }), validity(reading.range),
-      spend.plutus({ utxo: live.utxo, script: this.script, redeemer: { data: mConStr3([]) } }),
+      ...[...new Set(signers)].map((keyHash) => guard.pubKey({ keyHash })), ...references,
+      spend.plutus({ utxo: live.utxo, script: this.script, redeemer: { data: mConStr(action, []) } }),
       ...await this.payoutParts(payouts, signer),
     ], { payer: signer.wallet });
   }

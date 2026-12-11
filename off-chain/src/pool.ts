@@ -41,6 +41,11 @@ export type FixtureDeployment = {
 
 export const ADA: AssetId = { policyId: "", tokenName: "" };
 
+export const sameAsset = (a: AssetId, b: AssetId): boolean =>
+  a.policyId === b.policyId && a.tokenName === b.tokenName;
+
+export const invertPoolSource = (source: PoolSource): PoolSource => ({ ...source, base: source.quote, quote: source.base });
+
 export const assetData = ({ policyId, tokenName }: AssetId): Data => mConStr0([policyId, tokenName]);
 
 export function decodeAsset(data: PlutusData | undefined): AssetId {
@@ -59,6 +64,15 @@ function assetUnit(asset: AssetId): string {
 }
 
 export function poolSample(utxo: UTxO, source: PoolSource): { price: bigint; depth: bigint } {
+  const { price, quoteReserve } = samplePoolReserves(utxo, source);
+  return { price, depth: quoteReserve };
+}
+
+export function samplePoolReserves(utxo: UTxO, source: PoolSource): {
+  price: bigint;
+  baseReserve: bigint;
+  quoteReserve: bigint;
+} {
   const { scriptHash } = deserializeAddress(utxo.output.address);
   const quantity = (unit: string) => BigInt(utxo.output.amount.find((asset) => asset.unit === unit)?.quantity ?? "0");
   if (scriptHash !== source.poolScriptHash || !utxo.output.plutusData ||
@@ -76,13 +90,13 @@ export function poolSample(utxo: UTxO, source: PoolSource): { price: bigint; dep
     throw new Error("The source pool's assets differ from the feed's pair.");
   }
   const baseReserve = asInt(a === base ? reserveA : reserveB);
-  const depth = asInt(a === quote ? reserveA : reserveB);
-  if (baseReserve <= 0n || depth <= 0n || quantity(base) < baseReserve || quantity(quote) < depth) {
+  const quoteReserve = asInt(a === quote ? reserveA : reserveB);
+  if (baseReserve <= 0n || quoteReserve <= 0n || quantity(base) < baseReserve || quantity(quote) < quoteReserve) {
     throw new Error("The source pool's reserves are empty or underfunded.");
   }
-  const price = (depth * PRICE_SCALE) / baseReserve;
+  const price = (quoteReserve * PRICE_SCALE) / baseReserve;
   if (price <= 0n) throw new Error("The source pool price rounds to zero.");
-  return { price, depth };
+  return { price, baseReserve, quoteReserve };
 }
 
 export async function readPool(provider: IFetcher, address: string, source: PoolSource): Promise<UTxO> {
@@ -104,6 +118,13 @@ function fixtureScript(deployment: FixtureDeployment) {
   return scriptFromBlueprint("fixture_pool.mint", [
     deployment.owner, mConStr0([deployment.seed.txHash, deployment.seed.outputIndex]),
   ]);
+}
+
+function fixtureSource(hash: string): PoolSource {
+  return {
+    poolScriptHash: hash, authPolicy: hash, authName: FIXTURE_AUTH_NAME, lpName: null,
+    base: { policyId: hash, tokenName: FIXTURE_BASE_NAME }, quote: ADA,
+  };
 }
 
 const fixtureDatum = (source: PoolSource, owner: string, base: bigint, quote: bigint): Data => mConStr0([
@@ -134,10 +155,7 @@ export async function bootstrapFixture(
   const fixture = { owner: signer.key, seed: { txHash: seed.txHash, outputIndex: seed.outputIndex } };
   const script = fixtureScript(fixture);
   const hash = resolveScriptHash(script.code, script.version);
-  const source: PoolSource = {
-    poolScriptHash: hash, authPolicy: hash, authName: FIXTURE_AUTH_NAME, lpName: null,
-    base: { policyId: hash, tokenName: FIXTURE_BASE_NAME }, quote: ADA,
-  };
+  const source = fixtureSource(hash);
   const poolAddress = builder.scriptAddress(script);
   const built = await builder.build([
     spend.pubKey({ utxo: seed }),
@@ -165,11 +183,21 @@ export async function setFixtureReserves(
   const builder = new TxBuilder(input);
   const signer = await activeSigner(builder, input.wallet);
   if (signer.key !== fixture.owner) throw new Error("Only the fixture owner can change pool reserves.");
+  const canonical = fixtureSource(resolveScriptHash(script.code, script.version));
+  const inverted = sameAsset(source.base, ADA);
+  const expected = inverted ? invertPoolSource(canonical) : canonical;
+  if (source.poolScriptHash !== expected.poolScriptHash || source.authPolicy !== expected.authPolicy ||
+    source.authName !== expected.authName || source.lpName !== expected.lpName ||
+    !sameAsset(source.base, expected.base) || !sameAsset(source.quote, expected.quote) ||
+    poolAddress !== builder.scriptAddress(script)) {
+    throw new Error("The configured pool is not the selected local fixture.");
+  }
+  const [nativeReserve, adaReserve] = inverted ? [quoteReserve, baseReserve] : [baseReserve, quoteReserve];
   const pool = await readPool(input.provider, poolAddress, source);
   return builder.build([
     guard.pubKey({ keyHash: signer.key }),
     spend.plutus({ utxo: pool, script, redeemer: { data: (tx) => mConStr0([tx.output("pool")]) } }),
-    output({ label: "pool", address: poolAddress, value: fixtureValue(source, baseReserve, quoteReserve),
-      datum: { type: "inline", data: fixtureDatum(source, signer.key, baseReserve, quoteReserve) } }),
+    output({ label: "pool", address: poolAddress, value: fixtureValue(canonical, nativeReserve, adaReserve),
+      datum: { type: "inline", data: fixtureDatum(canonical, signer.key, nativeReserve, adaReserve) } }),
   ], { payer: signer.wallet });
 }
