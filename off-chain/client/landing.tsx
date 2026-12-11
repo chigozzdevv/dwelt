@@ -2,15 +2,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { HoldSim } from "./hold-sim";
 import { Brand, GitHub, Header } from "./header";
-import { OracleArt } from "./oracle-art";
 import "./landing.css";
-
-const READER = `use reader.{read}
-
-let price = read(
-  tx, feed_policy, feed_name,
-  window_ms, max_staleness_ms, warmup,
-).twap`;
 
 const icons = {
   exchange: <path d="M5 19v-9M12 19V5M19 19v-6" />,
@@ -23,15 +15,15 @@ type IconName = keyof typeof icons;
 
 const facts = [
   ["2", "samples in a row before a price counts"],
-  ["0.5%", "is the most the price can move in a minute"],
-  ["50,000 ADA", "is the smallest pool Dwelt will read"],
+  ["0.5%", "maximum move per minute after warmup"],
+  ["50,000 ADA", "minimum quote reserve in the pool"],
   ["0", "authorized price signers"],
 ];
 
 const lanes: { name: string; tone: string; note: string; nodes: [IconName, string][] }[] = [
   { name: "Signed feed", tone: "risk", note: "Price provenance depends on the reporter.",
     nodes: [["exchange", "Exchange"], ["key", "Signing key"], ["contract", "Contract"]] },
-  { name: "Dwelt", tone: "safe", note: "The contract checks the pool itself.",
+  { name: "Dwelt", tone: "safe", note: "The feed validator checks the pool on chain.",
     nodes: [["pool", "DEX pool"], ["validator", "Feed validator"], ["contract", "Contract"]] },
 ];
 
@@ -62,7 +54,7 @@ const stages: { title: string; text: string; art: ReactNode }[] = [
   },
   {
     title: "Confirm",
-    text: "A price counts once it shows up twice in a row.",
+    text: "Two samples in a row must support the move.",
     art: <>
       <path d="M3 18 20 9l16 8v17l-16 9-17-9Z" fill="#13201f" stroke="#63817b" />
       <path d="m10 26 5 5 9-11" stroke="#98b6b0" />
@@ -72,7 +64,7 @@ const stages: { title: string; text: string; art: ReactNode }[] = [
   },
   {
     title: "Read",
-    text: "Contracts read the average, and stop if it goes stale.",
+    text: "Contracts reject the average if it goes stale.",
     art: <>
       <path d="M5 11h43a4 4 0 0 1 4 4v22a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4Z" fill="#142d26" />
       <path d="M5 18h47M10 14.5h1m3 0h1m3 0h1M20 25l-5 5 5 5m17-10 5 5-5 5M31 23l-5 14" />
@@ -80,50 +72,70 @@ const stages: { title: string; text: string; art: ReactNode }[] = [
   },
 ];
 
-const guards: { title: string; text: string; art: ReactNode }[] = [
+const guards = [
   {
     title: "Twice in a row",
     text: "An isolated outlier against a stable history is filtered.",
-    art: <svg viewBox="0 0 320 140" aria-hidden="true">
-      <polyline className="accent draw" pathLength={1} points="20,100 228,100 264,48 300,48" />
-      {[48, 84, 156].map((cx) => <circle key={cx} className="speck" cx={cx} cy="100" r="3" />)}
-      <line className="warn dash" x1="120" y1="52" x2="120" y2="92" />
-      <circle className="warn-ring" cx="120" cy="40" r="5" /><text className="label bad" x="120" y="22" textAnchor="middle">ignored</text>
-      <circle className="ring" cx="192" cy="48" r="5" /><circle className="dot" cx="228" cy="48" r="5" /><circle className="dot" cx="264" cy="48" r="5" />
-      <text className="label" x="192" y="30" textAnchor="middle">1</text><text className="label good" x="228" y="30" textAnchor="middle">2</text>
-    </svg>,
+    description: "One spike is ignored. The confirmed price moves at the second consecutive higher sample.",
+    art: <>
+      <path className="guide" d="M16 112H324M16 54H324" />
+      <path className="spot dash" d="M20 112H58V40H96V112H210V54H320" />
+      <path className="confirmed draw" pathLength={1} d="M20 112H248V54H320" />
+      {[20,96,134,172].map(cx => <circle className="sample" key={cx} cx={cx} cy="112" r="3" />)}
+      <circle className="sample" cx="58" cy="40" r="4" />
+      <circle className="sample" cx="210" cy="54" r="4" />
+      <circle className="accepted" cx="248" cy="54" r="4.5" />
+      <text className="pool" x="58" y="23">Ignored</text>
+      <text className="pool" x="210" y="36">1</text>
+      <text className="result" x="248" y="36">2</text>
+      <text className="result" x="285" y="81">Confirmed</text>
+      <text x="170" y="149">Samples 3 min apart in this example</text>
+    </>,
   },
   {
     title: "Speed limit",
-    text: "The price moves at most 0.5% a minute.",
-    art: <svg viewBox="0 0 320 140" aria-hidden="true">
-      <polyline className="warn dash" points="20,106 60,106 72,34 300,34" />
-      <polyline className="accent draw" pathLength={1} points="20,106 60,106 244,34 300,34" />
-      <path className="ink" d="M92 106a32 32 0 0 0-3.4-14.2" />
-      <text className="label bad" x="84" y="24">pool</text><text className="label good" x="168" y="92">Dwelt</text>
-    </svg>,
+    text: "After warmup, the price moves at most 0.5% a minute.",
+    description: "A sustained pool jump at minute 3 causes the first capped move at minute 6. Each 3-minute step is limited to 1.5%.",
+    art: <>
+      <path className="guide" d="M20 119H320M20 40H320" />
+      <path className="spot dash" d="M20 119H70V40H320" />
+      <path className="confirmed draw" pathLength={1} d="M20 119H120V100H170V80H220V60H270V40H320" />
+      <text className="pool" x="97" y="24">Pool spot</text>
+      <text className="result" x="254" y="98">Confirmed</text>
+      <text x="254" y="114">≤ 1.5% per step</text>
+      {[0,3,6,9,12,15,18].map(min => <text key={min} x={20 + min * 50 / 3} y="149">{min}m</text>)}
+    </>,
   },
   {
     title: "Depth check",
     text: "Pools that are too thin are refused.",
-    art: <svg viewBox="0 0 320 140" aria-hidden="true">
-      <line className="ink dash" x1="150" y1="16" x2="150" y2="126" /><text className="label" x="158" y="22">minimum depth</text>
-      <text className="label" x="30" y="48">thin pool</text><rect className="warn-box" x="30" y="56" width="78" height="16" rx="4" />
-      <path className="warn" d="M120 59l10 10M130 59l-10 10" />
-      <text className="label" x="30" y="96">deep pool</text><rect className="soft" x="30" y="104" width="236" height="16" rx="4" />
-      <path className="accent" d="M278 112l5 5 9-10" />
-    </svg>,
+    description: "The pool needs at least 50,000 ADA in its quote reserve. 25,000 fails this check and 75,000 passes.",
+    art: <>
+      <path className="guide dash" d="M204 34V148" />
+      <text x="204" y="23">50,000 ADA minimum</text>
+      <text className="pool" textAnchor="start" x="24" y="52">25,000 ADA</text>
+      <rect className="shortfall" x="24" y="62" width="90" height="14" rx="3" />
+      <path className="spot" d="M125 65l8 8m0-8-8 8" />
+      <text className="good" textAnchor="start" x="24" y="112">75,000 ADA</text>
+      <rect className="sufficient" x="24" y="122" width="270" height="14" rx="3" />
+      <path className="accent" d="M304 129l4 4 8-9" />
+    </>,
   },
   {
     title: "Freshness",
-    text: "If updates stop, reads fail.",
-    art: <svg viewBox="0 0 320 140" aria-hidden="true">
-      <rect className="stale" x="214" y="34" width="86" height="72" rx="6" /><text className="label bad" x="257" y="54" textAnchor="middle">stale</text>
-      <line className="ink" x1="20" y1="80" x2="300" y2="80" />
-      {[40, 76, 112, 148].map((cx) => <circle key={cx} className="dot" cx={cx} cy="80" r="4" />)}
-      <path className="ink dash" d="M148 100v10h66v-10" /><text className="label" x="181" y="126" textAnchor="middle">max age</text>
-      <path className="warn" d="M251 74l12 12M263 74l-12 12" />
-    </svg>,
+    text: "Reads fail once the contract’s age limit is exceeded.",
+    description: "With a six-minute freshness limit, a read fails if its validity interval extends past six minutes after the last observation.",
+    art: <>
+      <path className="guide" d="M20 84H320" />
+      <path className="accent draw" pathLength={1} d="M20 84H240" />
+      <path className="spot dash" d="M240 84H320" />
+      {[20,75,130].map(cx => <circle className="fresh" key={cx} cx={cx} cy="84" r="4" />)}
+      <text className="good" x="130" y="38">Last update</text>
+      <path className="guide" d="M130 48V72M240 38V97M130 102v9h110v-9" />
+      <text x="185" y="134">6 min limit</text>
+      <text className="pool" x="282" y="57">Stale</text>
+      <path className="spot" d="M278 80l8 8m0-8-8 8" />
+    </>,
   },
 ];
 
@@ -137,13 +149,15 @@ function ReaderCode() {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   async function copyCode() {
+    const snippet = code.current;
+    if (!snippet?.textContent) return;
     clearTimeout(timer.current);
-    try { await navigator.clipboard.writeText(READER); setCopy("Copied"); }
+    try { await navigator.clipboard.writeText(snippet.textContent); setCopy("Copied"); }
     catch {
       const selection = window.getSelection();
-      if (selection && code.current) {
+      if (selection) {
         const range = document.createRange();
-        range.selectNodeContents(code.current);
+        range.selectNodeContents(snippet);
         selection.removeAllRanges();
         selection.addRange(range);
       }
@@ -160,9 +174,9 @@ function ReaderCode() {
       </button>
     </figcaption>
     <pre ref={code}><code><span className="dim">use</span> reader.{'{'}read{'}'}{"\n\n"}
-      <span className="dim">let</span> price = <span className="fn">read</span>({"\n"}
+      <span className="dim">let</span> reading = <span className="fn">read</span>({"\n"}
       {"  tx, feed_policy, feed_name,\n  window_ms, max_staleness_ms, warmup,\n"}
-      ).<span className="fn">twap</span></code></pre>
+      ){"\n"}<span className="dim">let</span> price = reading.<span className="fn">twap</span></code></pre>
   </figure>;
 }
 
@@ -185,15 +199,10 @@ function Landing() {
   return <div className="landing">
     <Header />
     <main id="content" tabIndex={-1}>
-      <section className="hero">
-        <div className="wrap">
-          <div className="hero-copy">
-            <h1><span>Trust-minimized</span> <span>TWAP Oracle for</span> <span>Cardano DeFi</span></h1>
-            <p className="lede">Dwelt gives Cardano tokens a price that DeFi protocols can build on.</p>
-            <Actions />
-          </div>
-          <OracleArt />
-        </div>
+      <section className="wrap hero">
+        <h1>Trust-minimized TWAP Oracle for <span>Cardano DeFi</span></h1>
+        <p className="lede">Dwelt gives Cardano tokens a price that DeFi protocols can build on.</p>
+        <Actions />
       </section>
 
       <section className="wrap facts" aria-label="Native feed defaults">
@@ -246,8 +255,8 @@ function Landing() {
                 </button>)}
               </div>
             </div>
-            <div className="guard-art" id="guard-visual" role="img" aria-label={guards[guardIndex].text}>
-              <div key={guardIndex}>{guards[guardIndex].art}</div>
+            <div className="guard-art" id="guard-visual" role="img" aria-label={guards[guardIndex].description}>
+              <svg key={guardIndex} viewBox="0 0 340 168" textAnchor="middle" aria-hidden="true">{guards[guardIndex].art}</svg>
             </div>
           </div>
         </div>
@@ -261,9 +270,9 @@ function Landing() {
             <ReaderCode />
             <span className="link" aria-hidden="true" />
             <figure className="reading">
-              <figcaption>Illustrative reading</figcaption>
+              <figcaption>Formatted example</figcaption>
               <dl>
-                <div><dt>TWAP · ADA</dt><dd className="fn">0.000000011769</dd></div>
+                <div><dt>TWAP · ADA/tMIN</dt><dd className="fn">0.000000011769</dd></div>
                 <div><dt>as_of</dt><dd>2 min ago</dd></div>
                 <div><dt>effective_window_ms</dt><dd>1,860,000</dd></div>
                 <div><dt>base</dt><dd>tMIN</dd></div>
