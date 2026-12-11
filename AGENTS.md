@@ -73,7 +73,7 @@ A local throwaway chain for development and integration tests. Its `dev` is a **
 
 ## Dwelt validators and Settings
 
-The `feed` validator authenticates the pool and maintains its price history. The `perp` validator uses that feed to open and settle positions against individual LP offers. The `pool` validator supplies a controllable pool for local tests. See [the Dwelt protocol spec](dwelt.md) for the transaction rules.
+The ADA/USD market uses `tracked` for pool history and evidence of reserve changes. The `dollar` validator reads that history and the pinned stablecoin/USD report for opening, settlement and liquidation. The `pool` and `fx` validators supply the two simulated inputs for local tests. Existing token/ADA deployments use the original `feed` and `perp` validators. See [the Dwelt protocol spec](dwelt.md) for the transaction rules.
 
 The feed reads its parameters and pause flag from a Settings reference input. The precompiled Settings validator ships with `@contracts-library/meshjs`. Keep that package and `input-output-hk/contracts-library-aiken` pinned and update them together. Both are pre-release and unaudited. The deployment CLI initializes Settings. To change the pause flag, run `just -f off-chain/Justfile cli pause` or `unpause` through the same recipe, then run `just -f off-chain/Justfile cli apply-settings` after the delay.
 
