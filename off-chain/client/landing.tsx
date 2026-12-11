@@ -146,6 +146,7 @@ function Actions() {
 
 function Landing() {
   const [guardIndex, setGuardIndex] = useState(0);
+  const activeGuard = guards[guardIndex];
   useEffect(() => {
     document.title = "Dwelt: Trust-minimized TWAP Oracle for Cardano DeFi";
     document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
@@ -217,8 +218,11 @@ function Landing() {
                 </button>)}
               </div>
             </div>
-            <div className="guard-art" id="guard-visual" role="img" aria-label={guards[guardIndex].description}>
-              <svg key={guardIndex} viewBox="0 0 340 168" textAnchor="middle" aria-hidden="true">{guards[guardIndex].art}</svg>
+            <div className="guard-view" id="guard-visual" aria-live="polite" aria-atomic="true">
+              <p>{activeGuard.text}</p>
+              <div className="guard-art" role="img" aria-label={activeGuard.description}>
+                <svg key={guardIndex} viewBox="0 0 340 168" textAnchor="middle" aria-hidden="true">{activeGuard.art}</svg>
+              </div>
             </div>
           </div>
         </div>

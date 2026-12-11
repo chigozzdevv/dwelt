@@ -168,7 +168,10 @@
 .guard span:first-child { font-weight: 525; font-size: 18px; letter-spacing: -.022em; }
 .guard span + span { margin: 0; font-size: 15px; }
 .guard[aria-pressed="true"] { border-color: var(--mint); color: var(--mint); background: linear-gradient(90deg, #74e0bb0d, transparent); }
-.guard:hover span:first-child { color: var(--mint); }
+@media (hover: hover) {
+  .guard:hover span:first-child { color: var(--mint); }
+}
+.guard-view > p { display: none; }
 .guard-art {
   display: grid;
   place-items: center;
@@ -250,10 +253,29 @@
   .section .wrap { padding-block: 56px; }
   .section h2 { font-size: clamp(29px, 6.3vw, 36px); }
   .guards, .build { grid-template-columns: minmax(0, 1fr); }
+  #guards .wrap { padding-block: clamp(32px, 7svh, 56px); }
+  .guards { gap: 16px; }
   .guard-art { aspect-ratio: 1.75; }
-  .guard-list { margin-top: 26px; }
-  .guard span + span { font-size: 14px; }
-  .guard span:first-child { font-size: 17px; }
+  .guard-list { margin-top: 24px; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .guard {
+    min-height: 44px;
+    padding: 6px;
+    place-items: center;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+  }
+  .guard[aria-pressed="true"] { background: #152a23; border-color: #407764; }
+  .guard span:first-child { font-size: 14px; }
+  .guard span + span { display: none; }
+  .guard-view > p {
+    display: block;
+    min-height: 3em;
+    margin-bottom: 12px;
+    color: var(--soft);
+    font-size: 14px;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
   .build { margin-top: 24px; gap: 12px; }
   .link { display: none; }
   .code pre { font-size: min(3.37vw, 14px); padding-block: 22px; }
