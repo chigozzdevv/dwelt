@@ -1,10 +1,10 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { HoldSim } from "./hold-sim";
-import { SignalField } from "./signal-field";
+import { Brand, GitHub, Header } from "./header";
+import { OracleArt } from "./oracle-art";
 import "./landing.css";
 
-const REPO = "https://github.com/chigozzdevv/dwelt";
 const READER = `use reader.{read}
 
 let price = read(
@@ -39,31 +39,44 @@ const stages: { title: string; text: string; art: ReactNode }[] = [
   {
     title: "Pool",
     text: "Every price starts in a real DEX pool.",
-    art: <div className="mini">
-      <div className="mini-head"><span className="coins"><i /><i /></span>tMIN / ADA</div>
-      <div className="meter"><span><b style={{ width: "74%" }} /></span>ADA</div>
-      <div className="meter"><span><b style={{ width: "58%" }} /></span>tMIN</div>
-    </div>,
+    art: <>
+      <path fill="#182c27" d="M4 17v18c0 9 33 9 33 0V17" />
+      {[35,29,23].map(y => <path key={y} d={`M4 ${y}c0 9 33 9 33 0`} />)}
+      <ellipse cx="20.5" cy="17" rx="16.5" ry="7" fill="#244538" />
+      <path stroke="#8aadfa" fill="#16243a" d="M28 24v15c0 7 27 7 27 0V24Z" />
+      <g stroke="#8aadfa">
+        <ellipse cx="41.5" cy="24" rx="13.5" ry="6" fill="#243a59" />
+        <path d="M28 29c0 7 27 7 27 0M28 34c0 7 27 7 27 0" />
+      </g>
+    </>,
   },
   {
     title: "Observe",
     text: "Anyone can record that price on chain.",
-    art: <ul className="mini checks"><li>Real pool</li><li>Deep enough</li><li>Spaced in time</li></ul>,
+    art: <>
+      <path d="M3 24 29 11l26 13-26 13Z" fill="#163831" />
+      <path d="M3 30l26 13 26-13M29 8v7M3 16v4m52-4v4" opacity=".65" />
+      <ellipse cx="29" cy="24" rx="12" ry="6" />
+      <ellipse cx="29" cy="24" rx="5" ry="2.5" fill="currentColor" />
+    </>,
   },
   {
     title: "Confirm",
     text: "A price counts once it shows up twice in a row.",
-    art: <svg viewBox="0 0 200 110" aria-hidden="true">
-      <line className="ink dash" x1="62" y1="34" x2="150" y2="34" />
-      <polyline className="accent draw" pathLength={1} points="10,82 126,82 152,34 190,34" />
-      <circle className="ring" cx="86" cy="34" r="4.5" /><circle className="dot" cx="126" cy="34" r="4.5" />
-      <text className="num" x="86" y="18" textAnchor="middle">1</text><text className="num" x="126" y="18" textAnchor="middle">2</text>
-    </svg>,
+    art: <>
+      <path d="M3 18 20 9l16 8v17l-16 9-17-9Z" fill="#13201f" stroke="#63817b" />
+      <path d="m10 26 5 5 9-11" stroke="#98b6b0" />
+      <path d="M22 18 39 9l16 8v17l-16 9-17-9Z" fill="#193d32" />
+      <path d="m31 26 5 5 10-11" strokeWidth="2" />
+    </>,
   },
   {
     title: "Read",
     text: "Contracts read the average, and stop if it goes stale.",
-    art: <div className="mini"><code>read(tx, …)</code><span className="ticked">Fresh</span><span className="ticked">Warmed up</span></div>,
+    art: <>
+      <path d="M5 11h43a4 4 0 0 1 4 4v22a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4Z" fill="#142d26" />
+      <path d="M5 18h47M10 14.5h1m3 0h1m3 0h1M20 25l-5 5 5 5m17-10 5 5-5 5M31 23l-5 14" />
+    </>,
   },
 ];
 
@@ -118,12 +131,6 @@ function Icon({ name }: { name: IconName }) {
   return <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">{icons[name]}</svg>;
 }
 
-function Mark() {
-  return <svg className="mark" viewBox="0 0 22 16" aria-hidden="true">
-    <polygon points="5,0 10,0 5,16 0,16" /><polygon points="17,0 22,0 17,16 12,16" />
-  </svg>;
-}
-
 function ReaderCode() {
   const code = useRef<HTMLPreElement>(null);
   const [copy, setCopy] = useState("Copy");
@@ -159,52 +166,54 @@ function ReaderCode() {
   </figure>;
 }
 
+function Actions() {
+  return <div className="actions">
+    <a className="btn btn-solid" href="/demo">Open demo
+      <svg width="19" height="18" viewBox="0 0 20 18" fill="none" stroke="currentColor" strokeWidth="1.65" aria-hidden="true"><path d="M2 9h15m-6-6 6 6-6 6" /></svg>
+    </a>
+    <a className="btn btn-line" href="/feeds">View feed</a>
+  </div>;
+}
+
 function Landing() {
-  const [opened, setOpened] = useState(false);
   const [guardIndex, setGuardIndex] = useState(0);
-  const menu = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     document.title = "Dwelt: Trust-minimized TWAP Oracle for Cardano DeFi";
     document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
   }, []);
 
   return <div className="landing">
-    <header className="bar" onKeyDown={event => {
-      if (opened && event.key === "Escape") { setOpened(false); menu.current?.focus(); }
-    }} onBlur={event => {
-      if (!event.currentTarget.contains(event.relatedTarget)) setOpened(false);
-    }}>
-      <div className="wrap top">
-        <a className="brand" href="/" aria-label="Dwelt home"><span className="brand-mark" aria-hidden="true" /><strong>Dwelt</strong></a>
-        <button type="button" className="menu" ref={menu} aria-controls="primary-nav" aria-expanded={opened}
-          aria-label={opened ? "Close menu" : "Open menu"} onClick={() => setOpened(!opened)}><span /><span /></button>
-        <nav aria-label="Primary" id="primary-nav" className={opened ? "open" : undefined} onClick={() => setOpened(false)}>
-          <a href="#how">How it works</a>
-          <a href="#guards">Defences</a>
-          <a href="#read">Builders</a>
-          <a href="/demo">Demo</a>
-          <a href={REPO} target="_blank" rel="noreferrer">GitHub</a>
-        </nav>
-        <a className="btn btn-solid" href="/feeds">View feeds</a>
-      </div>
-    </header>
-
+    <Header />
     <main id="content" tabIndex={-1}>
-      <section className="hero" data-enter>
-        <SignalField />
+      <section className="hero">
         <div className="wrap">
-          <h1>Trust-minimized TWAP Oracle for Cardano DeFi</h1>
-          <p className="lede">Dwelt gives Cardano tokens a price that DeFi protocols can build on.</p>
-          <div className="actions">
-            <a className="btn btn-solid" href="/feeds">View feeds <span aria-hidden="true">→</span></a>
-            <a className="btn btn-line" href={REPO} target="_blank" rel="noreferrer">GitHub</a>
+          <div className="hero-copy">
+            <h1><span>Trust-minimized</span> <span>TWAP Oracle for</span> <span>Cardano DeFi</span></h1>
+            <p className="lede">Dwelt gives Cardano tokens a price that DeFi protocols can build on.</p>
+            <Actions />
           </div>
-          <HoldSim />
+          <OracleArt />
         </div>
       </section>
 
       <section className="wrap facts" aria-label="Native feed defaults">
         {facts.map(([figure, text]) => <div key={text}><strong>{figure}</strong><p>{text}</p></div>)}
+      </section>
+
+      <section className="section" id="how">
+        <div className="wrap">
+          <h2>A price has to stay before it counts.</h2>
+          <HoldSim />
+          <div className="stages">
+            {stages.map((stage) => <article className="stage" key={stage.title}>
+              <div className="stage-art">
+                <svg viewBox="0 0 58 52" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">{stage.art}</svg>
+              </div>
+              <h3>{stage.title}</h3>
+              <p>{stage.text}</p>
+            </article>)}
+          </div>
+        </div>
       </section>
 
       <section className="section" id="why">
@@ -225,28 +234,17 @@ function Landing() {
         </div>
       </section>
 
-      <section className="section" id="how">
-        <div className="wrap">
-          <h2>A price has to stay before it counts.</h2>
-          <div className="stages">
-            {stages.map((stage) => <article className="stage" key={stage.title}>
-              <div className="stage-art">{stage.art}</div>
-              <h3>{stage.title}</h3>
-              <p>{stage.text}</p>
-            </article>)}
-          </div>
-        </div>
-      </section>
-
       <section className="section" id="guards">
         <div className="wrap">
-          <h2>Four checks stand between a pool and your contract.</h2>
           <div className="guards">
-            <div className="guard-list" role="group" aria-label="Defences">
-              {guards.map((guard, index) => <button type="button" key={guard.title} className="guard"
-                onClick={() => setGuardIndex(index)} aria-pressed={guardIndex === index} aria-controls="guard-visual">
-                <span>{guard.title}</span><span>{guard.text}</span>
-              </button>)}
+            <div>
+              <h2>Four checks stand between a pool and your contract.</h2>
+              <div className="guard-list" role="group" aria-label="Defences">
+                {guards.map((guard, index) => <button type="button" key={guard.title} className="guard"
+                  onClick={() => setGuardIndex(index)} aria-pressed={guardIndex === index} aria-controls="guard-visual">
+                  <span>{guard.title}</span><span>{guard.text}</span>
+                </button>)}
+              </div>
             </div>
             <div className="guard-art" id="guard-visual" role="img" aria-label={guards[guardIndex].text}>
               <div key={guardIndex}>{guards[guardIndex].art}</div>
@@ -278,22 +276,21 @@ function Landing() {
 
       <section className="section closing">
         <div className="wrap">
-          <Mark />
-          <h2>Try the demo.</h2>
-          <p className="lede">Supply ADA or borrow against collateral priced by Dwelt.</p>
-          <div className="actions">
-            <a className="btn btn-solid" href="/demo">Open lending <span aria-hidden="true">→</span></a>
-            <a className="btn btn-line" href={REPO} target="_blank" rel="noreferrer">GitHub</a>
+          <div>
+            <h2>Try the demo.</h2>
+            <p className="lede">Supply ADA or borrow against collateral priced by Dwelt.</p>
           </div>
+          <Actions />
         </div>
       </section>
     </main>
-
     <footer className="wrap foot">
-      <a className="brand" href="/" aria-label="Dwelt home"><span className="brand-mark" aria-hidden="true" /><strong>Dwelt</strong></a>
+      <Brand />
       <nav aria-label="Footer">
-        <a href="/demo">Demo</a>
-        <a href={REPO} target="_blank" rel="noreferrer">GitHub</a>
+        <a href="#how">How it works</a>
+        <a href="#guards">Defences</a>
+        <a href="#read">Builders</a>
+        <GitHub />
       </nav>
     </footer>
   </div>;
