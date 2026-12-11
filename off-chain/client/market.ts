@@ -1,5 +1,5 @@
-import { BlockfrostProvider, BrowserWallet, deserializeAddress, YaciProvider } from "@meshsdk/core";
-import { DweltMarket, PRICE_SCALE, resolveDevnetNetwork, settlePosition, type MarketDeployment, type Position } from "../src/index.js";
+import { BlockfrostProvider, BrowserWallet, deserializeAddress, YaciProvider, type BuiltTx } from "@meshsdk/core";
+import { DweltMarket, PRICE_SCALE, fxReportStatus, resolveDevnetNetwork, settlePosition, type MarketDeployment, type Position, type PriceReading } from "../src/index.js";
 
 export type DemoNetwork = "preprod" | "preview" | "devnet";
 
@@ -10,6 +10,57 @@ export interface DemoConfig {
   deployment: MarketDeployment | null;
 }
 
+export type RunAction = (action: (market: DweltMarket) => Promise<BuiltTx>, label: string) => void;
+export type MarketView = ReturnType<typeof marketView>;
+
+export function marketView(deployment?: MarketDeployment | null) {
+  const usd = deployment?.usd;
+  const base = usd ? "ADA" : deployment?.baseSymbol ?? "";
+  const quote = usd ? "USD" : "ADA";
+  return { base, quote, usd, pair: base ? `${base}/${quote}` : "Market unavailable",
+    decimals: usd ? 6 : deployment?.baseDecimals ?? 6, stable: usd?.stableSymbol || "stable token",
+    windowMs: deployment?.windowMs ?? 60_000, maxStalenessMs: deployment?.maxStalenessMs ?? 0, fixture: Boolean(deployment?.fixture) };
+}
+
+export function readingAt(view: MarketView, reading: PriceReading | null, now: number): PriceReading | null {
+  if (!reading) return null;
+  const time = BigInt(now);
+  const maxAge = BigInt(view.maxStalenessMs);
+  const poolExpired = time - reading.lastObservationMs > maxAge ||
+    (reading.changedAfter != null && reading.changedAfter > 0n && time - reading.changedAfter > maxAge);
+  const status = reading.status === "live" && poolExpired ? "stale" : reading.status;
+  let usd = reading.usd;
+  if (view.usd && usd?.status === "live" && usd.stableUsdMicros != null && usd.observedAtMs != null && usd.expiresAtMs != null) {
+    const fx = fxReportStatus({ stableUsdMicros: usd.stableUsdMicros, observedAtMs: usd.observedAtMs, expiresAtMs: usd.expiresAtMs }, view.usd.fx.maxAgeMs, time);
+    if (fx !== "live") usd = { ...usd, status: fx, twap: null, confirmed: null, spot: null };
+  }
+  return status === reading.status && usd === reading.usd ? reading : { ...reading, status, usd };
+}
+
+export function activeMark(view: MarketView, reading: PriceReading | null) {
+  if (!view.usd) return reading?.status === "live" ? reading.twap : null;
+  return reading?.status === "live" && reading.usd?.status === "live" ? reading.usd.twap : null;
+}
+
+export function isLive(view: MarketView, reading: PriceReading | null) {
+  return reading?.status === "live" && (!view.usd || reading.usd?.status === "live") && activeMark(view, reading) !== null;
+}
+
+export function outageDeadline(view: MarketView, reading: PriceReading | null) {
+  if (!view.usd || !reading) return null;
+  let earliest = reading.lastObservationUpperMs;
+  if (reading.changedAfter && reading.changedAfter < earliest) earliest = reading.changedAfter;
+  const fxExpiry = reading.usd?.expiresAtMs;
+  if (fxExpiry != null && fxExpiry < earliest) earliest = fxExpiry;
+  return earliest + BigInt(view.usd.outageMs);
+}
+
+export function timestamp(ms: bigint | null | undefined) {
+  if (ms == null) return "—";
+  return new Date(Number(ms)).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
+}
+
 export async function connectMarket(config: DemoConfig, wallet?: BrowserWallet) {
   if (!config.connected) throw new Error("Configure a Cardano provider in .env.local.");
   if (!config.deployment) throw new Error("Deploy the demo market to load live prices and positions.");
@@ -18,7 +69,7 @@ export async function connectMarket(config: DemoConfig, wallet?: BrowserWallet) 
   const provider = config.kind === "yaci" ? new YaciProvider(url) : new BlockfrostProvider(url);
   const network = config.network === "devnet" ? await resolveDevnetNetwork(provider) : config.network;
   const market = new DweltMarket({ provider, network, wallet, deployment: config.deployment });
-  return { market, provider };
+  return { market, provider, network: config.network };
 }
 
 export async function getConfig(): Promise<DemoConfig> {
@@ -60,7 +111,7 @@ export function units(value: bigint, decimals = 6, precision = 6) {
   return `${value < 0n ? "−" : ""}${(absolute / scale).toLocaleString("en-US")}${fraction ? `.${fraction}` : ""}`;
 }
 
-export function priceInAda(raw: bigint, decimals: number) {
+export function displayPrice(raw: bigint, decimals: number) {
   return Number(raw) * 10 ** (decimals - 6) / Number(PRICE_SCALE);
 }
 
@@ -69,7 +120,7 @@ export function formatPrice(price: number) {
 }
 
 export function markText(raw: bigint | null | undefined, decimals: number) {
-  return raw === null || raw === undefined ? "—" : formatPrice(priceInAda(raw, decimals));
+  return raw === null || raw === undefined ? "—" : formatPrice(displayPrice(raw, decimals));
 }
 
 export function leverageText(size: bigint | null, entryPrice: bigint | null, margin: bigint | null) {
@@ -81,8 +132,12 @@ export function leverageText(size: bigint | null, entryPrice: bigint | null, mar
   return `${units(hundredths, 2)}×`;
 }
 
-export function pnl(position: Position, price: bigint): bigint {
-  return settlePosition(position, price).pnl;
+export function payoutLimits(position: Pick<Position, "side" | "size" | "margin" | "reserve" | "entryPrice">, usd: boolean) {
+  // At this upper mark, integer P&L has reached its limit for either direction.
+  const upper = usd ? position.size * position.entryPrice + 1n : position.entryPrice + (position.reserve + position.margin) * PRICE_SCALE;
+  const lowPnl = settlePosition(position, 1n, usd ? "usd" : undefined).pnl;
+  const highPnl = settlePosition(position, upper, usd ? "usd" : undefined).pnl;
+  return position.side === "long" ? { profit: highPnl, loss: -lowPnl } : { profit: lowPnl, loss: -highPnl };
 }
 
 export function share(id: { txHash: string; outputIndex: number }) {

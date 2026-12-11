@@ -1,30 +1,21 @@
-import type { BuiltTx } from "@meshsdk/core";
-import React, { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import React, { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { PRICE_SCALE, settlePosition, type DweltMarket, type Offer, type Position, type PriceReading, type Side } from "../src/index.js";
-import { PriceChart } from "./price-chart";
-import { ada, amount, connectMarket, enableWallet, explorer, getConfig, leverageText, markText, pnl, relativeTime, share, shorten, units, wallets, type DemoConfig, type MarketConnection, type Session } from "./market";
+import { PRICE_SCALE, liquidationPrice, type Offer, type Position, type PriceReading, type Side } from "../src/index.js";
+import { PriceChart, type MarkPoint } from "./price-chart";
+import { activeMark, ada, amount, connectMarket, enableWallet, explorer, getConfig, isLive, leverageText, marketView, markText, payoutLimits, readingAt, relativeTime, share, shorten, units, wallets, type DemoConfig, type MarketConnection, type MarketView, type RunAction, type Session } from "./market";
+import { FeedStatus, Metric, Oracle } from "./oracle";
+import { Positions } from "./positions";
 import "./styles.css";
 
 const pages = { trade: "Trade", lp: "LP", oracle: "Oracle" } as const;
 type Page = keyof typeof pages;
-type MarketState = { reading: PriceReading | null; offers: Offer[]; positions: Position[] };
-type Action = (market: DweltMarket) => Promise<BuiltTx>;
-const emptyMarket: MarketState = { reading: null, offers: [], positions: [] };
+type MarketState = { reading: PriceReading | null; offers: Offer[] | null; positions: Position[] | null; marks: MarkPoint[]; provenOutage: boolean };
+const emptyMarket: MarketState = { reading: null, offers: null, positions: null, marks: [], provenOutage: false };
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 function currentPage(): Page {
   const hash = window.location.hash.slice(1);
   return hash === "lp" || hash === "oracle" ? hash : "trade";
-}
-
-function Status({ reading, connected }: { reading: PriceReading | null; connected?: boolean }) {
-  const status = reading?.status ?? (connected ? "waiting" : "offline");
-  return <span className={`feed-status ${status}`}><i />{status === "live" ? "Feed live" : status === "thin" ? "Low depth" : status === "waiting" ? "Waiting for feed" : status}</span>;
-}
-
-function Metric({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="metric"><span>{label}</span><strong>{children}</strong></div>;
 }
 
 function WalletMenu({ session, shown, show, onConnect, onDisconnect }: {
@@ -49,31 +40,32 @@ function WalletMenu({ session, shown, show, onConnect, onDisconnect }: {
   </div>;
 }
 
-function Trade({ data, symbol, decimals, windowMs, owner, busy, enabled, now, run, openWallet }: {
-  data: MarketState; symbol: string; decimals: number; owner?: string; busy: boolean;
-  enabled: boolean; windowMs: number; now: number; run: (action: Action, label: string) => void; openWallet: () => void;
+function Trade({ data, view, owner, busy, enabled, now, run, openWallet }: {
+  data: MarketState; view: MarketView; owner?: string; busy: boolean;
+  enabled: boolean; now: number; run: RunAction; openWallet: () => void;
 }) {
   const { reading, offers, positions } = data;
   const [side, chooseSide] = useState<Side>("long");
   const [sizeInput, setSize] = useState("");
   const [marginInput, setMargin] = useState("");
-  const [amending, amend] = useState<string>();
-  const [extraMargin, setExtraMargin] = useState("");
-  const size = amount(sizeInput, decimals);
+  const size = amount(sizeInput, view.decimals);
   const margin = ada(marginInput);
-  const mark = reading?.twap ?? null;
-  const notional = size && mark ? size * mark / PRICE_SCALE : null;
-  const reserve = offers.reduce((total, offer) => total + offer.reserve, 0n);
-  const matching = size && mark && notional ? offers.filter((offer) => size * mark <= offer.reserve * PRICE_SCALE) : [];
+  const mark = activeMark(view, reading);
+  const live = isLive(view, reading);
+  const usd = view.usd;
+  const scaledValue = size && mark ? size * mark : null;
+  const notional = scaledValue === null ? null : scaledValue / PRICE_SCALE;
+  const exposure = usd ? size : notional;
+  const available = offers?.reduce((total, offer) => total + offer.reserve, 0n);
+  const matching = offers?.filter((offer) => scaledValue !== null && exposure && exposure > 0n &&
+    (usd ? exposure <= offer.reserve : scaledValue <= offer.reserve * PRICE_SCALE)) ?? [];
   const quote = matching.find((offer) => offer.owner !== owner) ?? matching[0];
-  // The smallest valid mark is one scaled price unit.
-  const floorPnl = quote && size && mark && margin
-    ? settlePosition({ side, size, entryPrice: mark, margin, reserve: quote.reserve }, 1n).pnl : null;
-  const maxProfit = side === "long" ? quote?.reserve : floorPnl;
-  const maxLoss = side === "short" ? margin : floorPnl === null ? null : -floorPnl;
-  const ownPositions = positions.filter((position) => position.trader === owner);
-  const live = reading?.status === "live";
-  const tradeReason = !owner ? "Connect wallet to trade" : !live ? "Waiting for a fresh price" : !size || !margin ? "Enter size and margin" : !quote ? "No matching liquidity" : null;
+  const preview = size && mark && margin ? { side, size, entryPrice: mark, margin } : null;
+  const limits = preview && quote ? payoutLimits({ ...preview, reserve: quote.reserve }, Boolean(usd)) : null;
+  const threshold = preview && usd ? liquidationPrice(preview, usd.maintenanceBps) : null;
+  const underMargined = usd && size && margin && (size > margin * BigInt(usd.maxLeverage) || margin * 10_000n <= size * BigInt(usd.maintenanceBps));
+  const tradeReason = !owner ? "Connect wallet to trade" : !live ? "Waiting for a fresh price" : !size || !margin ? "Enter size and margin"
+    : underMargined ? "Increase margin" : !quote ? "No matching liquidity" : null;
 
   function open(event: FormEvent) {
     event.preventDefault();
@@ -85,15 +77,16 @@ function Trade({ data, symbol, decimals, windowMs, owner, busy, enabled, now, ru
   return <main className="trade-layout">
     <section className="market-column">
       <div className="market-header">
-        <div className="market-identity"><span className="market-icon" aria-hidden="true">{symbol.slice(0, 1)}</span><div><h1>{symbol}/ADA</h1><span>Isolated perpetual</span></div></div>
+        <div className="market-identity"><span className="market-icon" aria-hidden="true">{view.base.slice(0, 1)}</span><div><h1>{view.pair}</h1><span>{view.fixture ? "Local fixture · Isolated perpetual" : "Isolated perpetual"}</span></div></div>
         <div className="metrics">
-          <Metric label="Dwelt mark">{markText(mark, decimals)}</Metric>
-          <Metric label="Pool spot">{markText(reading?.spot, decimals)}</Metric>
-          <Metric label="Available liquidity">{units(reserve)} ADA</Metric>
+          <Metric label={`Dwelt mark (${view.quote})`}>{markText(mark, view.decimals)}</Metric>
+          <Metric label={usd ? `Pool spot (${view.stable})` : "Pool spot"}>{markText(reading?.spot, view.decimals)}</Metric>
+          <Metric label="Available liquidity">{available == null ? "—" : `${units(available)} ADA`}</Metric>
           <Metric label="Last observation">{reading ? relativeTime(reading.lastObservationMs, now) : "—"}</Metric>
         </div>
+        <div className="mobile-health"><FeedStatus reading={reading} connected={enabled} view={view} /></div>
       </div>
-      <PriceChart reading={reading} symbol={symbol} baseDecimals={decimals} windowMs={windowMs} />
+      <PriceChart key={view.pair} reading={reading} pair={view.pair} baseDecimals={view.decimals} windowMs={view.windowMs} observedMarks={usd ? data.marks : undefined} />
     </section>
 
     <aside className="order-panel">
@@ -103,63 +96,43 @@ function Trade({ data, symbol, decimals, windowMs, owner, busy, enabled, now, ru
           <button type="button" className={`long ${side === "long" ? "active" : ""}`} aria-pressed={side === "long"} onClick={() => chooseSide("long")}>Long</button>
           <button type="button" className={`short ${side === "short" ? "active" : ""}`} aria-pressed={side === "short"} onClick={() => chooseSide("short")}>Short</button>
         </div>
-        <label className="ticket-field">Size<div><input value={sizeInput} onChange={(event) => setSize(event.target.value)} inputMode="decimal" placeholder="0.00" /><span>{symbol}</span></div></label>
+        <label className="ticket-field">Size<div><input value={sizeInput} onChange={(event) => setSize(event.target.value)} inputMode="decimal" placeholder="0.00" /><span>{view.base}</span></div></label>
         <label className="ticket-field">Margin<div><input value={marginInput} onChange={(event) => setMargin(event.target.value)} inputMode="decimal" placeholder="0.00" /><span>ADA</span></div></label>
         <div className="order-details">
-          <Metric label="Entry price">{mark === null ? "—" : `${markText(mark, decimals)} ADA`}</Metric>
-          <Metric label="Position value">{notional === null ? "—" : `${units(notional)} ADA`}</Metric>
-          <Metric label="Entry leverage">{leverageText(size, mark, margin)}</Metric>
+          <Metric label="Entry price">{mark === null ? "—" : `${markText(mark, view.decimals)} ${view.quote}`}</Metric>
+          <Metric label="Position value">{notional === null ? "—" : `${units(notional)} ${view.quote}`}</Metric>
+          <Metric label="Entry leverage">{leverageText(size, usd ? PRICE_SCALE : mark, margin)}{usd && ` / ${usd.maxLeverage}× max`}</Metric>
+          {usd && <Metric label="Liquidation price (USD)">{!preview || underMargined ? "—" : threshold === null ? "None" : markText(threshold, 6)}</Metric>}
           {quote?.owner === owner && owner && <Metric label="Counterparty">Your LP offer</Metric>}
-          <Metric label="Max profit">{maxProfit == null ? "—" : `${units(maxProfit)} ADA`}</Metric>
-          <Metric label="Max loss">{maxLoss == null ? "—" : `${units(maxLoss)} ADA`}</Metric>
+          <Metric label="Max profit">{limits ? `${units(limits.profit)} ADA` : "—"}</Metric>
+          <Metric label="Max loss">{limits ? `${units(limits.loss)} ADA` : "—"}</Metric>
         </div>
         <button className="primary-button" disabled={busy || Boolean(owner && (!enabled || tradeReason))}>{busy ? "Transaction in progress…" : tradeReason ?? `Open ${side}`}</button>
       </form>
     </aside>
 
-    <section className="positions-panel">
-      <div className="panel-heading"><h2>Positions</h2><span>{owner ? ownPositions.length : null}</span></div>
-      {ownPositions.length ? <div className="table-scroll"><table><thead><tr><th>Market</th><th>Side</th><th>Size</th><th>Entry</th><th>Margin</th><th title="Entry value divided by current margin">Leverage on margin</th><th>Unrealized P&L</th><th>Actions</th></tr></thead><tbody>
-        {ownPositions.map((position) => {
-          const id = share(position.utxo.input);
-          const profit = mark === null ? null : pnl(position, mark);
-          return <React.Fragment key={id}><tr>
-            <td>{symbol}/ADA</td><td className={position.side === "long" ? "positive" : "negative"}>{position.side === "long" ? "Long" : "Short"}</td>
-            <td>{units(position.size, decimals)} {symbol}</td><td>{markText(position.entryPrice, decimals)}</td>
-            <td>{units(position.margin)} ADA</td><td>{leverageText(position.size, position.entryPrice, position.margin)}</td>
-            <td className={profit === null ? "" : profit >= 0n ? "positive" : "negative"}>{profit === null ? "—" : `${profit > 0n ? "+" : ""}${units(profit)} ADA`}</td>
-            <td className="table-actions"><button className="text-button" type="button" disabled={busy} onClick={() => { amend(amending === id ? undefined : id); setExtraMargin(""); }}>Add margin</button>
-              <button className="secondary-button" type="button" disabled={!enabled || busy || !live} onClick={() => run((market) => market.closePosition(position), "Position closed")}>Close</button></td>
-          </tr>{amending === id && <tr><td colSpan={8}><form className="inline-form" onSubmit={(event) => {
-            event.preventDefault();
-            const value = ada(extraMargin);
-            if (value) run((market) => market.addMargin(position, value), "Margin added");
-          }}><label>Additional margin <input inputMode="decimal" placeholder="0.00 ADA" value={extraMargin} onChange={(event) => setExtraMargin(event.target.value)} /></label>
-            <button type="submit" className="secondary-button" disabled={!enabled || busy || !ada(extraMargin)}>Confirm</button></form></td></tr>}</React.Fragment>;
-        })}
-      </tbody></table></div> : <div className="empty-panel">{owner ? "No open positions" : "Connect your wallet to view positions"}</div>}
-    </section>
+    <Positions view={view} positions={positions} reading={reading} owner={owner} busy={busy} provenOutage={data.provenOutage} run={run} openWallet={openWallet} />
   </main>;
 }
 
-function Liquidity({ data, owner, enabled, busy, run, openWallet }: {
-  data: MarketState; owner?: string; enabled: boolean; busy: boolean; run: (action: Action, label: string) => void; openWallet: () => void;
+function Liquidity({ data, view, owner, enabled, busy, run, openWallet }: {
+  data: MarketState; view: MarketView; owner?: string; enabled: boolean; busy: boolean; run: RunAction; openWallet: () => void;
 }) {
   const [input, setInput] = useState("");
   const reserve = ada(input);
-  const mine = data.offers.filter((offer) => offer.owner === owner);
-  const filled = data.positions.filter((position) => position.lp === owner).reduce((sum, position) => sum + position.reserve, 0n);
-  const available = data.offers.reduce((sum, offer) => sum + offer.reserve, 0n);
+  const mine = data.offers?.filter((offer) => offer.owner === owner);
+  const filled = data.positions?.filter((position) => position.lp === owner).reduce((sum, position) => sum + position.reserve, 0n);
+  const available = data.offers?.reduce((sum, offer) => sum + offer.reserve, 0n);
 
   return <main className="workspace">
-    <header className="workspace-header"><h1>Liquidity</h1><div className="metrics"><Metric label="Available liquidity">{units(available)} ADA</Metric>
-      <Metric label="Your liquidity in use">{owner ? `${units(filled)} ADA` : "—"}</Metric></div></header>
+    <header className="workspace-header"><h1>Liquidity</h1><div className="metrics"><Metric label="Available liquidity">{available == null ? "—" : `${units(available)} ADA`}</Metric>
+      <Metric label="Your liquidity in use">{owner && filled != null ? `${units(filled)} ADA` : "—"}</Metric></div></header>
     <div className="workspace-columns">
-      <section className="panel"><div className="panel-heading"><h2>Your offers</h2><span>{owner ? mine.length : ""}</span></div>
-        {mine.length ? <div className="table-scroll"><table><thead><tr><th>Offer</th><th>Available</th><th>Action</th></tr></thead><tbody>{mine.map((offer) => <tr key={share(offer.utxo.input)}>
+      <section className="panel"><div className="panel-heading"><h2>Your offers</h2><span>{owner ? mine?.length : ""}</span></div>
+        {mine?.length ? <div className="table-scroll"><table><thead><tr><th>Offer</th><th>Available</th><th>Action</th></tr></thead><tbody>{mine.map((offer) => <tr key={share(offer.utxo.input)}>
           <td className="muted">{shorten(offer.utxo.input.txHash)}#{offer.utxo.input.outputIndex}</td><td>{units(offer.reserve)} ADA</td>
           <td><button className="secondary-button" disabled={!enabled || busy} type="button" onClick={() => run((market) => market.withdrawOffer(offer), "Liquidity withdrawn")}>Withdraw</button></td>
-        </tr>)}</tbody></table></div> : <div className="empty-panel">{owner ? "No unfilled offers" : "Connect your wallet to view offers"}</div>}</section>
+        </tr>)}</tbody></table></div> : <div className="empty-panel">{!owner ? "Connect your wallet to view offers" : mine ? "No unfilled offers" : "Offers unavailable"}</div>}</section>
       <section className="panel"><div className="panel-heading"><h2>Add liquidity</h2></div>
         <form className="order-form" onSubmit={(event) => {
           event.preventDefault();
@@ -171,27 +144,7 @@ function Liquidity({ data, owner, enabled, busy, run, openWallet }: {
           <button className="primary-button" disabled={busy || Boolean(owner && (!reserve || !enabled))}>{owner ? "Add liquidity" : "Connect wallet to add liquidity"}</button>
         </form></section>
     </div>
-  </main>;
-}
-
-function Oracle({ reading, symbol, decimals, windowMs, now, enabled, busy, owner, run }: {
-  reading: PriceReading | null; symbol: string; decimals: number; now: number; enabled: boolean;
-  windowMs: number; busy: boolean; owner?: string; run: (action: Action, label: string) => void;
-}) {
-  const eligible = reading && reading.asOfMs >= reading.nextObservationMs;
-  return <main className="workspace oracle-page">
-    <header className="workspace-header"><h1>Oracle</h1><Status reading={reading} connected={enabled} /></header>
-    <div className="metrics oracle-metrics">
-      <Metric label="Dwelt mark">{markText(reading?.twap, decimals)}</Metric><Metric label="Confirmed sample">{markText(reading?.price, decimals)}</Metric>
-      <Metric label="Pool spot">{markText(reading?.spot, decimals)}</Metric><Metric label="Observed depth">{reading ? `${units(reading.depth)} ADA` : "—"}</Metric>
-      <Metric label="Last observation">{reading ? relativeTime(reading.lastObservationMs, now) : "—"}</Metric>
-      <Metric label="Lookback">{reading ? `${Number(reading.windowMs) / 1000}s` : "—"}</Metric>
-      <Metric label="Observations">{reading?.observations.toString() ?? "—"}</Metric>
-      <Metric label="Next observation">{eligible ? "Ready" : reading ? new Date(Number(reading.nextObservationMs)).toLocaleTimeString() : "—"}</Metric>
-    </div>
-    <PriceChart reading={reading} symbol={symbol} baseDecimals={decimals} windowMs={windowMs} />
-    <div className="oracle-actions"><button type="button" className="secondary-button" disabled={!owner || !enabled || busy || !eligible || reading?.status === "paused"}
-      onClick={() => run((market) => market.observe(), "Observation confirmed")}>Submit observation</button></div>
+    {view.usd && <Positions view={view} positions={data.positions} reading={data.reading} owner={owner} busy={busy} provenOutage={data.provenOutage} run={run} openWallet={openWallet} lp />}
   </main>;
 }
 
@@ -209,6 +162,7 @@ function App() {
   const [refresh, refreshMarket] = useState(0);
   const [now, setNow] = useState(Date.now);
   const submitting = useRef(false);
+  const history = useRef<{ market: string; marks: MarkPoint[] }>({ market: "", marks: [] });
 
   useEffect(() => {
     const handlePage = () => setPage(currentPage());
@@ -241,17 +195,28 @@ function App() {
     let active = true;
     let timer: number;
     const market = connection.market;
+    const marketKey = `${connection.network}/${market.address}`;
+    if (history.current.market !== marketKey) history.current = { market: marketKey, marks: [] };
+    const view = marketView(market.deployment);
     async function poll() {
       const state = await Promise.allSettled([market.readPrice(), market.listOffers(), market.listPositions()]);
       if (!active) return;
       const [reading, offers, positions] = state;
       const failed = state.find((item) => item.status === "rejected");
       failSetup(failed ? message(failed.reason) : undefined);
-      setData({
-        reading: reading.status === "fulfilled" ? reading.value : null,
-        offers: offers.status === "fulfilled" ? offers.value : [],
-        positions: positions.status === "fulfilled" ? positions.value : [],
-      });
+      const price = readingAt(view, reading.status === "fulfilled" ? reading.value : null, Date.now());
+      const usdMark = price?.usd?.twap;
+      const marks = history.current.marks;
+      if (price?.status === "live" && price.usd?.status === "live" && usdMark != null &&
+          (marks.length === 0 || price.asOfMs > marks[marks.length - 1].at)) {
+        history.current.marks = [...marks.slice(-1439), { at: price.asOfMs, value: usdMark }];
+      }
+      const provenOutage = !price && market.deployment.usd
+        ? await market.oracle.outageProof().then(() => true, () => false) : false;
+      if (!active) return;
+      setData({ reading: price, marks: history.current.marks, provenOutage,
+        offers: offers.status === "fulfilled" ? offers.value : null,
+        positions: positions.status === "fulfilled" ? positions.value : null });
       timer = window.setTimeout(poll, 3500);
     }
     void poll();
@@ -263,7 +228,7 @@ function App() {
     catch (error) { setNotice({ label: message(error), error: true }); }
   }
 
-  async function run(action: Action, label: string) {
+  async function run(action: Parameters<RunAction>[0], label: string) {
     if (!session || !connection || submitting.current) return;
     submitting.current = true;
     setBusy(true);
@@ -296,9 +261,8 @@ function App() {
   }
 
   const enabled = Boolean(connection);
-  const symbol = config?.deployment?.baseSymbol ?? "DWLT";
-  const decimals = config?.deployment?.baseDecimals ?? 6;
-  const windowMs = config?.deployment?.windowMs ?? 60_000;
+  const view = marketView(config?.deployment);
+  const visible = { ...data, reading: readingAt(view, data.reading, now) };
   const owner = session?.paymentKey;
   const txUrl = notice?.hash ? explorer(config?.network, notice.hash) : null;
 
@@ -308,13 +272,13 @@ function App() {
       <nav aria-label="Demo navigation">{Object.entries(pages).map(([id, name]) =>
         <a key={id} href={`/demo#${id}`} aria-current={page === id ? "page" : undefined}>{name}</a>,
       )}</nav>
-      <div className="header-actions"><span className="network">{config?.network ?? "testnet"}</span><Status reading={data.reading} connected={enabled} />
+      <div className="header-actions"><span className="network">{config?.network ?? "testnet"}</span><FeedStatus reading={visible.reading} connected={enabled} view={view} />
         <WalletMenu session={session} shown={walletMenuOpen} show={setWalletMenuOpen} onConnect={connect} onDisconnect={() => setSession(null)} /></div>
     </header>
     {setupError && <p className="system-message" role="status">{setupError}</p>}
-    {page === "trade" && <Trade data={data} symbol={symbol} decimals={decimals} windowMs={windowMs} enabled={enabled} now={now} owner={owner} busy={busy} run={run} openWallet={openWallet} />}
-    {page === "lp" && <Liquidity data={data} owner={owner} enabled={enabled} busy={busy} run={run} openWallet={openWallet} />}
-    {page === "oracle" && <Oracle reading={data.reading} symbol={symbol} decimals={decimals} windowMs={windowMs} now={now} enabled={enabled} busy={busy} owner={owner} run={run} />}
+    {page === "trade" && <Trade data={visible} view={view} enabled={enabled} now={now} owner={owner} busy={busy} run={run} openWallet={openWallet} />}
+    {page === "lp" && <Liquidity data={visible} view={view} owner={owner} enabled={enabled} busy={busy} run={run} openWallet={openWallet} />}
+    {page === "oracle" && <Oracle reading={visible.reading} marks={visible.marks} view={view} network={config?.network} enabled={enabled} busy={busy} owner={owner} run={run} openWallet={openWallet} />}
     {notice && <div className={`toast${notice.error ? " toast-error" : ""}`} role={notice.error ? "alert" : "status"}>
       <span>{notice.label}</span>{txUrl ? <a href={txUrl} target="_blank" rel="noreferrer">View transaction ↗</a> : notice.hash && <code>{shorten(notice.hash)}</code>}
       <button type="button" aria-label="Dismiss message" onClick={() => setNotice(undefined)}>×</button></div>}

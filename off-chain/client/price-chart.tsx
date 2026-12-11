@@ -12,24 +12,30 @@ import {
 } from "lightweight-charts";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { PriceReading } from "../src/index.js";
-import { formatPrice, priceInAda } from "./market";
+import { formatPrice, displayPrice } from "./market";
 
-const intervals = [{ label: "1m", seconds: 60 }, { label: "5m", seconds: 300 }, { label: "15m", seconds: 900 }];
+const intervals = [{ label: "15s", seconds: 15 }, { label: "1m", seconds: 60 }, { label: "5m", seconds: 300 }, { label: "15m", seconds: 900 }];
 
-function candlesFrom(reading: PriceReading | null, baseDecimals: number, interval: number, windowMs: number) {
+export type MarkPoint = { at: bigint; value: bigint };
+
+function checkpointMarks(reading: PriceReading | null, windowMs: number): MarkPoint[] {
   if (!reading) return [];
   const checkpoints = [...reading.checkpoints].sort((a, b) => Number(a.time - b.time));
   const points = checkpoints.flatMap((end) => {
     const start = checkpoints.findLast((point) => point.time <= end.time - BigInt(windowMs));
-    if (!start || start.time >= end.time) return [];
+    if (!start || start.time >= end.time || end.time - start.time > 2n * BigInt(windowMs)) return [];
     return [{ at: end.time, value: (end.cumulative - start.cumulative) / (end.time - start.time) }];
   });
-  if (reading.twap !== null) points.push({ at: reading.asOfMs, value: reading.twap });
+  if (reading.status === "live" && reading.twap !== null) points.push({ at: reading.asOfMs, value: reading.twap });
 
+  return points;
+}
+
+function candlesFrom(points: readonly MarkPoint[], baseDecimals: number, interval: number) {
   const candles = new Map<number, CandlestickData<UTCTimestamp>>();
-  for (const point of points.sort((a, b) => Number(a.at - b.at))) {
+  for (const point of points) {
     const time = Math.floor(Number(point.at) / (1000 * interval)) * interval as UTCTimestamp;
-    const price = priceInAda(point.value, baseDecimals);
+    const price = displayPrice(point.value, baseDecimals);
     if (!Number.isFinite(price) || price <= 0) continue;
     const previous = candles.get(time);
     candles.set(time, previous ? { ...previous, close: price, high: Math.max(previous.high, price), low: Math.min(previous.low, price) }
@@ -38,8 +44,10 @@ function candlesFrom(reading: PriceReading | null, baseDecimals: number, interva
   return [...candles.values()];
 }
 
-export function PriceChart({ reading, symbol, baseDecimals, windowMs }: { reading: PriceReading | null; symbol: string; baseDecimals: number; windowMs: number }) {
-  const [interval, setInterval] = useState(intervals[0].seconds);
+export function PriceChart({ reading, pair, baseDecimals, windowMs, observedMarks }: {
+  reading: PriceReading | null; pair: string; baseDecimals: number; windowMs: number; observedMarks?: readonly MarkPoint[];
+}) {
+  const [interval, setInterval] = useState(observedMarks ? 15 : 60);
   const [expanded, setExpanded] = useState(false);
   const [hovered, setHovered] = useState<CandlestickData<UTCTimestamp>>();
   const element = useRef<HTMLDivElement>(null);
@@ -47,7 +55,9 @@ export function PriceChart({ reading, symbol, baseDecimals, windowMs }: { readin
   const series = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const spot = useRef<IPriceLine | null>(null);
   const range = useRef<number | null>(null);
-  const candles = useMemo(() => candlesFrom(reading, baseDecimals, interval, windowMs), [reading, baseDecimals, interval, windowMs]);
+  const candles = useMemo(() => candlesFrom(observedMarks ?? checkpointMarks(reading, windowMs), baseDecimals, interval),
+    [reading, observedMarks, baseDecimals, interval, windowMs]);
+  const spotPrice = observedMarks ? null : reading?.spot;
 
   useEffect(() => {
     if (!element.current) return;
@@ -71,6 +81,7 @@ export function PriceChart({ reading, symbol, baseDecimals, windowMs }: { readin
   }, []);
 
   useEffect(() => {
+    chart.current?.timeScale().applyOptions({ secondsVisible: interval < 60 });
     series.current?.setData(candles);
     if (candles.length && range.current !== interval) {
       chart.current?.timeScale().fitContent();
@@ -82,11 +93,11 @@ export function PriceChart({ reading, symbol, baseDecimals, windowMs }: { readin
     const data = series.current;
     if (!data) return;
     if (spot.current) data.removePriceLine(spot.current);
-    spot.current = reading?.spot && candles.length ? data.createPriceLine({
-      price: priceInAda(reading.spot, baseDecimals), title: "Spot", color: "#d8a268",
+    spot.current = spotPrice && candles.length ? data.createPriceLine({
+      price: displayPrice(spotPrice, baseDecimals), title: "Spot", color: "#d8a268",
       lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true,
     }) : null;
-  }, [reading?.spot, candles.length, baseDecimals]);
+  }, [spotPrice, candles.length, baseDecimals]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -109,7 +120,7 @@ export function PriceChart({ reading, symbol, baseDecimals, windowMs }: { readin
     </div>
     <div className="chart-frame">
       <div className="chart-legend">
-        <strong>{symbol}/ADA</strong><span>Dwelt mark</span>
+        <strong>{pair}</strong><span>{observedMarks ? "USD marks observed this session" : "Dwelt mark"}</span>
         {displayed && <span className="chart-ohlc">O {formatPrice(displayed.open)} · H {formatPrice(displayed.high)} · L {formatPrice(displayed.low)} · C {formatPrice(displayed.close)}</span>}
       </div>
       {!candles.length && <div className="chart-empty">{reading ? "Waiting for price history" : "No market data"}</div>}

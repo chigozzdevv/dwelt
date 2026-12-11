@@ -146,3 +146,21 @@ th { color: var(--muted); font-size: 11px; font-weight: 500; }
   .workspace-header { flex-wrap: wrap; }
   .chart-ohlc { display: none; }
 }
+
+.position-tabs { display: flex; align-self: stretch; gap: 16px; }
+.position-tabs button { background: transparent; color: var(--muted); border: 0; border-bottom: 2px solid transparent; padding: 8px 0; font-size: 12px; }
+.position-tabs button[aria-pressed="true"] { color: var(--text); border-color: var(--positive); }
+.workspace > .positions-panel { margin-top: 16px; border: 1px solid var(--line); border-radius: 5px; }
+.source-panel { margin-bottom: 12px; }
+.source-panel .panel-heading > span { text-transform: capitalize; }
+.source-panel .metric { padding-block: 9px; }
+.source-panel .metric strong { white-space: normal; }
+.source-panel .metric a, .oracle-metrics .metric a { color: var(--positive); }
+.feed-status.FX i { background: #d7a265; }
+
+.mobile-health { display: none; }
+@media (max-width: 700px) {
+  .market-header .market-identity { order: 0; }
+  .market-header .mobile-health { order: 1; display: flex; align-items: center; margin-left: auto; padding: 8px; }
+  .market-header .metrics { order: 2; }
+}
