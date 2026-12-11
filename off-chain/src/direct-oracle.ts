@@ -40,6 +40,10 @@ export type DirectPriceReading = {
 };
 type DirectSource = FxReading & { evidenceCount: number };
 export type ReportPoint = { at: bigint; value: bigint };
+const HISTORY_WINDOW_MS = 2n * 60n * 60_000n;
+const HISTORY_PAGE_SIZE = 60;
+const HISTORY_PAGES = 6;
+const HISTORY_BATCH = 4;
 
 function validateDirectReport(current: FxReading): DirectSource {
   const { output } = current.utxo;
@@ -57,6 +61,7 @@ export class DirectOracle {
   readonly address: string;
   private comparison: PoolComparisonReading | null = null;
   private pollingComparison = false;
+  private readonly archivedReports = new Map<string, ReportPoint>();
 
   constructor(private readonly input: MarketInput & { deployment: DirectMarketDeployment }) {
     const { deployment, network } = input;
@@ -109,30 +114,81 @@ export class DirectOracle {
     return current;
   }
 
-  async history(): Promise<ReportPoint[]> {
-    const { provider, deployment } = this.input;
+  private async archivedReport(hash: string, unit: string) {
+    const cached = this.archivedReports.get(hash);
+    if (cached) return cached;
+    const outputs = (await this.input.provider.fetchUTxOs(hash)).filter((utxo) =>
+      utxo.input.txHash === hash && utxo.output.address === this.address && utxo.output.amount.length === 2 &&
+      lovelace(utxo) > 0n && hasAsset(utxo, unit));
+    const output = outputs[0];
+    if (outputs.length !== 1 || !output.output.plutusData) return;
+    let report: FxReading["report"];
+    try {
+      report = validateDirectReport({ utxo: output, report: decodeFxReport(output.output.plutusData) }).report;
+    } catch { return; }
+    const point = { at: report.observedAtMs, value: report.stableUsdMicros * USD_MICROS };
+    if (this.archivedReports.size >= HISTORY_PAGE_SIZE * HISTORY_PAGES) {
+      this.archivedReports.delete(this.archivedReports.keys().next().value!);
+    }
+    this.archivedReports.set(hash, point);
+    return point;
+  }
+
+  private async archivedBatch(hashes: string[], unit: string) {
+    const results = await Promise.allSettled(hashes.map(hash => this.archivedReport(hash, unit)));
+    if (results.every(result => result.status === "rejected")) throw results[0].reason;
+    const points: ReportPoint[] = [];
+    for (const [index, result] of results.entries()) {
+      const point = result.status === "fulfilled" ? result.value
+        : await this.archivedReport(hashes[index], unit).catch(() => undefined);
+      if (point) points.push(point);
+    }
+    return points;
+  }
+
+  async history(onBatch?: (points: ReportPoint[]) => void, signal?: AbortSignal): Promise<ReportPoint[]> {
+    const { provider, deployment, network } = this.input;
     const unit = this.policyId + deployment.feed.tokenName;
-    const rows: unknown = await provider.get(`assets/${unit}/transactions?order=desc&count=36`);
-    if (!Array.isArray(rows)) throw new Error("The indexer did not return ADA/USD publisher history.");
-    const hashes = [...new Set<string>(rows.slice(0, 36).flatMap((row) =>
-      typeof row?.tx_hash === "string" && /^[0-9a-f]{64}$/.test(row.tx_hash) ? [row.tx_hash] : []))];
+    const local = (typeof network === "string" ? network : network.name) === "devnet";
     const points = new Map<bigint, ReportPoint>();
-    for (let start = 0; start < hashes.length; start += 6) {
-      const batch = await Promise.allSettled(hashes.slice(start, start + 6).map(async (hash) => {
-        const outputs = (await provider.fetchUTxOs(hash)).filter((utxo) =>
-          utxo.input.txHash === hash && utxo.output.address === this.address && utxo.output.amount.length === 2 &&
-          lovelace(utxo) > 0n && hasAsset(utxo, unit));
-        if (outputs.length !== 1 || !outputs[0].output.plutusData) return;
-        const utxo = outputs[0];
-        const { report } = validateDirectReport({ utxo, report: decodeFxReport(utxo.output.plutusData!) });
-        return { at: report.observedAtMs, value: report.stableUsdMicros * USD_MICROS };
-      }));
-      for (const result of batch) {
-        if (result.status === "fulfilled" && result.value && !points.has(result.value.at)) {
-          points.set(result.value.at, result.value);
+    const visited = new Set<string>();
+    let cutoff: bigint | undefined;
+    let reachedCutoff = false;
+    for (let page = 1; page <= HISTORY_PAGES; page++) {
+      signal?.throwIfAborted();
+      const rows: unknown = await provider.get(`assets/${unit}/transactions?order=desc&count=${HISTORY_PAGE_SIZE}&page=${page}`);
+      if (!Array.isArray(rows)) throw new Error("The indexer did not return ADA/USD publisher history.");
+      const hashes: string[] = [];
+      for (const row of rows.slice(0, HISTORY_PAGE_SIZE)) {
+        const hash = row?.tx_hash;
+        if (typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash) && !visited.has(hash)) {
+          visited.add(hash);
+          hashes.push(hash);
         }
       }
+      for (let start = 0; start < hashes.length && !reachedCutoff; start += HISTORY_BATCH) {
+        signal?.throwIfAborted();
+        const group = hashes.slice(start, start + HISTORY_BATCH);
+        const needsNetwork = group.some(hash => !this.archivedReports.has(hash));
+        const started = Date.now();
+        const reports = await this.archivedBatch(group, unit);
+        signal?.throwIfAborted();
+        const batch: ReportPoint[] = [];
+        for (const point of reports) {
+          cutoff ??= point.at - HISTORY_WINDOW_MS;
+          if (point.at < cutoff) { reachedCutoff = true; continue; }
+          if (!points.has(point.at)) {
+            points.set(point.at, point);
+            batch.push(point);
+          }
+        }
+        if (batch.length) onBatch?.(batch);
+        const delay = 500 - (Date.now() - started);
+        if (!local && needsNetwork && delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
+      }
+      if (reachedCutoff || hashes.length === 0 || rows.length < HISTORY_PAGE_SIZE) break;
     }
+    signal?.throwIfAborted();
     return [...points.values()].sort((a, b) => Number(a.at - b.at));
   }
 

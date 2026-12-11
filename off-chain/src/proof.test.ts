@@ -185,6 +185,47 @@ it("charts only archived AD singleton outputs at their original source times", a
   expect(await oracle.history()).toEqual([
     { at: now - 2000n, value: 124_579_000_000n }, { at: now - 1000n, value: 124_579_000_000n },
   ]);
-  expect(fetchUTxOs).toHaveBeenCalledTimes(36);
-  expect(get).toHaveBeenCalledWith(`assets/${fxPolicy}4144/transactions?order=desc&count=36`);
+  expect(fetchUTxOs).toHaveBeenCalledTimes(41);
+  expect(get).toHaveBeenCalledExactlyOnceWith(`assets/${fxPolicy}4144/transactions?order=desc&count=60&page=1`);
+});
+
+it("delivers recent marks first and recovers an interrupted archive without re-reading overlapping transactions", async () => {
+  const { deployment, output, network, report } = directFixture();
+  let failSecondPage = true;
+  const get = vi.fn(async (path: string) => {
+    const page = Number(new URL(path, "http://localhost").searchParams.get("page"));
+    if (page === 2 && failSecondPage) throw new Error("Indexer unavailable");
+    return Array.from({ length: 60 }, (_, index) => ({
+      tx_hash: ((page - 1) * 59 + index + 1).toString(16).padStart(64, "0"),
+    }));
+  });
+  const fetchUTxOs = vi.fn(async (hash: string) => {
+    const observedAtMs = now - (BigInt("0x" + hash) - 1n) * 60_000n;
+    const plutusData = serializeData(fxReportData({ ...report, observedAtMs }), "Mesh");
+    return [{ input: { ...output.input, txHash: hash }, output: { ...output.output, plutusData } }];
+  });
+  const oracle = new DirectOracle({ deployment, network, provider: { get, fetchUTxOs } as unknown as MarketInput["provider"] });
+  const batches = vi.fn();
+  await expect(oracle.history(batches)).rejects.toThrow("Indexer unavailable");
+  expect(batches.mock.calls[0][0].map((point: { at: bigint }) => point.at)).toEqual([now, now - 60_000n, now - 120_000n, now - 180_000n]);
+  expect(fetchUTxOs).toHaveBeenCalledTimes(60);
+  failSecondPage = false;
+  const points = await oracle.history();
+  expect(points).toHaveLength(121);
+  expect(points[0].at).toBe(now - 7_200_000n);
+  expect(points.at(-1)?.at).toBe(now);
+  expect(get).toHaveBeenCalledTimes(5);
+  expect(new Set(fetchUTxOs.mock.calls.map(([hash]) => hash)).size).toBe(fetchUTxOs.mock.calls.length);
+});
+
+it("stops reading archive pages when a chart is abandoned", async () => {
+  const { deployment, output, network } = directFixture();
+  const rows = Array.from({ length: 60 }, (_, i) => ({ tx_hash: i.toString(16).padStart(64, "0") }));
+  const get = vi.fn(async () => rows);
+  const fetchUTxOs = vi.fn(async (hash: string) => [{ ...output, input: { ...output.input, txHash: hash } }]);
+  const oracle = new DirectOracle({ deployment, network, provider: { get, fetchUTxOs } as unknown as MarketInput["provider"] });
+  const controller = new AbortController();
+  await expect(oracle.history(() => controller.abort(), controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+  expect(get).toHaveBeenCalledTimes(1);
+  expect(fetchUTxOs).toHaveBeenCalledTimes(4);
 });
