@@ -21,16 +21,11 @@ const ADA_TRADE_URLS = {
   bitstamp: "https://www.bitstamp.net/api/v2/transactions/adausd/?time=hour",
   kraken: "https://api.kraken.com/0/public/Trades?pair=ADAUSD&count=100",
 };
-const TRADE_SOURCE_URLS = new Set<string>([...Object.values(USDC_TRADE_URLS), ...Object.values(ADA_TRADE_URLS)]);
-
-export function isTradeSourceUrl(url: string) {
-  return TRADE_SOURCE_URLS.has(url);
-}
-
 type UsdcVenue = keyof typeof USDC_TRADE_URLS;
 type AdaVenue = keyof typeof ADA_TRADE_URLS;
 type Venue = UsdcVenue | AdaVenue;
-type TradePair = "USDC/USD" | "ADA/USD";
+export type MajorUsdPair = "BTC/USD" | "ETH/USD";
+type TradePair = "USDC/USD" | "ADA/USD" | MajorUsdPair;
 
 type TradeObservation<P extends TradePair, V extends Venue> = {
   venue: V;
@@ -47,8 +42,10 @@ type TradeQuote<P extends TradePair, V extends Venue> = {
 
 export type UsdTradeObservation = TradeObservation<"USDC/USD", UsdcVenue>;
 export type AdaTradeObservation = TradeObservation<"ADA/USD", AdaVenue>;
+export type MajorUsdTradeObservation = TradeObservation<MajorUsdPair, AdaVenue>;
 export type LiveUsdQuote = TradeQuote<"USDC/USD", UsdcVenue>;
 export type LiveAdaQuote = TradeQuote<"ADA/USD", AdaVenue>;
+export type LiveMajorUsdQuote = TradeQuote<MajorUsdPair, AdaVenue>;
 
 export type LiveUsdQuoteOptions = {
   maxAgeMs?: number;
@@ -74,6 +71,37 @@ const USDC_MARKET: QuoteMarket<"USDC/USD", UsdcVenue> = {
 const ADA_MARKET: QuoteMarket<"ADA/USD", AdaVenue> = {
   pair: "ADA/USD", urls: ADA_TRADE_URLS, krakenKey: "ADAUSD", maxAgeMs: DEFAULT_ADA_MAX_AGE_MS,
 };
+
+function majorMarket(base: "BTC" | "ETH", krakenPair: string, krakenKey: string): QuoteMarket<MajorUsdPair, AdaVenue> {
+  return { pair: `${base}/USD`, krakenKey, maxAgeMs: DEFAULT_ADA_MAX_AGE_MS, urls: {
+    coinbase: `https://api.exchange.coinbase.com/products/${base}-USD/trades?limit=1000`,
+    bitstamp: `https://www.bitstamp.net/api/v2/transactions/${base.toLowerCase()}usd/?time=hour`,
+    kraken: `https://api.kraken.com/0/public/Trades?pair=${krakenPair}&count=1000`,
+  } };
+}
+
+const MAJOR_MARKETS = {
+  "BTC/USD": majorMarket("BTC", "XBTUSD", "XXBTZUSD"),
+  "ETH/USD": majorMarket("ETH", "ETHUSD", "XETHZUSD"),
+};
+const TRADE_SOURCE_URLS = new Set<string>([
+  ...Object.values(USDC_TRADE_URLS), ...Object.values(ADA_TRADE_URLS),
+  ...Object.values(MAJOR_MARKETS).flatMap(market => Object.values(market.urls)),
+]);
+
+export function isTradeSourceUrl(url: string) {
+  return TRADE_SOURCE_URLS.has(url);
+}
+
+export function isMajorUsdPair(pair: unknown): pair is MajorUsdPair {
+  return typeof pair === "string" && Object.hasOwn(MAJOR_MARKETS, pair);
+}
+
+function getMajorMarket(pair: MajorUsdPair) {
+  if (!isMajorUsdPair(pair)) throw new Error("Use BTC/USD or ETH/USD for a major USD feed.");
+  return MAJOR_MARKETS[pair];
+}
+
 type VenueRead<P extends TradePair, V extends Venue> = (
   { trade: TradeObservation<P, V> } | { unavailable: string; invalid?: true }
 ) & { latestTimeMs?: bigint };
@@ -252,7 +280,8 @@ async function readLiveQuote<P extends TradePair, V extends Venue>(
 ): Promise<TradeQuote<P, V>> {
   const { pair, urls } = market;
   const { maxAgeMs = market.maxAgeMs, maxSpreadBps = MAX_SPREAD_BPS, fetch: request = fetch, now = Date.now, notAfterMs } = options;
-  const { previousObservationMs, minRemainingMs = 0 } = pair === "ADA/USD" ? options : {};
+  const direct = pair !== "USDC/USD";
+  const { previousObservationMs, minRemainingMs = 0 } = direct ? options : {};
   checkQuoteLimits(pair, maxAgeMs, maxSpreadBps);
   if (notAfterMs !== undefined && (!Number.isSafeInteger(notAfterMs) || notAfterMs <= 0)) {
     throw new Error(`Invalid ${pair} observation cutoff.`);
@@ -272,12 +301,12 @@ async function readLiveQuote<P extends TradePair, V extends Venue>(
   for (const [index, result] of results.entries()) {
     if (result.latestTimeMs !== undefined && result.latestTimeMs > nowMs) {
       const detail = `${venues[index]} ${pair} trade is in the future.`;
-      if (pair !== "ADA/USD") throw new Error(detail);
+      if (!direct) throw new Error(detail);
       excluded.push(detail);
       continue;
     }
     if ("unavailable" in result) {
-      if (pair !== "ADA/USD" && result.invalid) throw new Error(result.unavailable);
+      if (!direct && result.invalid) throw new Error(result.unavailable);
       excluded.push(result.unavailable);
       continue;
     }
@@ -292,7 +321,7 @@ async function readLiveQuote<P extends TradePair, V extends Venue>(
     throw new Error(`Need fresh ${pair} trades from at least two venues. ${excluded.join(" ")}`);
   }
   const report = reportFromTrades(market, observations, maxAgeMs, maxSpreadBps);
-  if (pair === "ADA/USD" && observations.length > 2) {
+  if (direct && observations.length > 2) {
     const advances = (candidate: FxReport) =>
       previousObservationMs === undefined || candidate.observedAtMs > previousObservationMs;
     if (!advances(report) || report.expiresAtMs - nowMs < BigInt(minRemainingMs)) {
@@ -322,4 +351,14 @@ export function readLiveUsdQuote(options: LiveUsdQuoteOptions = {}): Promise<Liv
 
 export function readLiveAdaQuote(options: LiveAdaQuoteOptions = {}): Promise<LiveAdaQuote> {
   return readLiveQuote(ADA_MARKET, options);
+}
+
+export function reportFromMajorUsdTrades(
+  pair: MajorUsdPair, observations: readonly MajorUsdTradeObservation[], maxAgeMs = DEFAULT_ADA_MAX_AGE_MS, maxSpreadBps = MAX_SPREAD_BPS,
+): FxReport {
+  return reportFromTrades(getMajorMarket(pair), observations, maxAgeMs, maxSpreadBps);
+}
+
+export function readLiveMajorUsdQuote(pair: MajorUsdPair, options: LiveAdaQuoteOptions = {}): Promise<LiveMajorUsdQuote> {
+  return readLiveQuote(getMajorMarket(pair), options);
 }

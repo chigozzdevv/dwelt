@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import {
-  DEFAULT_ADA_MAX_AGE_MS, DEFAULT_USD_MAX_AGE_MS, readLiveAdaQuote, readLiveUsdQuote,
-  reportFromAdaTrades, reportFromUsdTrades,
+  DEFAULT_ADA_MAX_AGE_MS, DEFAULT_USD_MAX_AGE_MS, isTradeSourceUrl, readLiveAdaQuote, readLiveMajorUsdQuote, readLiveUsdQuote,
+  reportFromAdaTrades, reportFromMajorUsdTrades, reportFromUsdTrades,
 } from "./usd-source.js";
 
 const NOW = 1_796_951_700_000;
@@ -156,6 +156,37 @@ it("prices ADA directly in USD from the three native execution payloads", async 
     "https://www.bitstamp.net/api/v2/transactions/adausd/?time=hour",
     "https://api.kraken.com/0/public/Trades?pair=ADAUSD&count=100",
   ]);
+});
+
+it.each([
+  { pair: "BTC/USD", symbol: "BTC", krakenPair: "XBTUSD", krakenKey: "XXBTZUSD", price: "48000.123456", micros: 48_000_123_456n },
+  { pair: "ETH/USD", symbol: "ETH", krakenPair: "ETHUSD", krakenKey: "XETHZUSD", price: "1480.123456", micros: 1_480_123_456n },
+] as const)("uses the exact $pair trades and rejects evidence relabeled to the other pair", async ({ pair, symbol, krakenPair, krakenKey, price, micros }) => {
+  const urls = [
+    `https://api.exchange.coinbase.com/products/${symbol}-USD/trades?limit=1000`,
+    `https://www.bitstamp.net/api/v2/transactions/${symbol.toLowerCase()}usd/?time=hour`,
+    `https://api.kraken.com/0/public/Trades?pair=${krakenPair}&count=1000`,
+  ];
+  const fetch = vi.fn<typeof fetch>().mockImplementation(async (request) => {
+    const index = urls.indexOf(String(request));
+    if (index === 0) return Response.json([{ ...adaCoinbase, price }, { ...adaCoinbase, trade_id: 172989515,
+      time: new Date(NOW - 22_500).toISOString(), price }]);
+    if (index === 1) return Response.json([{ ...adaBitstamp, price }]);
+    if (index === 2) return Response.json({ error: [], result: { [krakenKey]: [[price, ...adaKraken.slice(1)]] } });
+    throw new Error(`Unexpected trade URL ${request}`);
+  });
+  const quote = await readLiveMajorUsdQuote(pair, { fetch, now: () => NOW, notAfterMs: NOW - 20_000 });
+  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(urls);
+  expect(urls.every(isTradeSourceUrl)).toBe(true);
+  expect(quote.report).toEqual({
+    stableUsdMicros: micros, observedAtMs: BigInt(NOW - 30_000), expiresAtMs: BigInt(NOW - 30_000 + DEFAULT_ADA_MAX_AGE_MS),
+  });
+  expect(quote.observations.map(observation => [observation.pair, observation.tradeId])).toEqual([
+    [pair, "172989515"], [pair, "698189518"], [pair, "22325452"],
+  ]);
+  const otherPair = pair === "BTC/USD" ? "ETH/USD" : "BTC/USD";
+  expect(reportFromMajorUsdTrades(pair, quote.observations)).toEqual(quote.report);
+  expect(() => reportFromMajorUsdTrades(otherPair, quote.observations)).toThrow(/trade evidence/);
 });
 
 it("selects trades through the chain cutoff without extending their original expiry", async () => {
