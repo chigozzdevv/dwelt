@@ -387,7 +387,7 @@ export class DweltOracle {
     throw new Error("Neither authenticated price input proves an outage of the configured duration.");
   }
 
-  async observe(): Promise<BuiltTx> {
+  async observe(maxValidityMs?: number): Promise<BuiltTx> {
     const { provider, deployment, wallet } = this.input;
     if (!wallet) throw new Error("Connect a funded wallet to publish an observation.");
     const [{ utxo, datum, poolRef, changedAfter }, settings, pool] = await Promise.all([
@@ -395,7 +395,8 @@ export class DweltOracle {
     ]);
     const sample = poolSample(pool, deployment.source);
     assertObservationAllowed(settings.params, sample);
-    const range = await validityAtTip(this.input, settings.params.maxWidthMs);
+    const maxWidth = Math.min(maxValidityMs ?? settings.params.maxWidthMs, settings.params.maxWidthMs);
+    const range = await validityAtTip(this.input, maxWidth);
     const nextAt = datum.lastObservationUpperMs + BigInt(settings.params.minGapMs);
     if (BigInt(range.from) < nextAt) throw new Error(`The next observation is eligible at ${new Date(Number(nextAt)).toISOString()}.`);
     const next = applySample(datum, sample, range, settings.params);

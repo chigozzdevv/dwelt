@@ -187,6 +187,7 @@ async function main() {
         throw new Error("The fixture keeper requires a local ADA/USD simulation.");
       }
       const stableReserves = [505n, 516n, 527n, 512n, 501n, 492n];
+      const maxValidityMs = simulate ? Math.floor(config.windowMs / 2) : undefined;
       let step = 0;
       for (;;) {
         try {
@@ -197,7 +198,6 @@ async function main() {
             await sleep(5_000);
             continue;
           }
-          await waitUntil(provider, Number(datum.lastObservationUpperMs) + settings.params.minGapMs);
           if (simulate && config.fixture && config.usd?.fixtureFx) {
             const stableReserve = stableReserves[step % stableReserves.length] * 1_000_000n;
             await submitConfirmed(provider, await setFixtureReserves(context, config.fixture, config.source,
@@ -205,7 +205,8 @@ async function main() {
             await submitConfirmed(provider, await updateFixtureFx(context, config.usd.fixtureFx, 980_000n), "fx");
             step++;
           }
-          console.log(`Published ${await submitConfirmed(provider, await market.observe(), "feed")}`);
+          await waitUntil(provider, Number(datum.lastObservationUpperMs) + settings.params.minGapMs);
+          console.log(`Published ${await submitConfirmed(provider, await market.oracle.observe(maxValidityMs), "feed")}`);
         } catch (error) {
           console.error(providerError(error));
           await sleep(5_000);
