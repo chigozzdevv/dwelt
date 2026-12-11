@@ -24,6 +24,13 @@ button:disabled { cursor: default; opacity: .48; }
 button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid var(--positive); outline-offset: 3px; }
 button, input, p, h1, h2 { margin: 0; }
 .muted { color: var(--muted); }
+.feed-workspace { max-width: 1400px; margin: 0 auto; border-inline: 1px solid var(--line); }
+.feed-chart { height: min(55vh, 560px); min-height: 300px; display: grid; }
+.feed-metrics { border-block: 1px solid var(--line); }
+.feed-note { color: var(--muted); padding: 12px 15px; line-height: 1.6; }
+.feed-identity dl { margin: 0; padding: 15px; display: grid; gap: 15px; }
+.feed-identity dt { color: var(--muted); font-size: 11px; margin-bottom: 5px; }
+.feed-identity dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, monospace; font-size: 11px; }
 .positive { color: var(--positive); }
 .negative { color: var(--negative); }
 

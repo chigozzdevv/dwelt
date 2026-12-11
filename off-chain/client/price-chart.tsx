@@ -6,6 +6,7 @@ import {
   LineStyle,
   LineType,
   createChart,
+  type AutoscaleInfo,
   type CandlestickData,
   type IChartApi,
   type IPriceLine,
@@ -69,10 +70,18 @@ function lineTracks(points: readonly LinePoint[], nowMs: number) {
   return { tracks, times: ordered };
 }
 
-function addMarkLine(api: IChartApi) {
+function addMarkLine(api: IChartApi, native: boolean) {
   return api.addSeries(LineSeries, {
-    color: markColor, lineWidth: 2, lineType: LineType.WithSteps,
-    priceFormat: { type: "price", precision: 6, minMove: 0.000001 },
+    color: markColor, lineWidth: 2, lineType: native ? LineType.Simple : LineType.WithSteps,
+    priceFormat: { type: "price", precision: native ? 12 : 6, minMove: native ? 1e-12 : 0.000001 },
+    autoscaleInfoProvider: native ? (original: () => AutoscaleInfo | null) => {
+      const info = original();
+      if (!info?.priceRange) return info;
+      const { minValue, maxValue } = info.priceRange;
+      const middle = (minValue + maxValue) / 2;
+      const padding = Math.max(Math.abs(middle) * 0.0005, 1e-12);
+      return { ...info, priceRange: { minValue: Math.min(minValue, middle - padding), maxValue: Math.max(maxValue, middle + padding) } };
+    } : undefined,
     lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
   });
 }
@@ -90,8 +99,8 @@ function checkpointMarks(reading: PoolPriceReading | null, windowMs: number): Ma
   return points;
 }
 
-export function PriceChart({ reading, pair, baseDecimals, windowMs, observedMarks, direct = false }: {
-  reading: PriceReading | null; pair: string; baseDecimals: number; windowMs: number; observedMarks?: readonly MarkPoint[]; direct?: boolean;
+export function PriceChart({ reading, pair, baseDecimals, windowMs, observedMarks, direct = false, native = false }: {
+  reading: PriceReading | null; pair: string; baseDecimals: number; windowMs: number; observedMarks?: readonly MarkPoint[]; direct?: boolean; native?: boolean;
 }) {
   const [interval, setInterval] = useState(direct ? 300 : observedMarks ? 15 : 60);
   const [mode, setMode] = useState<"mark" | "candles">("mark");
@@ -105,11 +114,14 @@ export function PriceChart({ reading, pair, baseDecimals, windowMs, observedMark
   const range = useRef<{ interval: number; times: readonly UTCTimestamp[] } | null>(null);
   const navigated = useRef(false);
   const history = useDweltHistory(direct, reading);
-  const isLine = direct && mode === "mark";
+  const isLine = native || (direct && mode === "mark");
   const nowMs = Math.floor(Date.now() / 1000) * 1000;
-  const points = useMemo(() => isLine ? reportLine(history.reports, nowMs) : [], [isLine, history.reports, nowMs]);
-  const lines = useMemo(() => lineTracks(points, nowMs), [points, nowMs]);
   const pool = reading?.kind === "direct" ? null : reading;
+  const points = useMemo<LinePoint[]>(() => native
+    ? checkpointMarks(pool, windowMs).map(point => ({ time: Math.floor(Number(point.at) / 1000) as UTCTimestamp,
+      value: displayPrice(point.value, baseDecimals), gap: false }))
+    : isLine ? reportLine(history.reports, nowMs) : [], [native, pool, windowMs, baseDecimals, isLine, history.reports, nowMs]);
+  const lines = useMemo(() => lineTracks(points, nowMs), [points, nowMs]);
   const candles = useMemo<ChartBar[]>(() => {
     if (isLine) return [];
     const bars = direct ? reportCandles(history.reports, interval)
@@ -151,7 +163,7 @@ export function PriceChart({ reading, pair, baseDecimals, windowMs, observedMark
     return () => {
       api.remove(); chart.current = null; series.current = null; lineSeries.current = []; spot.current = null; range.current = null;
     };
-  }, [direct, isLine]);
+  }, [direct, isLine, native]);
 
   useEffect(() => {
     const api = chart.current;
@@ -164,7 +176,7 @@ export function PriceChart({ reading, pair, baseDecimals, windowMs, observedMark
     if (isLine) {
       while (lineSeries.current.length > lines.tracks.length) api.removeSeries(lineSeries.current.pop()!);
       for (const [index, bars] of lines.tracks.entries()) {
-        lineSeries.current[index] ??= addMarkLine(api);
+        lineSeries.current[index] ??= addMarkLine(api, native);
         lineSeries.current[index].setData(bars);
       }
     } else {
@@ -186,7 +198,7 @@ export function PriceChart({ reading, pair, baseDecimals, windowMs, observedMark
       const offset = followingLatest || nextIndex < 0 ? times.length - previous.times.length : nextIndex - oldIndex;
       scale.setVisibleLogicalRange({ from: logicalRange.from + offset, to: logicalRange.to + offset });
     }
-  }, [candles, lines.tracks, times, interval, isLine, direct]);
+  }, [candles, lines.tracks, times, interval, isLine, direct, native]);
 
   useEffect(() => {
     const data = series.current;
@@ -212,7 +224,7 @@ export function PriceChart({ reading, pair, baseDecimals, windowMs, observedMark
   const published = history.reports.at(-1);
   const latest = published && published.confirmedAtMs < published.expiresAtMs ? published : undefined;
   const hoveredPoint = hovered === undefined ? undefined : points.findLast(point => point.time <= hovered);
-  const mark = hovered === undefined ? latest && latest.usdMicros / 1_000_000
+  const mark = hovered === undefined ? native ? points.at(-1)?.value : latest && latest.usdMicros / 1_000_000
     : hoveredPoint?.gap ? undefined : hoveredPoint?.value;
   const intervals = direct ? reportIntervals : markIntervals;
   const hasData = isLine ? points.length > 0 : candles.length > 0;
@@ -246,7 +258,7 @@ export function PriceChart({ reading, pair, baseDecimals, windowMs, observedMark
       </div>
     </div>
     <div className="chart-legend">
-      <strong>{pair}</strong><span>Dwelt mark</span>
+      <strong>{pair}</strong><span>{native ? "TWAP checkpoints" : "Dwelt mark"}</span>
       {direct && history.status === "stale" && <span className="chart-status">History delayed</span>}
       {isLine && (mark === undefined ? (hasData || published) && <span>No live mark</span> :
         <><span className="chart-ohlc chart-mark-value"><b>{format(mark)}</b></span>

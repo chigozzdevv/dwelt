@@ -7,7 +7,7 @@ import { nodePolyfills } from "vite-plugin-node-polyfills";
 import { dweltHistoryCache } from "../src/chart-history.js";
 import { resolveDevnetNetwork } from "../src/ledger.js";
 import { createProvider, loadActiveDeployment, loadDeployment, publicProvider } from "../src/node.js";
-import { isDirectMarket } from "../src/oracle.js";
+import { DweltOracle, isDirectMarket } from "../src/oracle.js";
 
 const root = new URL("./", import.meta.url);
 const chainPrefix = "/api/demo/chain/";
@@ -37,7 +37,18 @@ function connection() {
 
 function json(res: ServerResponse, status: number, data: unknown) {
   res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-  res.end(JSON.stringify(data));
+  res.end(JSON.stringify(data, (_key, value) => typeof value === "bigint" ? value.toString() : value));
+}
+
+function nativeDeployment(network: string) {
+  const paths = ["../native-feed.json", "../../deployments/preprod.json"];
+  for (const path of paths) {
+    const deployment = loadDeployment(fileURLToPath(new URL(path, root)));
+    if (deployment && !isDirectMarket(deployment) &&
+        "feedVersion" in deployment && deployment.feedVersion === "native" &&
+        "network" in deployment && deployment.network === network) return deployment;
+  }
+  return null;
 }
 
 async function requestBody(req: IncomingMessage) {
@@ -57,11 +68,28 @@ const chainWrite = /^(?:tx\/submit|utils\/txs\/evaluate(?:\/utxos)?)$/;
 
 const demoApi: Connect.NextHandleFunction = (req, res, next) => {
   const path = new URL(req.url ?? "/", "http://localhost");
-  if (path.pathname !== "/api/demo/config" && path.pathname !== historyPath &&
+  if (path.pathname !== "/api/feeds" && path.pathname !== "/api/demo/config" && path.pathname !== historyPath &&
       !path.pathname.startsWith(chainPrefix)) return next();
 
   void (async () => {
     const active = connection();
+    if (path.pathname === "/api/feeds") {
+      if (req.method !== "GET") {
+        res.setHeader("Allow", "GET");
+        return json(res, 405, { message: "Use GET to read the feed." });
+      }
+      const deployment = nativeDeployment(active.network);
+      if (!deployment) return json(res, 503, { message: "A native Dwelt feed has not been deployed on this network." });
+      if (!active.url) return json(res, 503, { message: "Configure a Cardano provider to read this feed." });
+      const provider = createProvider({ kind: active.kind, url: active.url, projectId: active.key });
+      const network = active.network === "devnet" ? await resolveDevnetNetwork(provider) : active.network;
+      const oracle = new DweltOracle({ provider, network, deployment });
+      return json(res, 200, {
+        network: active.network, deployment,
+        identity: { address: oracle.address, policyId: oracle.policyId, tokenName: deployment.feedName },
+        reading: await oracle.read(),
+      });
+    }
     if (path.pathname === historyPath) {
       if (req.method !== "GET") {
         res.setHeader("Allow", "GET");
@@ -93,7 +121,9 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
     if (path.pathname === "/api/demo/config" && req.method === "GET") {
       const selected = path.searchParams.get("market") === "pool"
         ? loadDeployment(fileURLToPath(new URL("../deployment.json", root)))
-        : loadActiveDeployment(active.network, deploymentFolder);
+        : path.searchParams.get("market") === "direct"
+          ? loadActiveDeployment(active.network, deploymentFolder)
+          : nativeDeployment(active.network);
       return json(res, 200, {
         network: active.network, kind: active.kind, connected: Boolean(active.url),
         deployment: selected,

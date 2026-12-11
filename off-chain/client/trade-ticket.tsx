@@ -21,10 +21,14 @@ export function TradeTicket({ view, offers, mark, lastMark, status, owner, busy,
   const [sizeInput, setSize] = useState("");
   const [marginInput, setMargin] = useState("");
   const [selectedLeverage, setLeverage] = useState(1);
+  const [manualSize, setManualSize] = useState(false);
   const { usd } = view;
-  const leverage = Math.min(selectedLeverage, usd?.maxLeverage ?? 1);
+  const maxLeverage = usd?.maxLeverage ?? 10;
+  const leverage = Math.min(selectedLeverage, maxLeverage);
   const margin = ada(marginInput);
-  const size = usd ? (margin === null ? null : margin * BigInt(leverage)) : amount(sizeInput, view.decimals);
+  const sizedMargin = margin === null ? null : margin * BigInt(leverage);
+  const size = usd ? sizedMargin : manualSize ? amount(sizeInput, view.decimals)
+    : sizedMargin !== null && mark !== null ? sizedMargin * PRICE_SCALE / mark : null;
   const positionValue = size !== null && mark !== null ? size * mark : null;
   const notional = positionValue === null ? null : positionValue / PRICE_SCALE;
   const matching = offers?.filter(({ reserve }) => usd
@@ -35,7 +39,12 @@ export function TradeTicket({ view, offers, mark, lastMark, status, owner, busy,
   const meetsMaintenance = !usd || leverage * usd.maintenanceBps < 10_000;
   const threshold = preview && usd && meetsMaintenance ? liquidationPrice(preview, usd.maintenanceBps) : null;
   const limits = preview && quote && meetsMaintenance ? payoutLimits({ ...preview, reserve: quote.reserve }, Boolean(usd)) : null;
-  const presets = usd ? [...new Set([1, 2, 5, usd.maxLeverage])].filter((value) => value <= usd.maxLeverage) : [];
+  const presets = [...new Set([1, 2, 5, maxLeverage])].filter((value) => value <= maxLeverage);
+
+  function chooseLeverage(value: number) {
+    setLeverage(value);
+    setManualSize(false);
+  }
 
   let tradeReason: string | null = null;
   if (!owner) tradeReason = "Connect wallet to trade";
@@ -60,20 +69,21 @@ export function TradeTicket({ view, offers, mark, lastMark, status, owner, busy,
         <button type="button" className={`long ${side === "long" ? "active" : ""}`} aria-pressed={side === "long"} onClick={() => setSide("long")}>Long</button>
         <button type="button" className={`short ${side === "short" ? "active" : ""}`} aria-pressed={side === "short"} onClick={() => setSide("short")}>Short</button>
       </div>
-      {!usd && <label className="ticket-field">Size<div><input value={sizeInput} onChange={(event) => setSize(event.target.value)} inputMode="decimal" placeholder="0.00" /><span>{view.base}</span></div></label>}
       <label className="ticket-field">Margin<div><input value={marginInput} onChange={(event) => setMargin(event.target.value)} inputMode="decimal" placeholder="0.00" /><span>ADA</span></div></label>
-      {usd && <div className="leverage-picker">
+      <div className="leverage-picker">
         <div className="leverage-label">
           <label htmlFor="trade-leverage">Leverage</label>
           <strong aria-hidden="true">{leverage}×</strong>
         </div>
-        <input id="trade-leverage" type="range" min={1} max={usd.maxLeverage} step={1} value={leverage}
-          aria-valuetext={`${leverage}×`} disabled={usd.maxLeverage === 1}
-          onChange={(event) => setLeverage(event.currentTarget.valueAsNumber)} />
+        <input id="trade-leverage" type="range" min={1} max={maxLeverage} step={1} value={leverage}
+          aria-valuetext={`${leverage}×`} disabled={maxLeverage === 1}
+          onChange={(event) => chooseLeverage(event.currentTarget.valueAsNumber)} />
         {presets.length > 1 && <div className="leverage-presets" aria-label="Leverage presets">
-          {presets.map((value) => <button type="button" key={value} aria-pressed={value === leverage} onClick={() => setLeverage(value)}>{value}×</button>)}
+          {presets.map((value) => <button type="button" key={value} aria-pressed={!manualSize && value === leverage} onClick={() => chooseLeverage(value)}>{value}×</button>)}
         </div>}
-      </div>}
+      </div>
+      {!usd && <label className="ticket-field">Size<div><input value={manualSize ? sizeInput : size === null ? "" : units(size, view.decimals, view.decimals).replaceAll(",", "")}
+        onChange={(event) => { setSize(event.target.value); setManualSize(true); }} inputMode="decimal" placeholder="0.00" /><span>{view.base}</span></div></label>}
       <div className="order-details">
         {usd && <Metric label="Position size">{size === null ? "—" : `${units(size)} ADA`}</Metric>}
         {mark === null && lastMark !== null

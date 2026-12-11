@@ -16,10 +16,11 @@ export type MarketView = ReturnType<typeof marketView>;
 export function marketView(deployment?: MarketDeployment | null) {
   const usd = deployment?.usd;
   const direct = deployment?.kind === "direct";
+  const native = !direct && deployment?.feedVersion === "native";
   const pool = direct ? undefined : deployment;
   const base = usd ? "ADA" : deployment?.baseSymbol ?? "";
   const quote = usd ? "USD" : "ADA";
-  return { base, quote, usd, direct, pair: base ? `${base}/${quote}` : "Market unavailable",
+  return { base, quote, usd, direct, native, pair: base ? `${base}/${quote}` : "Market unavailable",
     decimals: usd ? 6 : deployment?.baseDecimals ?? 6,
     windowMs: pool?.windowMs ?? 60_000, maxStalenessMs: pool?.maxStalenessMs ?? 0,
     fxMaxAgeMs: pool?.usd?.fx.maxAgeMs ?? 0 };
@@ -82,8 +83,9 @@ export async function connectMarket(config: DemoConfig, wallet?: BrowserWallet) 
 }
 
 export async function getConfig(): Promise<DemoConfig> {
-  const pool = new URLSearchParams(window.location.search).get("market") === "pool";
-  const response = await fetch(pool ? "/api/demo/config?market=pool" : "/api/demo/config", { cache: "no-store" });
+  const selected = new URLSearchParams(window.location.search).get("market");
+  const suffix = selected === "pool" || selected === "direct" ? `?market=${selected}` : "";
+  const response = await fetch(`/api/demo/config${suffix}`, { cache: "no-store" });
   if (!response.ok) {
     const body = await response.json().catch(() => undefined);
     throw new Error(body?.message ?? "Could not read the demo configuration.");

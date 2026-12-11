@@ -77,7 +77,7 @@ function Trade({ data, view, owner, busy, enabled, now, run, openWallet }: {
           <Metric label={view.direct ? "Report observed" : "Pool observed"}>{observed == null ? "—" : relativeTime(observed, now)}</Metric>
         </div>
       </div>
-      <PriceChart key={view.pair} reading={reading} pair={view.pair} direct={view.direct} baseDecimals={view.decimals} windowMs={view.windowMs} observedMarks={usd && !view.direct ? data.marks : undefined} />
+      <PriceChart key={view.pair} reading={reading} pair={view.pair} direct={view.direct} native={view.native} baseDecimals={view.decimals} windowMs={view.windowMs} observedMarks={usd && !view.direct ? data.marks : undefined} />
     </section>
 
     <TradeTicket key={view.pair} view={view} offers={offers} mark={mark} lastMark={lastKnown ? displayed : null} status={status} owner={owner} busy={busy} enabled={enabled} run={run} openWallet={openWallet} />

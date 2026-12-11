@@ -18,11 +18,11 @@ const facts = [
   ["2", "samples in a row before a price counts"],
   ["0.5%", "is the most the price can move in a minute"],
   ["50,000 ADA", "is the smallest pool Dwelt will read"],
-  ["0", "keys sign the price"],
+  ["0", "authorized price signers"],
 ];
 
 const lanes: { name: string; tone: string; note: string; nodes: [IconName, string][] }[] = [
-  { name: "Signed feed", tone: "risk", note: "The contract can only check a signature.",
+  { name: "Signed feed", tone: "risk", note: "Price provenance depends on the reporter.",
     nodes: [["exchange", "Exchange"], ["key", "Signing key"], ["contract", "Contract"]] },
   { name: "Dwelt", tone: "safe", note: "The contract checks the pool itself.",
     nodes: [["pool", "DEX pool"], ["validator", "Feed validator"], ["contract", "Contract"]] },
@@ -63,7 +63,7 @@ const stages: { title: string; text: string; art: ReactNode }[] = [
 const guards: { title: string; text: string; art: ReactNode }[] = [
   {
     title: "Twice in a row",
-    text: "One odd sample never moves the price.",
+    text: "An isolated outlier against a stable history is filtered.",
     art: <svg viewBox="0 0 320 140" aria-hidden="true">
       <polyline className="accent draw" pathLength={1} points="20,100 228,100 264,48 300,48" />
       {[48, 84, 156].map((cx) => <circle key={cx} className="speck" cx={cx} cy="100" r="3" />)}
@@ -142,7 +142,7 @@ function Landing() {
           <a href="#read">Builders</a>
           <a href={REPO} target="_blank" rel="noreferrer">GitHub</a>
         </nav>
-        <a className="btn btn-solid" href="/demo">Open demo</a>
+        <a className="btn btn-solid" href="/feeds">View feeds</a>
       </div>
     </header>
 
@@ -152,7 +152,7 @@ function Landing() {
         <h1 className="rise rise-1">Trust-minimized TWAP Oracle for Cardano DeFi</h1>
         <p className="lede rise rise-2">Dwelt gives Cardano tokens a price that DeFi protocols can build on.</p>
         <div className="actions rise rise-2">
-          <a className="btn btn-solid" href="/demo">Open demo <span aria-hidden="true">→</span></a>
+          <a className="btn btn-solid" href="/feeds">View feeds <span aria-hidden="true">→</span></a>
           <a className="btn btn-line" href={REPO} target="_blank" rel="noreferrer">GitHub</a>
         </div>
         <HoldSim />
@@ -248,7 +248,7 @@ function Landing() {
           <h2>Try the demo.</h2>
           <p className="lede">A perpetual market that settles on a Dwelt price.</p>
           <div className="actions">
-            <a className="btn btn-solid" href="/demo">Open demo <span aria-hidden="true">→</span></a>
+            <a className="btn btn-solid" href="/feeds">View feeds <span aria-hidden="true">→</span></a>
             <a className="btn btn-line" href={REPO} target="_blank" rel="noreferrer">GitHub</a>
           </div>
         </div>
