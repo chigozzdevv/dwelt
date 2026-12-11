@@ -1,15 +1,16 @@
 import { existsSync } from "node:fs";
 
 import { config as dotenv } from "dotenv";
-import { MeshWallet, YaciProvider } from "@meshsdk/core";
+import { deserializeAddress, MeshWallet, YaciProvider } from "@meshsdk/core";
 import { expect, it } from "vitest";
 
+import { bootstrapFixtureFx, readFxOracle, updateFixtureFx } from "./fx.js";
 import { hasBundledBlueprint } from "./blueprint.js";
 import { resolveDevnetNetwork } from "./ledger.js";
 import { DweltMarket } from "./market.js";
 import { submitConfirmed, topupOnDevnet, waitUntil } from "./node.js";
 import { fixtureMarketConfig, type MarketDeployment, registerFeed } from "./oracle.js";
-import { bootstrapFixture, PRICE_SCALE, setFixtureReserves } from "./pool.js";
+import { bootstrapFixture, invertPoolSource, PRICE_SCALE, setFixtureReserves } from "./pool.js";
 import { FIXTURE_PARAMS, launchSettings } from "./settings.js";
 
 if (existsSync("../.env")) dotenv({ path: "../.env", override: false });
@@ -24,22 +25,23 @@ if (strict && !canRun) {
   });
 }
 
+async function fundedWallet(provider: YaciProvider, amount: string) {
+  const wallet = new MeshWallet({
+    networkId: 0, fetcher: provider, submitter: provider,
+    key: { type: "mnemonic", words: MeshWallet.brew() },
+  });
+  await wallet.init();
+  const address = await wallet.getChangeAddress();
+  await topupOnDevnet(provider, address, "10");
+  await topupOnDevnet(provider, address, amount);
+  return wallet;
+}
+
 it.runIf(canRun)("publishes Dwelt observations and settles isolated long and short positions on the devnet", async () => {
   const provider = new YaciProvider(indexer!, admin!);
-  async function fundedWallet(amount: string) {
-    const wallet = new MeshWallet({
-      networkId: 0, fetcher: provider, submitter: provider,
-      key: { type: "mnemonic", words: MeshWallet.brew() },
-    });
-    await wallet.init();
-    const address = await wallet.getChangeAddress();
-    await topupOnDevnet(provider, address, "10");
-    await topupOnDevnet(provider, address, amount);
-    return wallet;
-  }
   console.log("Funding fixture owner and trader wallets");
-  const lp = await fundedWallet("10000");
-  const trader = await fundedWallet("1000");
+  const lp = await fundedWallet(provider, "10000");
+  const trader = await fundedWallet(provider, "1000");
   const network = await resolveDevnetNetwork(provider);
   const input = { provider, network, wallet: lp };
 
@@ -115,3 +117,81 @@ it.runIf(canRun)("publishes Dwelt observations and settles isolated long and sho
   await submitConfirmed(provider, await traderMarket.closePosition(short));
   expect(await market.listPositions()).toHaveLength(0);
 }, 420_000);
+
+it.runIf(canRun)("settles and liquidates an ADA/USD market using two timestamped price legs", async () => {
+  const provider = new YaciProvider(indexer!, admin!);
+  const lp = await fundedWallet(provider, "10000");
+  const trader = await fundedWallet(provider, "1000");
+  const liquidator = await fundedWallet(provider, "50");
+  const network = await resolveDevnetNetwork(provider);
+  const input = { provider, network, wallet: lp };
+  const settings = await launchSettings({ ...input, params: FIXTURE_PARAMS });
+  await submitConfirmed(provider, settings.built, "settings");
+  const fixture = await bootstrapFixture(input, 1_000_000_000n, 1_000_000_000n);
+  await submitConfirmed(provider, fixture.built, "pool");
+  const source = invertPoolSource(fixture.source);
+  const fx = await bootstrapFixtureFx(input, { stableAsset: source.quote, priceMicros: 980_000n });
+  await submitConfirmed(provider, fx.built, "fx");
+  const config = { settings: settings.deployment, poolAddress: fixture.poolAddress, source };
+  const registration = await registerFeed(input, { ...config, tracked: true });
+  await submitConfirmed(provider, registration.built, "feed");
+  const usd = { fx: { ...fx.oracle, maxAgeMs: 120_000 }, maxLeverage: 10, maintenanceBps: 500, outageMs: 121_000 };
+  const deployment = { ...config, ...fixtureMarketConfig(), usd, baseSymbol: "ADA", baseDecimals: 6, feedName: registration.feedName };
+  const market = new DweltMarket({ ...input, deployment });
+  const trading = new DweltMarket({ ...input, deployment, wallet: trader });
+  const liquidation = new DweltMarket({ ...input, deployment, wallet: liquidator });
+  const observe = async () => {
+    const { datum } = await market.oracle.current();
+    await waitUntil(provider, Number(datum.lastObservationUpperMs) + FIXTURE_PARAMS.minGapMs);
+    await submitConfirmed(provider, await market.observe(), "feed");
+  };
+  const offer = async () => {
+    const hash = await submitConfirmed(provider, await market.createOffer(60_000_000n), "offer");
+    return (await market.listOffers()).find((item) => item.utxo.input.txHash === hash)!;
+  };
+  await observe();
+  expect((await market.readPrice()).changedAfter).toBe(0n);
+  expect((await market.readPrice()).usd?.twap).toBeNull();
+  await submitConfirmed(provider, await setFixtureReserves(input, fixture.fixture, source, fixture.poolAddress,
+    1_100_000_000n, 1_100_000_000n), "pool");
+  await observe();
+  await submitConfirmed(provider, await updateFixtureFx(input, fx.fixture, 980_000n), "fx");
+  expect((await market.oracle.tradingPrice()).price).toBe(980_000_000_000n);
+  const longOffer = await offer();
+  await expect(trading.openPosition(longOffer, { side: "long", size: 50_000_001n, margin: 5_000_000n })).rejects.toThrow();
+  await submitConfirmed(provider, await trading.openPosition(longOffer, { side: "long", size: 50_000_000n, margin: 5_000_000n }), "position");
+  await submitConfirmed(provider, await trading.openPosition(await offer(), { side: "short", size: 30_000_000n, margin: 10_000_000n }), "position");
+  await submitConfirmed(provider, await trading.openPosition(await offer(), { side: "long", size: 10_000_000n, margin: 10_000_000n }), "position");
+  const positions = await trading.listPositions();
+  const long = positions.find((p) => p.size === 50_000_000n)!;
+  const short = positions.find((p) => p.side === "short")!;
+  const remaining = positions.find((p) => p.size === 10_000_000n)!;
+  expect(long.entryPrice).toBe(980_000_000_000n);
+  await expect(liquidation.liquidatePosition(long)).rejects.toThrow();
+  await submitConfirmed(provider, await updateFixtureFx(input, fx.fixture, 920_000n), "fx");
+  const mark = await market.oracle.tradingPrice();
+  expect(mark.price).toBe(920_000_000_000n);
+  expect(mark.fxUtxo).toBeDefined();
+  const liquidationHash = await submitConfirmed(provider, await liquidation.liquidatePosition(long));
+  const payout = (await provider.fetchUTxOs(liquidationHash)).find((utxo) => deserializeAddress(utxo.output.address).pubKeyHash === long.trader);
+  expect(payout?.output.amount.find((a) => a.unit === "lovelace")?.quantity).toBe("1739131");
+  const lpPayout = (await provider.fetchUTxOs(liquidationHash)).find((utxo) => deserializeAddress(utxo.output.address).pubKeyHash === long.lp);
+  expect(lpPayout?.output.amount.find((a) => a.unit === "lovelace")?.quantity).toBe("63260869");
+  const close = await trading.closePosition(short);
+  expect(close.outputs.find((item) => !item.change)?.value.lovelace).toBe(11_956_521n);
+  await submitConfirmed(provider, close);
+
+  await submitConfirmed(provider, await updateFixtureFx(input, fx.fixture, 920_000n, 8_000), "fx");
+  const { report } = await readFxOracle(provider, usd.fx);
+  await waitUntil(provider, Number(report.expiresAtMs) + 1_000);
+  await expect(trading.closePosition(remaining)).rejects.toThrow();
+  const topup = await submitConfirmed(provider, await trading.addMargin(remaining, 2_000_000n), "position");
+  const updated = (await trading.listPositions()).find((p) => p.utxo.input.txHash === topup)!;
+  await expect(market.exitOnOutage(updated)).rejects.toThrow();
+  await waitUntil(provider, Number(report.expiresAtMs) + usd.outageMs + 1_000);
+  await expect(liquidation.exitOnOutage(updated)).rejects.toThrow();
+  const recovery = await market.exitOnOutage(updated);
+  expect(recovery.outputs.find((item) => !item.change)?.value.lovelace).toBe(12_000_000n);
+  await submitConfirmed(provider, recovery);
+  expect(await market.listPositions()).toHaveLength(0);
+}, 480_000);
