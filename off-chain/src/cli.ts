@@ -41,6 +41,7 @@ const ADA_PUBLISHER_FILE = "ada-publisher.json";
 const USD_REFERENCE = "USDCx redemption in USDC";
 const ADA_REFERENCE = "ADA/USD spot";
 const MIN_ADA_CONFIRMATION_MS = 30_000;
+const TARGET_ADA_CONFIRMATION_MS = 75_000;
 const adaQuote = (options: Parameters<typeof readLiveAdaQuote>[0] = {}) =>
   readLiveAdaQuote({ ...options, fetch: publisherExchangeFetch() });
 const adaPublisher = {
@@ -122,7 +123,7 @@ async function runPublisher<
     const notAfterMs = kind === "ada" ? await chainTime(provider) : undefined;
     const quote = await ops.quote({ maxAgeMs: oracle.maxAgeMs, notAfterMs, ...(kind === "ada" && {
       previousObservationMs: current?.report.observedAtMs,
-      minRemainingMs: MIN_ADA_CONFIRMATION_MS,
+      minRemainingMs: TARGET_ADA_CONFIRMATION_MS,
     }) });
     if (current && current.report.observedAtMs >= quote.report.observedAtMs) {
       return { ...identity, output: outRef(current.utxo), updated: false, report: current.report,

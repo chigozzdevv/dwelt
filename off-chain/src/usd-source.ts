@@ -293,13 +293,12 @@ async function readLiveQuote<P extends TradePair, V extends Venue>(
   }
   const report = reportFromTrades(market, observations, maxAgeMs, maxSpreadBps);
   if (pair === "ADA/USD" && observations.length > 2) {
-    const fitsPublication = (candidate: FxReport) =>
-      (previousObservationMs === undefined || candidate.observedAtMs > previousObservationMs) &&
-      candidate.expiresAtMs - nowMs >= BigInt(minRemainingMs);
-    if (!fitsPublication(report)) {
+    const advances = (candidate: FxReport) =>
+      previousObservationMs === undefined || candidate.observedAtMs > previousObservationMs;
+    if (!advances(report) || report.expiresAtMs - nowMs < BigInt(minRemainingMs)) {
       const newest = [...observations].sort((a, b) => Number(b.observedAtMs - a.observedAtMs)).slice(0, 2);
       const candidate = reportFromTrades(market, newest, maxAgeMs, maxSpreadBps);
-      if (fitsPublication(candidate)) return { observations: newest, report: candidate };
+      if (advances(candidate) && candidate.expiresAtMs > report.expiresAtMs) return { observations: newest, report: candidate };
     }
   }
   return { observations, report };

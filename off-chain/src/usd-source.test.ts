@@ -232,7 +232,8 @@ it("uses a fresher pair only when needed to leave enough time for publication", 
   expect((await readLiveAdaQuote({ ...options, minRemainingMs: 20_000 })).observations).toHaveLength(3);
   expect((await readLiveAdaQuote({ ...options, minRemainingMs: 90_000 })).observations.map(({ venue }) => venue))
     .toEqual(["coinbase", "kraken"]);
-  expect((await readLiveAdaQuote({ ...options, minRemainingMs: 100_000 })).observations).toHaveLength(3);
+  expect((await readLiveAdaQuote({ ...options, minRemainingMs: 100_000 })).observations.map(({ venue }) => venue))
+    .toEqual(["coinbase", "kraken"]);
   const limited = { ...options, fetch: adaVenueResponses(undefined, [old], []) };
   expect(await readLiveAdaQuote({ ...limited, minRemainingMs: 90_000 })).toEqual(await readLiveAdaQuote(limited));
 });
