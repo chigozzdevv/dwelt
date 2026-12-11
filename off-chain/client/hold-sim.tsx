@@ -1,333 +1,311 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const BASE = 1.2;
-const DEPTH = 500_000;
-const OBSERVE_MS = 1000;
-const FRAME_MS = 40;
-const STEP = 0.02;
+const OBSERVE_MS = 1_000;
+const FRAME_MS = 20;
+const WINDOW_MS = 15_000;
+const VISIBLE_MS = 40_000;
+const CLAMP = 0.01;
 const PUSH = 1.32;
-const VISIBLE = 40;
-const TWAP_SAMPLES = 15;
-const LOW = 1.11;
-const HIGH = 1.76;
 const MINT = "#67d8aa";
 const CORAL = "#eb7686";
 
-type SampleState = "steady" | "waiting" | "ignored" | "confirmed";
-type Sample = { id: number; at: number; spot: number; price: number; state: SampleState };
-type Point = { at: number; spot: number; price: number };
+type Point = { at: number; spot: number; twap: number };
+type Observation = { at: number; price: number };
 
 function createSim() {
   return {
-    now: 0, nextObservation: OBSERVE_MS, idle: 0, auto: false, truth: BASE, factor: 1, holdFrom: 0, holdUntil: 0, holding: false,
-    price: BASE, pending: BASE, shown: BASE, side: 0, cost: 0, count: 1240,
-    samples: [] as Sample[], trail: [] as Point[],
+    now: 0, nextObservation: OBSERVE_MS, price: BASE, pending: BASE, factor: 1, lastMotionAt: 0,
+    pushFrom: Infinity, pushUntil: 0, sustained: false, paused: false,
+    observations: [{ at: 0, price: BASE }] as Observation[], trail: [] as Point[],
   };
 }
 type Sim = ReturnType<typeof createSim>;
 
-// A push starts with enough time to build before the next observation, and a
-// tap ends right after it, so a spike lands in exactly one sample.
-function spike(sim: Sim) {
-  const soon = sim.nextObservation - sim.now < 280;
-  sim.holdFrom = soon ? sim.nextObservation + FRAME_MS : sim.now;
-  sim.holdUntil = sim.nextObservation + (soon ? OBSERVE_MS : 0) + 160;
-}
-
-// The feed's rule: the median of the confirmed price and the last two samples,
-// moved by at most STEP per observation.
-function observe(sim: Sim, spot: number) {
-  const before = sim.price;
-  const low = Math.min(sim.pending, spot);
-  const high = Math.max(sim.pending, spot);
-  const target = Math.max(low, Math.min(high, before));
-  sim.price = Math.max(before * (1 - STEP), Math.min(before * (1 + STEP), target));
-  sim.pending = spot;
-  sim.nextObservation += OBSERVE_MS;
-
-  // A sample only moves the price when the one before it sat on the same side.
-  const last = sim.samples.at(-1);
-  const side = Math.abs(spot / before - 1) < 0.02 ? 0 : Math.sign(spot - before);
-  const repeated = side !== 0 && side === sim.side;
-  if (!repeated && last?.state === "waiting") last.state = "ignored";
-  sim.side = side;
-  if (sim.factor > 1.03) sim.cost += (DEPTH * (Math.sqrt(sim.factor) - 1) ** 2) / Math.sqrt(sim.factor);
-  sim.samples.push({ id: ++sim.count, at: sim.now, spot, price: sim.price, state: side === 0 ? "steady" : repeated ? "confirmed" : "waiting" });
-  if (sim.samples.length > VISIBLE + 4) sim.samples.shift();
+function twap(sim: Sim) {
+  const start = Math.max(0, sim.now - WINDOW_MS);
+  let cumulative = 0;
+  for (let i = 0; i < sim.observations.length; i++) {
+    const observation = sim.observations[i];
+    const from = Math.max(start, observation.at);
+    const until = Math.min(sim.now, sim.observations[i + 1]?.at ?? sim.now);
+    if (until > from) cumulative += observation.price * (until - from);
+  }
+  return sim.now > start ? cumulative / (sim.now - start) : BASE;
 }
 
 function step(sim: Sim) {
   sim.now += FRAME_MS;
-  sim.idle += FRAME_MS;
-  if (sim.auto && sim.idle >= 7000) {
-    const clock = (sim.idle - 7000) % 26_000;
-    const at = (ms: number) => clock >= ms && clock < ms + FRAME_MS;
-    if (at(2000)) spike(sim);
-    if (at(9000)) {
-      spike(sim);
-      sim.holding = true;
-    }
-    if (at(19_000)) sim.holding = false;
+  const pushed = sim.now >= sim.pushFrom && (sim.sustained || sim.now < sim.pushUntil);
+  sim.factor += ((pushed ? PUSH : 1) - sim.factor) * 0.24;
+  if (!pushed && sim.factor - 1 < 0.00001) sim.factor = 1;
+  const spot = BASE * sim.factor;
+  if (sim.now >= sim.nextObservation) {
+    const low = Math.min(sim.pending, spot);
+    const high = Math.max(sim.pending, spot);
+    const target = Math.max(low, Math.min(high, sim.price));
+    sim.price = Math.max(sim.price * (1 - CLAMP), Math.min(sim.price * (1 + CLAMP), target));
+    sim.pending = spot;
+    sim.observations.push({ at: sim.nextObservation, price: sim.price });
+    sim.nextObservation += OBSERVE_MS;
+    if (sim.observations.length > 60) sim.observations.shift();
   }
-  const pushed = sim.now >= sim.holdFrom && (sim.holding || sim.now < sim.holdUntil);
-  sim.factor += ((pushed ? PUSH : 1) - sim.factor) * 0.4;
-  sim.truth += (BASE - sim.truth) * 0.012 + (Math.random() - 0.5) * 0.0026;
-  const spot = sim.truth * sim.factor;
-  if (sim.now >= sim.nextObservation) observe(sim, spot);
-  sim.shown += (sim.price - sim.shown) * 0.06;
-  sim.trail.push({ at: sim.now, spot, price: sim.shown });
-  if (sim.trail.length > ((VISIBLE + 2) * OBSERVE_MS) / FRAME_MS) sim.trail.shift();
+  const average = twap(sim);
+  if (Math.abs(spot - BASE) > 1e-8 || Math.abs(average - BASE) > 1e-8) sim.lastMotionAt = sim.now;
+  sim.trail.push({ at: sim.now, spot, twap: average });
+  if (sim.trail.length > (VISIBLE_MS + 2_000) / FRAME_MS) sim.trail.shift();
 }
 
-function seeded() {
+function advance(sim: Sim, duration: number) {
+  for (let elapsed = 0; elapsed < duration; elapsed += FRAME_MS) step(sim);
+}
+
+function spike(sim: Sim) {
+  const soon = sim.nextObservation - sim.now < 300;
+  sim.pushFrom = soon ? sim.nextObservation + FRAME_MS : sim.now;
+  sim.pushUntil = sim.nextObservation + (soon ? OBSERVE_MS : 0) + 180;
+}
+
+function seeded(withExample = true) {
   const sim = createSim();
-  for (let elapsed = 0; elapsed < VISIBLE * OBSERVE_MS; elapsed += FRAME_MS) {
-    if (elapsed === 14 * OBSERVE_MS) spike(sim);
-    step(sim);
+  if (!withExample) {
+    advance(sim, VISIBLE_MS);
+    return sim;
   }
-  sim.cost = 0;
-  sim.auto = true;
-  sim.idle = 7000;
+  advance(sim, 8_000);
+  spike(sim);
+  advance(sim, 8_000);
+  sim.pushFrom = sim.now;
+  sim.sustained = true;
+  advance(sim, 9_000);
+  sim.sustained = false;
+  sim.pushUntil = sim.now;
+  advance(sim, 25_000);
   return sim;
 }
 
-function readout(sim: Sim) {
-  const spot = sim.truth * sim.factor;
-  const recent = sim.samples.slice(-TWAP_SAMPLES);
-  const ratio = Math.sqrt(spot / BASE);
-  return {
-    spot, price: sim.price, cost: sim.cost, pushed: sim.factor > 1.03,
-    twap: recent.reduce((sum, sample) => sum + sample.price, 0) / recent.length,
-    ada: DEPTH * ratio, token: DEPTH / BASE / ratio,
-    log: sim.samples.slice(-4).reverse().map((sample) => ({ ...sample })),
-  };
+function reading(sim: Sim) {
+  return { spot: BASE * sim.factor, twap: twap(sim), sustained: sim.sustained, paused: sim.paused };
 }
 
-function draw(ctx: CanvasRenderingContext2D, sim: Sim, width: number, height: number, lead: number) {
-  const left = 16;
-  const right = width - 62;
-  const top = 46;
-  const bottom = height - 34;
+function draw(ctx: CanvasRenderingContext2D, sim: Sim, width: number, height: number, lead = 0) {
+  if (width < 1 || height < 1) return;
+  const left = 20;
+  const right = width - 20;
+  const top = 20;
+  const bottom = height - 20;
   const now = sim.now + lead;
-  const x = (at: number) => right - ((now - at) / OBSERVE_MS) * ((right - left) / VISIBLE);
-  const y = (value: number) => top + ((HIGH - value) / (HIGH - LOW)) * (bottom - top);
-  const spot = sim.truth * sim.factor;
-
+  const x = (at: number) => right - (now - at) / VISIBLE_MS * (right - left);
+  const y = (value: number) => top + (1.66 - value) / 0.52 * (bottom - top);
   ctx.clearRect(0, 0, width, height);
-  ctx.font = "500 10px 'Geist Mono', ui-monospace, monospace";
-  ctx.textBaseline = "middle";
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
-
-  ctx.textAlign = "left";
-  for (const level of [1.2, 1.35, 1.5, 1.65]) {
-    ctx.fillStyle = "rgba(255,255,255,.06)";
-    ctx.fillRect(left, Math.round(y(level)), right - left, 1);
-    ctx.fillStyle = "rgba(255,255,255,.3)";
-    ctx.fillText(level.toFixed(2), right + 12, y(level));
+  ctx.strokeStyle = "rgba(255,255,255,.055)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let i = 0; i < 5; i++) {
+    const at = top + i / 4 * (bottom - top);
+    ctx.moveTo(left, at);
+    ctx.lineTo(right, at);
   }
-
+  for (let i = 0; i < 7; i++) {
+    const at = left + i / 6 * (right - left);
+    ctx.moveTo(at, top);
+    ctx.lineTo(at, bottom);
+  }
+  ctx.stroke();
   ctx.save();
   ctx.beginPath();
-  ctx.rect(left, 0, right - left, height);
+  ctx.rect(left, top, right - left, bottom - top);
   ctx.clip();
-
-  const trace = (pick: (point: Point) => number, head: number) => {
+  const trace = (field: "spot" | "twap") => {
     ctx.beginPath();
-    sim.trail.forEach((point, i) => (i ? ctx.lineTo(x(point.at), y(pick(point))) : ctx.moveTo(x(point.at), y(pick(point)))));
-    ctx.lineTo(right, y(head));
+    sim.trail.forEach((point, i) => {
+      if (i) ctx.lineTo(x(point.at), y(point[field]));
+      else ctx.moveTo(x(point.at), y(point[field]));
+    });
+    ctx.lineTo(right, y(field === "spot" ? BASE * sim.factor : twap(sim)));
   };
-
-  trace((point) => point.price, sim.shown);
+  trace("twap");
   ctx.lineTo(right, bottom);
-  ctx.lineTo(x(sim.trail[0].at), bottom);
+  ctx.lineTo(x(sim.trail[0]?.at ?? sim.now), bottom);
   ctx.closePath();
   const wash = ctx.createLinearGradient(0, top, 0, bottom);
-  wash.addColorStop(0, "rgba(103,216,170,.17)");
+  wash.addColorStop(0, "rgba(103,216,170,.13)");
   wash.addColorStop(1, "rgba(103,216,170,0)");
   ctx.fillStyle = wash;
   ctx.fill();
-
-  trace((point) => point.spot, spot);
+  trace("spot");
   ctx.strokeStyle = CORAL;
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1.5;
   ctx.stroke();
-
-  trace((point) => point.price, sim.shown);
+  trace("twap");
   ctx.strokeStyle = MINT;
-  ctx.lineWidth = 2.6;
-  ctx.shadowColor = "rgba(103,216,170,.45)";
-  ctx.shadowBlur = 14;
+  ctx.lineWidth = 2.5;
+  ctx.shadowColor = "rgba(103,216,170,.28)";
+  ctx.shadowBlur = 9;
   ctx.stroke();
   ctx.shadowBlur = 0;
-
-  ctx.textAlign = "center";
-  sim.samples.forEach((sample, i) => {
-    const px = x(sample.at);
-    ctx.fillStyle = "rgba(255,255,255,.22)";
-    ctx.fillRect(Math.round(px), bottom + 10, 1, 5);
-    if (sample.state === "steady") return;
-    const py = y(sample.spot);
-    const tone = sample.state === "confirmed" ? MINT : sample.state === "ignored" ? CORAL : "rgba(255,255,255,.75)";
-    ctx.beginPath();
-    ctx.arc(px, py, 3.5, 0, Math.PI * 2);
-    ctx.fillStyle = sample.state === "confirmed" ? MINT : "#111318";
-    ctx.fill();
-    ctx.strokeStyle = tone;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    const first = sample.state === "confirmed" && sim.samples[i - 1]?.state === "waiting";
-    if (sample.state === "ignored" || first) {
-      ctx.fillStyle = tone;
-      ctx.fillText(sample.state, px, py - 15);
-    }
-  });
   ctx.restore();
-
-  const priceY = y(sim.shown);
-  let spotY = y(spot);
-  if (Math.abs(spotY - priceY) < 21) spotY = priceY + (spotY <= priceY ? -21 : 21);
-  const tag = (value: number, at: number, fill: string, ink: string) => {
+  for (const [value, color] of [[BASE * sim.factor, CORAL], [twap(sim), MINT]] as const) {
     ctx.beginPath();
-    ctx.roundRect(right + 8, at - 9, 48, 18, 4);
-    ctx.fillStyle = fill;
+    ctx.arc(right, y(value), 3, 0, Math.PI * 2);
+    ctx.fillStyle = color;
     ctx.fill();
-    ctx.fillStyle = ink;
-    ctx.fillText(value.toFixed(3), right + 32, at + 0.5);
-  };
-  tag(spot, spotY, "#3b2227", CORAL);
-  tag(sim.shown, priceY, MINT, "#07110c");
-
-  ctx.beginPath();
-  ctx.arc(right, y(spot), 2.5, 0, Math.PI * 2);
-  ctx.fillStyle = CORAL;
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(right, priceY, 8, 0, Math.PI * 2);
-  ctx.fillStyle = "rgba(103,216,170,.22)";
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(right, priceY, 3.5, 0, Math.PI * 2);
-  ctx.fillStyle = MINT;
-  ctx.fill();
+  }
 }
 
-const whole = (value: number) => Math.round(value).toLocaleString("en-US");
-const isPress = (event: KeyboardEvent) => event.key === " " || event.key === "Enter";
+function ToolIcon({ name }: { name: "pause" | "play" | "reset" }) {
+  return <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {name === "pause" ? <path d="M7 5v10M13 5v10" /> : name === "play" ? <path d="m7 4 9 6-9 6z" />
+      : <path d="M4 8a6 6 0 1 1 .5 5M4 3v5h5" />}
+  </svg>;
+}
 
 export function HoldSim() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [sim] = useState(seeded);
-  const [view, setView] = useState(() => readout(sim));
+  const [view, setView] = useState(() => reading(sim));
+  const [status, setStatus] = useState("Push the pool price.");
+  const [reduced, setReduced] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const update = useRef<() => void>(() => {});
 
   useEffect(() => {
-    const element = canvas.current!;
-    const ctx = element.getContext("2d")!;
+    const element = canvas.current;
+    const ctx = element?.getContext("2d");
+    if (!element || !ctx) return;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let width = 0;
     let height = 0;
     let frame = 0;
-    let last = performance.now();
+    let last = 0;
     let carry = 0;
     let shown = 0;
     let onScreen = true;
-
+    const drawNow = () => draw(ctx, sim, width, height, carry);
+    const canRun = () => onScreen && !document.hidden && !sim.paused && !motion.matches &&
+      (sim.sustained || sim.now < sim.pushUntil || sim.now - sim.lastMotionAt < VISIBLE_MS);
+    const tick = (time: number) => {
+      frame = 0;
+      if (!canRun()) return;
+      carry += Math.min(time - last, 100);
+      last = time;
+      while (carry >= FRAME_MS) {
+        step(sim);
+        carry -= FRAME_MS;
+      }
+      drawNow();
+      if (time - shown >= 120) {
+        shown = time;
+        setView(reading(sim));
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    const schedule = () => {
+      if (canRun() && !frame) {
+        last = performance.now();
+        frame = requestAnimationFrame(tick);
+      } else if (!canRun() && frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+    };
+    const refresh = () => {
+      carry = 0;
+      drawNow();
+      setView(reading(sim));
+      schedule();
+    };
+    update.current = refresh;
     const fit = () => {
       const ratio = Math.min(window.devicePixelRatio || 1, 2);
       ({ width, height } = element.getBoundingClientRect());
       element.width = Math.round(width * ratio);
       element.height = Math.round(height * ratio);
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-      draw(ctx, sim, width, height, carry);
+      drawNow();
     };
     const sizes = new ResizeObserver(fit);
     sizes.observe(element);
-    const sight = new IntersectionObserver(([entry]) => { onScreen = entry.isIntersecting; });
+    const sight = new IntersectionObserver(([entry]) => {
+      onScreen = entry.isIntersecting;
+      schedule();
+    });
     sight.observe(element);
-
-    const tick = (time: number) => {
-      frame = requestAnimationFrame(tick);
-      const elapsed = Math.min(time - last, 120);
-      last = time;
-      if (!onScreen) return;
-      carry += elapsed;
-      while (carry >= FRAME_MS) {
-        step(sim);
-        carry -= FRAME_MS;
-      }
-      draw(ctx, sim, width, height, carry);
-      if (time - shown >= 120) {
-        shown = time;
-        setView(readout(sim));
-      }
+    const changeMotion = () => {
+      setReduced(motion.matches);
+      refresh();
     };
-    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) frame = requestAnimationFrame(tick);
+    motion.addEventListener("change", changeMotion);
+    document.addEventListener("visibilitychange", schedule);
+    schedule();
     return () => {
+      update.current = () => {};
       cancelAnimationFrame(frame);
       sizes.disconnect();
       sight.disconnect();
+      motion.removeEventListener("change", changeMotion);
+      document.removeEventListener("visibilitychange", schedule);
     };
   }, [sim]);
 
-  const press = () => {
-    sim.idle = 0;
-    sim.holding = true;
+  const reset = () => {
+    Object.assign(sim, seeded());
+    setStatus("Push the pool price.");
+    update.current();
+  };
+  const single = () => {
+    Object.assign(sim, seeded(false));
     spike(sim);
+    if (reduced) advance(sim, 3_000);
+    setStatus("One spike. Dwelt waits for confirmation.");
+    update.current();
   };
-  const release = () => {
-    sim.idle = 0;
-    sim.holding = false;
+  const sustain = () => {
+    if (!sim.sustained) {
+      Object.assign(sim, seeded(false));
+      sim.pushFrom = sim.now;
+      sim.sustained = true;
+      if (reduced) advance(sim, 10_000);
+      setStatus("A lasting move reaches Dwelt gradually.");
+    } else {
+      sim.sustained = false;
+      sim.pushUntil = sim.now;
+      sim.paused = false;
+      if (reduced) advance(sim, 16_000);
+      setStatus("Pool released. Dwelt settles gradually.");
+    }
+    update.current();
   };
-  const gap = (view.spot / view.price - 1) * 100;
+  const pause = () => {
+    sim.paused = !sim.paused;
+    update.current();
+  };
 
-  return <div className="sim rise rise-3">
-    <div className="console">
-      <div className="console-bar">
-        <span className="pair"><span className="coins"><i /><i /></span>tDWLT / ADA</span>
-        <span className="live"><i />Simulation</span>
+  return <div className="sim">
+    <div className="sim-console">
+      <div className="sim-head">
+        <div className="sim-value spot"><span>Pool spot</span><strong>{view.spot.toFixed(4)}<small>ADA</small></strong></div>
+        <div className="sim-value twap"><span>Dwelt TWAP</span><strong>{view.twap.toFixed(4)}<small>ADA</small></strong></div>
       </div>
-      <div className="console-body">
-        <section className="pane" aria-label="Pool">
-          <p className="eyebrow">Pool</p>
-          <dl className="rows">
-            <div><dt>ADA reserve</dt><dd>{whole(view.ada)}</dd></div>
-            <div><dt>tDWLT reserve</dt><dd>{whole(view.token)}</dd></div>
-            <div><dt>Spot price</dt><dd className={view.pushed ? "hot" : undefined}>{view.spot.toFixed(4)}</dd></div>
-          </dl>
-          <div className="attack">
-            <button className={view.pushed ? "push active" : "push"} type="button"
-              onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); press(); }}
-              onPointerUp={release} onPointerCancel={release}
-              onKeyDown={(event) => { if (isPress(event) && !event.repeat) press(); }}
-              onKeyUp={(event) => { if (isPress(event)) release(); }}>
-              Push the price
-            </button>
-            <p className="hint">Tap for a spike. Hold to keep pushing.</p>
-          </div>
-          <dl className="rows foot-row">
-            <div><dt>Est. attacker loss</dt><dd>{whole(view.cost)} ADA</dd></div>
-          </dl>
-        </section>
-
-        <div className="plot">
-          <div className="legend"><span className="key key-spot">Pool spot</span><span className="key key-dwelt">Dwelt</span></div>
-          <canvas ref={canvas} role="img"
-            aria-label="A live simulation. The pool's spot price can be pushed. Dwelt ignores a one-sample spike and follows a move that stays, at a limited speed." />
+      <div className="sim-plot">
+        <canvas ref={canvas} role="img" aria-label="Illustrative pool spot and Dwelt average. A single spike is filtered; sustained moves reach the average gradually." />
+      </div>
+      <div className="sim-footer">
+        <div className="sim-actions">
+          <button className="sim-action" type="button" aria-label="Single spike" onClick={single}>Spike</button>
+          <button className={`sim-action${view.sustained ? " is-active" : ""}`} type="button" aria-pressed={view.sustained}
+            onClick={sustain}>Sustained move</button>
         </div>
-
-        <section className="pane" aria-label="Dwelt feed">
-          <p className="eyebrow">Dwelt feed</p>
-          <p className="figure">{view.price.toFixed(4)}<small>ADA</small></p>
-          <dl className="rows">
-            <div><dt>TWAP, 30 min</dt><dd>{view.twap.toFixed(4)}</dd></div>
-            <div><dt>Gap to spot</dt><dd className={Math.abs(gap) > 2 ? "hot" : undefined}>{gap > 0 ? "+" : ""}{gap.toFixed(1)}%</dd></div>
-          </dl>
-          <ol className="log" aria-label="Recent observations">
-            {view.log.map((sample) => <li key={sample.id} className={sample.state}>
-              <span>#{sample.id}</span><span>{sample.spot.toFixed(4)}</span><span>{sample.state}</span>
-            </li>)}
-          </ol>
-        </section>
+        <div className="sim-tools">
+          <button className="sim-icon" type="button" aria-label={view.paused ? "Play illustration" : "Pause illustration"}
+            title={reduced ? "Animation is off for reduced motion" : view.paused ? "Play" : "Pause"} disabled={reduced}
+            onClick={pause}><ToolIcon name={view.paused ? "play" : "pause"} /></button>
+          <button className="sim-icon" type="button" aria-label="Reset illustration" title="Reset" onClick={reset}><ToolIcon name="reset" /></button>
+        </div>
       </div>
     </div>
+    <div className="sim-caption"><span>Illustration · accelerated time</span><p className="sim-status" aria-live="polite">{status}</p></div>
   </div>;
 }
