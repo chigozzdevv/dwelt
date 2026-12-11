@@ -1,37 +1,35 @@
-import { chainTime, decodeFxReport, findFxOracle, fxReportStatus, outRef } from "../dist/index.js";
+import { parseArgs } from "node:util";
+import { chainTime, findFxOracle, fxReportStatus, outRef } from "../dist/index.js";
 import { KoiosPreprodProvider } from "../dist/koios-provider.js";
+import { chronologically, historyReader, readAdaHistory } from "../dist/report-history.js";
 import { readAdaPublisherEvidence } from "../dist/usd-publisher.js";
+import { preprodAdaFeed as feed, preprodAdaFirstTransaction } from "./preprod-feed.mjs";
 
-const feed = {
-  address: "addr_test1wqquh2r9luk3tyv5ttkx2vtgjywtrm67d35340n3yy7qpdsctquc6",
-  policyId: "01cba865ff2d1591945aec653168911cb1ef5e6c691abe71213c00b6",
-  tokenName: "4144",
-  maxAgeMs: 120_000,
-};
-const provider = new KoiosPreprodProvider();
-const unit = feed.policyId + feed.tokenName;
-const [current, tip, transactions] = await Promise.all([
-  findFxOracle(provider, feed),
-  chainTime(provider),
-  provider.get(`assets/${unit}/transactions?order=desc&count=6&page=1`),
-]);
-if (!current) throw new Error("No confirmed ADA/USD report is available.");
+const TX_HASH = /^[0-9a-f]{64}$/;
 
-const sourceTrades = readAdaPublisherEvidence(current);
-const status = fxReportStatus(current.report, feed.maxAgeMs, BigInt(Math.max(tip, Date.now())));
-const history = [];
-for (const { tx_hash: hash } of transactions) {
-  const outputs = await provider.fetchUTxOs(hash);
-  const published = outputs.find(({ input, output }) => input.txHash === hash && output.address === feed.address &&
-    output.amount.some(asset => asset.unit === unit && asset.quantity === "1"));
-  if (published?.output.plutusData) {
-    history.push({ output: outRef(published), ...decodeFxReport(published.output.plutusData) });
+async function main() {
+  const { values } = parseArgs({ options: { history: { type: "boolean" }, through: { type: "string" } } });
+  if (values.through && (!values.history || !TX_HASH.test(values.through))) {
+    throw new Error("Use --history --through <confirmed ADA/USD transaction hash>.");
   }
+  const provider = new KoiosPreprodProvider(process.env.KOIOS_API_TOKEN?.trim() || undefined);
+  if (values.history && values.through) return readAdaHistory(provider, feed, preprodAdaFirstTransaction, values.through);
+
+  const current = await findFxOracle(provider, feed);
+  if (!current) throw new Error("No confirmed ADA/USD report is available.");
+  if (values.history) return readAdaHistory(provider, feed, preprodAdaFirstTransaction, current.utxo.input.txHash);
+
+  const tip = await chainTime(provider);
+  const reader = historyReader(provider, feed);
+  const history = [];
+  for (const row of await reader.page("desc", 6, 1)) history.push(await reader.report(row));
+  return {
+    network: "preprod", pair: "ADA/USD", feed,
+    status: fxReportStatus(current.report, feed.maxAgeMs, BigInt(Math.max(tip, Date.now()))),
+    latest: { output: outRef(current.utxo), ...current.report, sourceTrades: readAdaPublisherEvidence(current) },
+    history: chronologically(history),
+  };
 }
 
-const result = {
-  network: "preprod", pair: "ADA/USD", feed, status,
-  latest: { output: outRef(current.utxo), ...current.report, sourceTrades },
-  history,
-};
+const result = await main();
 console.log(JSON.stringify(result, (_, value) => typeof value === "bigint" ? value.toString() : value, 2));
