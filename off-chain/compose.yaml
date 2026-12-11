@@ -24,6 +24,19 @@ x-market: &market
   mem_limit: 512m
 
 services:
+  lending-keeper:
+    <<: *runtime
+    profiles: [lending]
+    image: ${DWELT_NATIVE_IMAGE:-dwelt-offchain:native}
+    working_dir: /state
+    command: [node, /app/dist/cli.js, lending-keeper, --manifest, lending-pool.json]
+    environment:
+      CARDANO_NETWORK: preprod
+      INDEXER_URL: ""
+    volumes: ["./lending:/state"]
+    cpus: 0.5
+    mem_limit: 512m
+
   native:
     <<: *runtime
     profiles: [native]

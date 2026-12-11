@@ -120,6 +120,19 @@ node off-chain/scripts/read-feed.mjs NIGHT/ADA
 
 The reader uses public Preprod data and needs no signing wallet. Set `DEMETER_API_KEY` to use a Preprod Demeter port for reads. Integer `price` values use the `decimals` from the catalog. BTC/USD and ETH/USD read fiat spot trades. NIGHT/ADA and USDCx/USD use signed mainnet pool observations, and the latter uses Dwelt ADA/USD to convert the pool ratio into dollars. [Publication and freshness rules](spec/README.md#additional-preprod-feeds)
 
+## Use the lending demo
+
+The lending pool is deployed on Preprod against the native tMIN/ADA feed. Open `/demo` after starting `just frontend` with `CARDANO_NETWORK=preprod` and a standard read-provider credential in `off-chain/.env.local`. Signing takes place in the connected Preprod wallet. The interface reads [the public pool manifest](deployments/preprod-lending.json); users do not deploy their own pool or run a publisher.
+
+The [pool bootstrap](https://preprod.cardanoscan.io/transaction/554021850e2bb00acb23f4a3ddcecb1f3a2a04216905aee32fee2a4ed7f73296) and two separate [60 ADA](https://preprod.cardanoscan.io/transaction/c136930266ce8eb02d2a37ca2fb976c39cf8242568e13a1066064cc3839f0781) [lender deposits](https://preprod.cardanoscan.io/transaction/9f79f8de5cc73a0e4cc2d6c9eddaa3d8da8b4fd6f6f65f2e182ab796b804be38) are confirmed. Initial liquidity is 120 test ADA, with two lender receipts and no loans. The pool policy is `c49047471ba0d0e35485cd8bdefecc85f08d441061a25f29582ac5c7`, with token name `504f4f4c` (`POOL`). Read its current state without a signing wallet:
+
+```sh
+cd off-chain
+CARDANO_NETWORK=preprod CARDANO_PROVIDER=koios node dist/cli.js lending-status ../deployments/preprod-lending.json
+```
+
+The VPS runs the native observation keeper, independent freshness monitor, history backfill worker and a separate lending liquidation keeper. The liquidation wallet was [funded with 150 test ADA](https://preprod.cardanoscan.io/transaction/e48f4b2feb7066fe16b4afa797af675cfff70eea807e2ecd9f8d7758f2589648). Public deployment checks cover pool creation and both supplies. Borrowing, collateral changes, repayment, withdrawal, liquidation and lender-loss accounting passed the isolated Cardano ledger lifecycle; those cases have not all been executed against the public pool. This is an unaudited testnet demonstration with no periodic interest or promised yield.
+
 ## Local development
 
 Install [just](https://just.systems), [Aiken v1.1.24](https://aiken-lang.org/installation-instructions), Node.js 22.12+ with npm, and [Yaci DevKit 0.12.0](https://devkit.yaci.xyz/getting-started/npm).
@@ -160,7 +173,7 @@ Pool initialization reserves 3 ADA for its state. Each lender receipt and loan l
 ```sh
 just -f off-chain/Justfile cli lending-status
 just -f off-chain/Justfile cli lending-supply 60000000
-just -f off-chain/Justfile cli lending-borrow 20000000 40000000
+just -f off-chain/Justfile cli lending-borrow 20000000 3500000000
 just -f off-chain/Justfile cli lending-repay 1 5000000
 just -f off-chain/Justfile cli lending-top-up 1 10000000
 ```
