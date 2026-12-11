@@ -10,16 +10,25 @@ const iso = (timestamp: bigint) => new Date(Number(timestamp)).toISOString();
 
 type HistoryProvider = Pick<IFetcher, "get" | "fetchUTxOs">;
 type HistoryFeed = Pick<FxOracle, "address" | "policyId" | "tokenName" | "maxAgeMs">;
-type HistoryTx = { tx_hash: string; block_height: number; block_time: number };
+export type HistoryTx = { tx_hash: string; block_height: number; block_time: number };
 type Wait = (milliseconds: number) => Promise<unknown>;
 
-export function historyReader(provider: HistoryProvider, feed: HistoryFeed, wait: Wait = delay) {
+export function historyRows(rows: unknown, count: number): HistoryTx[] {
+  if (!Array.isArray(rows) || rows.length > count || rows.some(row =>
+    !TX_HASH.test(row?.tx_hash) || !Number.isSafeInteger(row.block_time) || row.block_time <= 0 ||
+    !Number.isSafeInteger(row.block_height) || row.block_height <= 0
+  )) throw new Error("The indexer returned malformed ADA/USD transaction history.");
+  return rows as HistoryTx[];
+}
+
+export function historyReader(provider: HistoryProvider, feed: HistoryFeed, wait: Wait = delay, spacingMs = 250) {
   const unit = feed.policyId + feed.tokenName;
   async function paced<T>(request: () => Promise<T>): Promise<T> {
-    await wait(250);
+    if (spacingMs > 0) await wait(spacingMs);
     try {
       return await request();
-    } catch {
+    } catch (error) {
+      if ((error as { status?: number })?.status === 429) throw error;
       await wait(1_500);
       return request();
     }
@@ -27,11 +36,7 @@ export function historyReader(provider: HistoryProvider, feed: HistoryFeed, wait
   return {
     async page(order: "asc" | "desc", count: number, page: number) {
       const rows = await paced(() => provider.get(`assets/${unit}/transactions?order=${order}&count=${count}&page=${page}`));
-      if (!Array.isArray(rows) || rows.length > count || rows.some(row =>
-        !TX_HASH.test(row?.tx_hash) || !Number.isSafeInteger(row.block_time) || row.block_time <= 0 ||
-        !Number.isSafeInteger(row.block_height) || row.block_height <= 0
-      )) throw new Error("The indexer returned malformed ADA/USD transaction history.");
-      return rows as HistoryTx[];
+      return historyRows(rows, count);
     },
     async report({ tx_hash: hash, block_time: time }: HistoryTx) {
       const outputs = await paced(() => provider.fetchUTxOs(hash));
@@ -56,7 +61,7 @@ export function historyReader(provider: HistoryProvider, feed: HistoryFeed, wait
   };
 }
 
-type Publication = Awaited<ReturnType<ReturnType<typeof historyReader>["report"]>>;
+export type Publication = Awaited<ReturnType<ReturnType<typeof historyReader>["report"]>>;
 
 export function chronologically(reports: Publication[]) {
   return reports.sort((a, b) => Number(a.observedAtMs - b.observedAtMs));
