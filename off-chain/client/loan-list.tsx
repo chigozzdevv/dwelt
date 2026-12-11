@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { collateralValue, maximumDebt, quoteLiquidation, type LendingLoan } from "../src/lending.js";
+import { maximumDebt, quoteLiquidation, type LendingLoan } from "../src/lending.js";
 import { ada, amount, shorten, units } from "./market";
-import { adaText, healthFactor, ratio, type TicketProps } from "./lending-market";
+import { adaText, healthFactor, loanToValue, type TicketProps } from "./lending-market";
 import { AmountField } from "./lending-ticket";
 
 type LoanAction = "repay" | "add" | "withdraw";
@@ -37,7 +37,9 @@ function ManageLoan({ loan, view, busy, submit }: TicketProps & { loan: LendingL
     if (confirmed) setInput("");
   }}>
     <div className="loan-action-tabs" role="group" aria-label="Manage loan">{(Object.keys(actions) as LoanAction[]).map(item =>
-      <button key={item} type="button" aria-pressed={action === item} onClick={() => { setAction(item); setInput(""); }}>{actions[item]}</button>)}</div>
+      <button key={item} type="button" aria-pressed={action === item} onClick={() => {
+        if (action !== item) { setAction(item); setInput(""); }
+      }}>{actions[item]}</button>)}</div>
     <AmountField label={repaying ? "Repayment amount" : "Collateral amount"} unit={repaying ? "ADA" : view.token}
       value={input} change={setInput} max={limit} decimals={repaying ? 6 : view.decimals} />
     {err && <p className="action-note">{err}</p>}
@@ -50,7 +52,7 @@ export function LoanList(props: TicketProps) {
   const { view, session, submit, connect, busy } = props;
   const [publicView, setPublic] = useState(false);
   const [expanded, setExpanded] = useState<bigint>();
-  const mine = view.loans?.filter(loan => view.ownerKeys.has(loan.borrower));
+  const mine = view.balances && view.loans?.filter(loan => view.ownerKeys.has(loan.borrower));
   const eligible = view.price ? view.loans?.filter(loan => quoteLiquidation(loan, view.price!).eligible) : undefined;
   const rows = publicView ? eligible : mine;
   return <section className="loan-list panel">
@@ -59,10 +61,11 @@ export function LoanList(props: TicketProps) {
       <button type="button" aria-pressed={publicView} onClick={() => setPublic(true)}>Liquidations{eligible ? ` (${eligible.length})` : ""}</button>
     </div>
     {!rows?.length ? <p className="empty-panel">
-      {!publicView && !session ? "Connect your wallet to view your loans." : !view.pool ? "Loan data unavailable."
+      {!publicView && !session ? "Connect your wallet to view your loans."
+        : !view.pool ? (view.poolLoading ? "Loading lending market…" : "Loan data unavailable.")
+        : !publicView && !view.balances ? view.walletError ?? "Checking wallet balance"
         : publicView && !view.price ? "Liquidations require a fresh collateral price." : publicView ? "No loans eligible for liquidation." : "No open loans."}
     </p> : rows.map(loan => {
-      const value = view.price ? collateralValue(loan.collateral, view.price) : null;
       const liquidation = view.price ? quoteLiquidation(loan, view.price) : null;
       const open = expanded === loan.id;
       return <article className="loan-entry" key={loan.id.toString()}>
@@ -71,7 +74,7 @@ export function LoanList(props: TicketProps) {
         <dl className="loan-metrics">
           <div><dt>Debt</dt><dd>{adaText(loan.debt)}</dd></div>
           <div><dt>Collateral</dt><dd>{units(loan.collateral, view.decimals)} {view.token}</dd></div>
-          <div><dt>Loan to value</dt><dd>{value != null ? ratio(loan.debt, value) : "—"}</dd></div>
+          <div><dt>Loan to value</dt><dd>{view.price ? loanToValue(loan.collateral, view.price, loan.debt) : "—"}</dd></div>
           <div><dt>Health factor</dt><dd>{view.price ? healthFactor(loan.collateral, view.price, loan.debt) : "—"}</dd></div>
           {publicView && liquidation && <>
             <div><dt>Repay to liquidate</dt><dd>{adaText(liquidation.recovery)}</dd></div>

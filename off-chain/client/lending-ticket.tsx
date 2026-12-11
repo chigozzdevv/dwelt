@@ -1,23 +1,35 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { LENDING_RISK, collateralValue, maximumDebt, quoteBorrow, quoteSupply, quoteWithdrawal } from "../src/lending.js";
 import { Metric } from "./metric";
 import { ada, amount, units } from "./market";
-import { adaText, healthFactor, inputUnits, ratio, type TicketProps } from "./lending-market";
+import { adaText, healthFactor, inputUnits, loanToValue, type TicketProps } from "./lending-market";
 
 export function AmountField({ label, unit, value, change, max, decimals = 6 }: {
   label: string; unit: string; value: string; change: (value: string) => void; max?: bigint; decimals?: number;
 }) {
+  const id = useId();
+  const invalid = value !== "" && amount(value, decimals) === null;
   return <div className="amount-field">
-    <div className="amount-label"><span>{label}</span>{max != null && max > 0n &&
-      <button className="text-button" type="button" onClick={() => change(inputUnits(max, decimals))}>Max</button>}</div>
-    <div className="amount-input"><input aria-label={label} value={value} onChange={event => change(event.target.value)}
+    <div className="amount-label"><label htmlFor={id}>{label}</label>{max != null && max > 0n &&
+      <button className="text-button" type="button" aria-label={`Max ${label.toLowerCase()}`}
+        onClick={() => change(inputUnits(max, decimals))}>Max</button>}</div>
+    <div className="amount-input"><input id={id} value={value} onChange={event => change(event.target.value)}
+      aria-invalid={invalid} aria-describedby={invalid ? `${id}-error` : undefined}
       inputMode={decimals ? "decimal" : "numeric"} autoComplete="off" placeholder="0" /><strong>{unit}</strong></div>
+    {invalid && <p id={`${id}-error`} className="field-note risk-text" role="status">
+      {decimals ? `Enter a positive amount with up to ${decimals} decimal places.` : `Enter a positive whole number of ${unit}.`}
+    </p>}
   </div>;
 }
 
 function Action({ props, reason, label }: { props: TicketProps; reason?: string; label: string }) {
-  if (!props.session) return <button className="primary-button" type="button" disabled={props.busy} onClick={props.connect}>Connect wallet</button>;
-  const blocked = !props.view.pool ? "Lending pool unavailable" : !props.view.balances ? "Checking wallet balance" : reason;
+  if (!props.session) return <>
+    {reason && <p className="action-note" role="status">{reason}</p>}
+    <button className="primary-button" type="button" disabled={props.busy} onClick={props.connect}>Connect wallet</button>
+  </>;
+  const { pool, poolLoading, balances, walletError } = props.view;
+  const blocked = !pool ? (poolLoading ? "Loading lending market…" : "Lending pool unavailable")
+    : !balances ? walletError ?? "Checking wallet balance" : reason;
   return <>
     {blocked && <p className="action-note" role="status">{blocked}</p>}
     <button className="primary-button" type="submit" disabled={props.busy || !!blocked}>{props.busy ? "Transaction pending" : label}</button>
@@ -45,7 +57,7 @@ export function BorrowTicket(props: TicketProps) {
   const value = qtyValue && view.price ? collateralValue(qtyValue, view.price) : null;
   const limit = qtyValue && view.price ? maximumDebt(qtyValue, view.price) : null;
   const available = limit == null || !view.pool ? undefined : limit < view.pool.cash ? limit : view.pool.cash;
-  const quote = debt && debt > 1n ? quoteBorrow(debt) : null;
+  const quote = debt ? quoteBorrow(debt) : null;
   const reason = !view.price ? "Borrowing requires a fresh collateral price."
     : qtyValue == null || debt == null ? "Enter collateral and a borrow amount."
     : view.balances && qtyValue > view.balances.collateral ? "Insufficient collateral in your wallet."
@@ -65,13 +77,13 @@ export function BorrowTicket(props: TicketProps) {
     <div className="ticket-preview">
       <Metric label="Collateral value">{adaText(value)}</Metric>
       <Metric label="Borrow limit">{adaText(limit)}</Metric>
-      <Metric label="Loan to value">{debt && value ? ratio(debt, value) : "—"}</Metric>
+      <Metric label="Loan to value">{debt && qtyValue && view.price ? loanToValue(qtyValue, view.price, debt) : "—"}</Metric>
       <Metric label="Health factor">{qtyValue && view.price && debt ? healthFactor(qtyValue, view.price, debt) : "—"}</Metric>
       <Metric label="Origination fee">{adaText(quote?.fee)}</Metric>
       <Metric label="Refundable loan deposit">{adaText(LENDING_RISK.loanRent)}</Metric>
       <Metric label="You receive">{adaText(quote?.received)}</Metric>
     </div>
-    <Action props={props} reason={reason} label="Borrow ADA" />
+    <Action props={props} reason={session || (qtyValue && debt) ? reason : undefined} label="Borrow ADA" />
   </form>;
 }
 
@@ -81,17 +93,21 @@ export function SupplyTicket(props: TicketProps) {
   const [input, setInput] = useState("");
   const [selected, setSelected] = useState("");
   const mine = view.receipts?.filter(receipt => view.ownerKeys.has(receipt.lender)) ?? [];
+  const withdrawing = mode === "withdraw";
+  useEffect(() => {
+    setSelected("");
+    if (withdrawing) setInput("");
+  }, [session?.paymentKey, withdrawing]);
   const firstId = mine[0]?.id.toString();
   useEffect(() => { if (!selected && firstId !== undefined) setSelected(firstId); }, [selected, firstId]);
   const receipt = mine.find(item => item.id.toString() === selected);
-  const withdrawing = mode === "withdraw";
   const pool = view.pool;
   const quantity = ada(input);
   const assets = pool ? pool.cash + pool.debt : 0n;
   const cashShares = pool && assets > 0n ? ((pool.cash + 1n) * pool.shares - 1n) / assets : receipt?.shares;
   const max = receipt && cashShares !== undefined ? (receipt.shares < cashShares ? receipt.shares : cashShares) : undefined;
   const redemption = withdrawing && pool && quantity && receipt && quantity <= receipt.shares ? quoteWithdrawal(pool, quantity) : null;
-  const minted = !withdrawing && pool && quantity && (pool.shares === 0n || assets > 0n) ? quoteSupply(pool, quantity) : null;
+  const minted = !withdrawing && pool && quantity ? quoteSupply(pool, quantity) : null;
   const reason = withdrawing ? !receipt ? mine.length ? "Select a supply receipt." : "No supply receipts in this wallet."
     : !quantity ? "Enter the number of shares to redeem."
     : quantity > receipt.shares ? "The amount exceeds this receipt’s shares."
@@ -109,7 +125,9 @@ export function SupplyTicket(props: TicketProps) {
     if (confirmed) { setInput(""); setSelected(""); }
   }}>
     <div className="ticket-tabs" role="group" aria-label="Supply action">{["supply", "withdraw"].map(action =>
-      <button key={action} type="button" aria-pressed={mode === action} onClick={() => { setMode(action); setInput(""); }}>
+      <button key={action} type="button" aria-pressed={mode === action} onClick={() => {
+        if (mode !== action) { setMode(action); setInput(""); }
+      }}>
         {action === "supply" ? "Supply" : "Withdraw"}</button>)}</div>
     {withdrawing && mine.length > 0 && <label className="select-field">Receipt<select aria-label="Receipt" value={receipt?.id.toString() ?? ""} onChange={event => { setSelected(event.target.value); setInput(""); }}>
       {!receipt && <option value="">Select a receipt</option>}
@@ -128,6 +146,6 @@ export function SupplyTicket(props: TicketProps) {
         <Metric label="Refundable receipt deposit">{adaText(LENDING_RISK.receiptRent)}</Metric>
       </>}
     </div>
-    <Action props={props} reason={reason} label={withdrawing ? "Withdraw ADA" : "Supply ADA"} />
+    <Action props={props} reason={session || (!withdrawing && quantity && pool) ? reason : undefined} label={withdrawing ? "Withdraw ADA" : "Supply ADA"} />
   </form>;
 }
