@@ -73,3 +73,74 @@ pub fn observe(
     }
   }
 }
+
+pub fn observe_feed(
+  old: FeedDatum,
+  source: PoolSource,
+  spot: Int,
+  depth: Int,
+  lower: Int,
+  upper: Int,
+  params: DweltParams,
+) -> FeedDatum {
+  let elapsed = lower - old.last_obs
+  let max_gap = 4 * max(
+    params.min_gap_ms + params.max_width_ms,
+    params.checkpoint_every_ms,
+  )
+  if elapsed > max_gap {
+    // A resumed keeper must build new history before the feed is used again.
+    initial(source, spot, depth, lower, upper)
+  } else {
+    let cumulative = old.cumulative + old.price * elapsed
+    let target = median(old.price, old.pending_price, spot)
+    // The initializer supplies both the price and the first pending sample.
+    // A second subsequent sample is needed to remove that double weight.
+    let warmup = max(2, params.warmup)
+    let warming = old.confirmations < warmup
+    let confirmations = min(old.confirmations + 1, max_confirmations)
+    let price = if warming {
+      target
+    } else {
+      clamp_move(old.price, target, params.max_move_bps_per_min, elapsed)
+    }
+    let checkpoint = Checkpoint { time: lower, cumulative }
+    let checkpoints = if confirmations < warmup {
+      []
+    } else if warming {
+      // Start the consumable window at the first warmed price; its cumulative
+      // offset subtracts the entire warm-up interval from all future readings.
+      [checkpoint]
+    } else {
+      when old.checkpoints is {
+        [] -> [checkpoint]
+        [latest, ..] ->
+          if lower - latest.time >= params.checkpoint_every_ms {
+            [checkpoint, ..old.checkpoints]
+          } else {
+            old.checkpoints
+          }
+      }
+    }
+    FeedDatum {
+      ..old,
+      price,
+      last_obs: lower,
+      last_obs_upper: upper,
+      confirmations,
+      cumulative,
+      pending_price: spot,
+      depth,
+      checkpoints: list.take(checkpoints, params.max_checkpoints),
+    }
+  }
+}
+
+fn median(confirmed: Int, pending: Int, sample: Int) -> Int {
+  max(min(pending, sample), min(max(pending, sample), confirmed))
+}
+
+fn clamp_move(old: Int, target: Int, bps_per_min: Int, elapsed: Int) -> Int {
+  let delta = old * bps_per_min * elapsed / 600_000_000
+  max(1, max(old - delta, min(old + delta, target)))
+}
