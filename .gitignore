@@ -20,10 +20,9 @@ node_modules/
 .env
 /.env.dwelt-*
 /off-chain/deployment.json
-/off-chain/usd-publisher.json
-/off-chain/ada-publisher.json
-/off-chain/ada-pending.json
-/off-chain/ada-pending.json.*.tmp
+/off-chain/*-publisher.json
+/off-chain/*-pending.json
+/off-chain/*-pending.json.*.tmp
 /off-chain/ada-market.json
 
 # IDE

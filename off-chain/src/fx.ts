@@ -85,7 +85,9 @@ export function fxReportData(report: FxReport, evidence?: Data): Data {
   return mConStr0([mConStr2([fields])]);
 }
 
-export function fxReportStatus(report: FxReport, maxAgeMs: number, lower: bigint, upper?: bigint): FxStatus {
+export function fxReportStatus<T extends Pick<FxReport, "observedAtMs" | "expiresAtMs">>(
+  report: T, maxAgeMs: number, lower: bigint, upper?: bigint,
+): FxStatus {
   if (report.observedAtMs > lower) return "future";
   if (upper === undefined ? report.expiresAtMs <= lower : report.expiresAtMs < upper) return "expired";
   if ((upper ?? lower) - report.observedAtMs > BigInt(maxAgeMs)) return "stale";

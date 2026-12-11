@@ -35,6 +35,18 @@ To see prices from before Dwelt's first publication, export separately labeled C
 node off-chain/scripts/market-history.mjs --from 2026-12-11T00:00:00Z --to 2026-12-11T01:00:00Z
 ```
 
+## Read the Preprod feed catalog
+
+The catalog lists the public oracle identities and source types for ADA/USD, BTC/USD, ETH/USD, USDCx/USD and NIGHT/ADA. Pass one pair to read its latest confirmed report, evidence and expiry. A funded publisher can be listed with `missing` status while it waits for its first eligible observation. An expired report retains its original price and timestamp.
+
+```sh
+node off-chain/scripts/read-feed.mjs
+node off-chain/scripts/read-feed.mjs BTC/USD
+node off-chain/scripts/read-feed.mjs NIGHT/ADA
+```
+
+The reader uses public Preprod data and needs no signing wallet. Integer `price` values use the `decimals` from the catalog. BTC/USD and ETH/USD read fiat spot trades. NIGHT/ADA and USDCx/USD use signed mainnet pool observations, and the latter uses Dwelt ADA/USD to convert the pool ratio into dollars. [Publication and freshness rules](dwelt.md#additional-preprod-feeds)
+
 ## Local development
 
 [Trade, LP and Oracle](http://127.0.0.1:5173/demo) run on a local Cardano devnet with live exchange observations. Separate fixture deployments use controlled test prices for repeatable settlement tests.
@@ -141,6 +153,19 @@ docker compose exec -T backfill node /app/scripts/backfill-ada.mjs --state /arch
 ```
 
 The archive waits for 12 additional blocks before recording a report and rechecks its last saved block before adding more. A mismatch stops advancement and appears in the worker logs for investigation. The live reader can show recent reports before the archive reaches them. Keep the archive directory on persistent storage. The exchange candle export stays separate from confirmed Dwelt reports.
+
+### Operate the additional Preprod feeds
+
+Create a dedicated wallet and private writable directory under `markets/` for each of `btc`, `eth`, `usdcx` and `night`. Each directory needs its own `.env` with the same Preprod settings as the ADA/USD keeper and a distinct `MNEMONIC`. Fund each wallet with Preprod test ADA and a separate ADA-only UTxO for collateral. Build the blueprint and off-chain image before starting the services. The new keepers reserve the feed identity and wait for eligible prices on startup.
+
+```sh
+docker compose up -d --no-deps btc eth usdcx night
+docker compose logs --tail=20 btc eth usdcx night
+docker compose exec -T btc node /app/dist/cli.js btc-status
+docker compose exec -T night node /app/dist/cli.js night-status
+```
+
+Keep one writer and one state directory per feed. The `*-publisher.json` file pins the original seed, and `*-pending.json` lets a restart recover a signed transaction. Run `*-quote` from a configured environment to check the source without signing. Public readers use the pinned [feed catalog](off-chain/scripts/preprod-feed.mjs).
 
 ## Pool-derived feeds on Preprod
 

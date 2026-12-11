@@ -14,6 +14,15 @@ x-runtime: &runtime
       max-size: 10m
       max-file: "3"
 
+x-market: &market
+  <<: *runtime
+  profiles: [markets]
+  working_dir: /state
+  environment:
+    INDEXER_URL: ""
+  cpus: 0.5
+  mem_limit: 512m
+
 services:
   keeper:
     <<: *runtime
@@ -46,3 +55,23 @@ services:
       - ./backfill:/archive
     cpus: 0.25
     mem_limit: 256m
+
+  btc:
+    <<: *market
+    command: [node, /app/dist/cli.js, btc-keeper]
+    volumes: ["./markets/btc:/state"]
+
+  eth:
+    <<: *market
+    command: [node, /app/dist/cli.js, eth-keeper]
+    volumes: ["./markets/eth:/state"]
+
+  usdcx:
+    <<: *market
+    command: [node, /app/dist/cli.js, usdcx-keeper]
+    volumes: ["./markets/usdcx:/state"]
+
+  night:
+    <<: *market
+    command: [node, /app/dist/cli.js, night-keeper]
+    volumes: ["./markets/night:/state"]
