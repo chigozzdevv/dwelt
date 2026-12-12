@@ -16,13 +16,13 @@ The application at `/demo` uses the native oracle in a pooled lending market on 
 
 The signed exchange and cross-network feeds described in [the implementation specifications](spec/README.md) have a separate publisher trust model. Their publication counts and archives do not count as permissionless pool-oracle deployments or history.
 
-The [native implementation rules](spec/README.md#native-oracle-implementation) document datum compatibility, full-interval freshness, non-overlapping observations, bounded checkpoint overshoot and history recovery. Deployment identities and verified run commands belong in the README. The dated market research below records the original planning context.
+The [native implementation rules](spec/README.md#native-oracle-implementation) document datum compatibility, full-interval freshness, non-overlapping observations, bounded checkpoint overshoot and history recovery. See the [feed shortlist and pool measurements](spec/feed-research.md) for candidate pairs and the [README](README.md) for deployed identities and run commands.
 
 ---
 
 ## 1. The problem, in one paragraph
 
-A smart contract that lends against a token, liquidates a loan or settles a bet needs that token's price. For most of Cardano's own tokens, no contract-readable price exists that anyone can verify. Charli3, Cardano's native oracle, shut down in May 2026. Pyth is the only live feed, and it covers ADA, SNEK, NIGHT and USDM but not MIN, INDY, iUSD, LQ or Strike. Liqwid lends against those tokens using its own off-chain reporter, so its users trust Liqwid's key. A protocol that reads the price straight from a DEX pool can be robbed: the pool shows only the price *right now*, and anyone can push it for one block.
+A contract that lends ADA against MIN needs to know how much ADA one MIN is worth. A signed report asks the contract to trust a price source. Reading the latest DEX reserves lets the contract verify a local price, but a trader can temporarily move that price just before borrowing. The same problem arises when a contract values collateral, liquidates a loan or settles a prediction market.
 
 **Dwelt** reads Cardano's DEX pools on-chain and keeps a price history inside a contract. A price only counts once it has *stayed* across several blocks, and it can only move so fast. Any contract can then read a time-averaged price (a TWAP) that's expensive to fake. It can also use that price as an **anchor** to check an operator's signed price (Pyth's or a protocol's own reporter) before trusting it.
 
@@ -31,7 +31,7 @@ A smart contract that lends against a token, liquidates a loan or settles a bet 
 | Claim | Source |
 |---|---|
 | Charli3 ceased operations in May 2026 and says there is no native oracle on Cardano | [charli3.io](https://charli3.io/) |
-| Pyth's full feed list (4,124 feeds) has ADA, SNEK, NIGHT and USDM, but no MIN, INDY, iUSD, LQ or Strike | Pyth Lazer symbol list, checked 10 Dec 2026 |
+| Pyth Pro listed ADA/USD and NIGHT/USD. Its crypto catalogue contained no direct ADA-quoted pair on 12 Dec 2026. | [Pyth symbols](https://pyth.dourolabs.app/v1/symbols) · [Coverage and token identities](spec/feed-research.md#pyth-coverage) |
 | Liqwid lists markets for MIN, LQ, IAG, SNEK, NIGHT, COPI, iUSD and more, priced by its own off-chain reporter | Liqwid API; [Liqwid oracle docs](https://liqwid-labs.gitbook.io/liqwid-docs/risk-analysis/oracles) |
 | AlphaGrowth's PRIME review lists "a second independent price-feed provider" among Cardano's missing pieces | [DailyCoin, 17 Sep 2026](https://dailycoin.com/cardanos-200m-defi-push-puts-evm-liquidity-in-focus/) |
 | Bodega (Cardano prediction market) was exploited through its oracle | Reported 14 Aug 2026 (~$3.6k) |
@@ -45,7 +45,7 @@ A smart contract that lends against a token, liquidates a loan or settles a bet 
 
 They can read it in ten lines. The *safe* version is what's hard:
 
-1. **History.** Cardano pools keep no price history, so someone has to record the price again and again and store it.
+1. **History.** A Minswap V2 pool output gives current reserves. Dwelt builds a time series by sampling those reserves over many blocks.
 2. **The defences.** One-block attacks, speed limits, freshness and cost-to-fake all have to be solved, tested and audited.
 3. **Shared is stronger.** Every protocol that uses a feed also keeps it updated, so the history gets denser.
 
@@ -601,9 +601,9 @@ Set `CARDANO_INIT_REQUIRE_DEVNET=1` locally before submitting so a skipped devne
 The only track asks for "a product/DApp on Cardano with the potential to be profitable", and says DeFi is most likely the right choice. Dwelt is DeFi infrastructure: lending, CDPs and prediction markets can't run without prices. The pitch has to answer three things plainly: **who pays, for what, and why serving them costs us little.**
 
 ### Story (four slides)
-1. Cardano's own tokens have no verifiable on-chain price. Charli3 is gone, and Pyth doesn't cover them.
-2. Reading the pool directly is how DeFi gets robbed.
-3. Dwelt makes the pool safe to read, and puts a number on what an attack costs.
+1. A lending market accepting MIN as collateral for an ADA loan needs a verifiable MIN/ADA price.
+2. A temporary move in one pool can inflate a borrower's credit limit.
+3. Dwelt checks the pool on-chain, averages confirmed prices over time and estimates the cost of moving the pool under explicit assumptions.
 4. Live demo: trace a collateralized loan from the pool observations through the confirmed price to the on-chain lending action.
 
 ### Cardano already pays for price data
@@ -622,7 +622,7 @@ What's paid for today covers the big tokens. Dwelt covers every token with a dee
 | Customer | Why they pay |
 |---|---|
 | **Token projects** | A live, manipulation-resistant feed is what makes their token usable as collateral on lending markets. They are the most motivated payer: a feed is a listing requirement. |
-| **Lending markets** (Liqwid-style) | Their tokens without Pyth coverage (MIN, LQ, IAG, COPI, iUSD, DJED and others) are priced by their own reporter. Dwelt gives them an on-chain anchor for it, the way Compound anchored its reporter to Uniswap. |
+| **Lending markets** (Liqwid-style) | A market could check a reporter's MIN/ADA, LQ/ADA or iUSD/ADA price against a Dwelt TWAP before increasing debt. Each pair needs its own liquidity and activity review. |
 | **CDP and stablecoin protocols** | A second, independent source next to Pyth, so one bad feed can't liquidate their users. |
 | **Prediction markets** | Settlement on Cardano token prices, without a single signer (Bodega's oracle exploit is the cautionary tale). |
 
