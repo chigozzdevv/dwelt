@@ -14,7 +14,7 @@ import { nativeChartCache } from "../src/native-chart.js";
 import { nativeHistoryIdentity, nativeHistoryProvider } from "../src/native-history.js";
 import { createProvider, loadDeployment, publicProvider, type ProviderConfig } from "../src/node.js";
 import { DweltOracle, isDirectMarket, nativeFeedIdentity, type NativeFeedDeployment } from "../src/oracle.js";
-import type { NativePair } from "./feed-requests";
+import { isNativePair, nativeRequests, type NativePair } from "./feed-requests";
 
 const root = new URL("./", import.meta.url);
 const chainPrefix = "/api/demo/chain/";
@@ -94,13 +94,18 @@ function json(res: ServerResponse, status: number, data: unknown) {
 }
 
 function nativeDeployment(network: string, pair: NativePair): NativeFeedDeployment | null {
-  const paths = pair === "tusdm-ada" ? ["../../deployments/preprod-tusdm.json"] :
+  const paths = pair === "usdcx-ada-v2" ? ["../../deployments/preprod-usdcx-v2.json"] :
+    pair === "tmin-ada-v2" ? ["../../deployments/preprod-tmin-v2.json"] :
+    pair === "tusdm-ada-v2" ? ["../../deployments/preprod-tusdm-v2.json"] :
+    pair === "tusdm-ada" ? ["../../deployments/preprod-tusdm.json"] :
     ["../native-feed.json", "../../deployments/preprod.json"];
   for (const path of paths) {
     const deployment = loadDeployment(fileURLToPath(new URL(path, root)));
     if (deployment && !isDirectMarket(deployment) && !deployment.usd &&
         deployment.feedVersion === "native" && deployment.network === network &&
-        (!pair || (network === "preprod" && deployment.baseSymbol === "tUSDM" && deployment.quoteSymbol === "ADA"))) {
+        !!deployment.aggregation === pair.endsWith("-v2") &&
+        (!pair || (network === "preprod" && deployment.baseSymbol === nativeRequests[pair].symbol &&
+          deployment.quoteSymbol === "ADA"))) {
       return { ...deployment, feedVersion: "native", network };
     }
   }
@@ -108,7 +113,7 @@ function nativeDeployment(network: string, pair: NativePair): NativeFeedDeployme
 }
 
 function lendingDeployment(network: string, feed: NativeFeedDeployment | null, pair: NativePair): LendingDeployment | null {
-  if (!feed) return null;
+  if (!feed || feed.aggregation) return null;
   const paths = pair === "tusdm-ada" ? ["../../deployments/preprod-tusdm-lending.json"] :
     ["../lending-pool.json", "../../deployments/preprod-lending.json"];
   for (const path of paths) {
@@ -178,10 +183,10 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
     let pair: NativePair = "";
     if (!path.pathname.startsWith(chainPrefix) && path.search) {
       const params = [...path.searchParams];
-      if (params.length !== 1 || params[0][0] !== "pair" || params[0][1] !== "tusdm-ada") {
+      if (params.length !== 1 || params[0][0] !== "pair" || !params[0][1] || !isNativePair(params[0][1])) {
         return json(res, 400, { message: "Unknown native feed." });
       }
-      pair = "tusdm-ada";
+      pair = params[0][1];
     }
     if (path.pathname === lendingConfigPath) {
       if (req.method !== "GET") {
@@ -189,7 +194,7 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
         return json(res, 405, { message: "Use GET for lending configuration." });
       }
       const feed = nativeDeployment(active.network, pair);
-      if (pair && !feed) return json(res, 503, { code: "not_deployed", message: "tUSDM/ADA is unavailable on this network." });
+      if (pair && !feed) return json(res, 503, { code: "not_deployed", message: nativeRequests[pair].symbol + "/ADA is unavailable on this network." });
       return json(res, 200, { network: active.network, kind: active.kind, connected: Boolean(active.url),
         feed, nativeIdentity: pinnedIdentity(pair, feed), deployment: lendingDeployment(active.network, feed, pair) });
     }

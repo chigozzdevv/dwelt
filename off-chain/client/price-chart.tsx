@@ -320,7 +320,7 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
         <span className="chart-unit">{relative ? "bps" : priceUnit(base, quote, unitExponent)}</span>}
       {!latest && <div className="chart-empty" role="status">{loading ? <LoadingValue /> :
         failed ? poolOnly ? "Could not load pool history" : "Could not load confirmed observations" : poolOnly ? "No pool history" :
-          !nativeIdentity ? "Waiting for feed" : "Waiting for confirmation"}</div>}
+          !nativeIdentity ? "Waiting for feed" : composite && history?.points.at(-1)?.price === 0n ? "Waiting for eligible reserves" : "Waiting for confirmation"}</div>}
       <div className="chart-canvas" ref={element} tabIndex={latest ? 0 : -1} role="group"
         aria-label="Use the left and right arrow keys to inspect observations" onKeyDown={inspect}
         onBlur={() => setHovered(undefined)} onPointerMoveCapture={event => { if (event.buttons) navigated.current = true; }} />

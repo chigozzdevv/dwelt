@@ -30,7 +30,11 @@ export function GitHub() {
 
 export function Header({ action, nativePair }: { action?: ReactNode; nativePair?: NativePair }) {
   const page = window.location.pathname.replace(/\/$/, "") || "/";
-  const target = (href: string) => nativePair && (href === "/demo" || href === "/feeds") ? `${href}?pair=${nativePair}` : href;
+  const target = (href: string) => {
+    if (!nativePair || (href !== "/demo" && href !== "/feeds")) return href;
+    const section = href === "/demo" && nativePair === "usdcx-ada-v2" ? "#borrow" : "";
+    return `${href}?pair=${nativePair}${section}`;
+  };
   const [section, setSection] = useState(page);
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);

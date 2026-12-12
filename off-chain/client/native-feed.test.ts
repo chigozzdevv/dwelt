@@ -186,6 +186,13 @@ it("refuses cross-network readings, different price units and unverified observa
   ]) expect(collateralReading(config, other, false, now)).toMatchObject({ status: "unavailable", price: null, reading: undefined });
 });
 
+it("keeps USDCx Preprod activity separate from the mainnet pool", () => {
+  expect(selectedFeed("?pair=usdcx-ada-v2")).toEqual({ native: "usdcx-ada-v2" });
+  expect(selectedFeed("?pair=usdcx-ada")?.pool?.baseSymbol).toBe("USDCx");
+  expect(selectedFeed("?pair=usdcx-ada&pair=usdcx-ada-v2")).toBeUndefined();
+  expect(selectedFeed("?pair=constructor")).toBeUndefined();
+});
+
 it("pins activity rules and withholds collateral prices during suspension", () => {
   const primary = { protocol: "minswap-v2" as const, minDepth: 1, maxIdleMs: 600_000, minChangeBps: 1 };
   const feed = { ...deployment, aggregation: { primary, additional: [], quorum: 1, maxSpreadBps: 100 } };

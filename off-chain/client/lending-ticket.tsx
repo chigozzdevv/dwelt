@@ -18,10 +18,11 @@ export function CollateralPicker({ view, onSelect, disabled, pool = false }: {
     <select aria-label={pool ? "Collateral pool" : "Collateral asset"} value={view.pair} disabled={disabled}
       onChange={event => {
         const id = event.target.value;
-        if (id === "" || id === "tusdm-ada") onSelect(id);
+        if (id === "" || id === "tusdm-ada" || (!pool && id === "usdcx-ada-v2")) onSelect(id);
       }}>
       <option value="">{pool ? "tMIN pool" : "tMIN"}</option>
       <option value="tusdm-ada">{pool ? "tUSDM pool" : "tUSDM"}</option>
+      {!pool && <option value="usdcx-ada-v2">USDCx</option>}
     </select>
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
       <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -113,6 +114,24 @@ function LoanAmount({ maximum, value, change }: {
 }
 
 const emptyBorrow = { qty: "", debtInput: "" };
+
+export function CollateralPreview({ view, onSelect, children }: Pick<TicketProps, "view"> & {
+  onSelect: SelectMarket; children: ReactNode;
+}) {
+  return <div className="lending-columns borrow-columns collateral-preview">
+    <section className="lending-ticket">
+      <h2>New loan</h2>
+      <div className="amount-field">
+        <div className="amount-label">Collateral</div>
+        <div className="amount-input">—<CollateralPicker view={view} onSelect={onSelect} disabled={false} /></div>
+      </div>
+      <div className="borrow-quote"><span>Max borrowable</span><strong>Unavailable</strong></div>
+      <p className="field-note">Borrow ADA with tMIN or tUSDM. USDCx is available for price checks only.</p>
+      <button className="primary-button" disabled>Borrow ADA</button>
+    </section>
+    {children}
+  </div>;
+}
 
 export function BorrowTicket(props: TicketProps & { preview: boolean; children: ReactNode; onSelect: SelectMarket }) {
   const { view, submit, busy, session, preview } = props;

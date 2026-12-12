@@ -154,7 +154,7 @@ button.price-unit:hover { color: var(--text); }
 .inline-link { align-self: flex-start; display: inline-flex; align-items: center; min-height: 44px; margin-top: auto; font-weight: 540; }
 .detail-rows, .ticket-preview { display: grid; gap: 14px; }
 .section-heading + .detail-rows { margin-top: 24px; }
-.detail-rows .metric, .ticket-preview .metric { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
+.detail-rows .metric, .pool-depth .metric, .ticket-preview .metric { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
 .detail-rows strong, .ticket-preview strong { text-align: right; font-size: 15px; }
 .history-panel, .loan-list { margin-top: 20px; }
 .disclosure { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 58px; text-align: left; padding: 10px 24px; color: var(--text); background: transparent; border: 0; font-weight: 550; font-size: 17px; letter-spacing: -.02em; }
@@ -326,12 +326,28 @@ button.price-unit:hover { color: var(--text); }
 .feed-prices[data-exact="true"] .metric strong { font-size: clamp(12px, 1.18vw, 16px); }
 .feed-prices .pool-note { font-size: clamp(12px, 1.12vw, 15px); font-weight: 500; letter-spacing: 0; color: var(--muted); }
 .history-card .feed-chart { min-height: clamp(426px, 52vh, 555px); }
+.withheld-price { padding: 22px 24px; border-bottom: 1px solid var(--line); }
+.pool-checks { display: grid; gap: 16px; align-content: center; }
+.pool-checks h2 { font-size: 16px; }
+.history-card .pool-checks { padding: clamp(20px, 3vw, 36px); gap: 24px; }
+.feed-summary .pool-checks { margin-bottom: 18px; }
+.pool-checks .detail-rows { padding-top: 16px; border-top: 1px solid var(--line); }
+.pool-depth meter { display: block; width: 100%; margin-top: 8px; height: 6px; border: none; border-radius: 4px; background: var(--line); appearance: none; }
+.pool-depth meter::-webkit-meter-bar { background: var(--line); border: none; }
+.pool-depth meter::-webkit-meter-optimum-value { background: var(--mint); border-radius: 4px; }
+.pool-depth meter::-moz-meter-bar { background: var(--mint); border-radius: 4px; }
 .feed-aside { display: grid; gap: 16px; min-width: 0; }
 .feed-aside .panel { display: flex; flex-direction: column; justify-content: center; padding: 20px 22px; }
 .feed-aside h2 { font-size: 17px; }
 .feed-aside .detail-rows { gap: 12px; }
 .feed-aside .detail-rows strong { font-size: 14px; }
 .feed-metrics h2 { margin-bottom: 18px; }
+.feed-metrics .detail-rows + .detail-rows { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.collateral-preview .feed-summary { height: 100%; }
+.collateral-preview .pool-checks { margin-block: 12px 22px; }
+.collateral-preview .borrow-quote { flex: none; }
+.collateral-preview .field-note { color: var(--muted); }
+.collateral-preview .primary-button { margin-top: auto; }
 .feed-method { border-top: 1px solid var(--line); margin: 18px 0 10px; }
 .feed-method summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 530; padding-top: 15px; }
 .feed-method summary::-webkit-details-marker { display: none; }

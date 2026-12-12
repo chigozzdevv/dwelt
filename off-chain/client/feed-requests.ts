@@ -20,9 +20,10 @@ function resource(url: string) {
   };
 }
 
-function nativeFeed(id: string) {
+function nativeFeed(id: string, symbol: string) {
   const query = id ? "?pair=" + encodeURIComponent(id) : "";
   return {
+    symbol,
     config: resource("/api/demo/lending-config" + query),
     price: resource("/api/feeds" + query),
     history: resource("/api/demo/native-history" + query),
@@ -30,15 +31,24 @@ function nativeFeed(id: string) {
   };
 }
 
-export const nativeRequests = { "": nativeFeed(""), "tusdm-ada": nativeFeed("tusdm-ada") };
+export const nativeRequests = {
+  "": nativeFeed("", "tMIN"), "tusdm-ada": nativeFeed("tusdm-ada", "tUSDM"),
+  "tmin-ada-v2": nativeFeed("tmin-ada-v2", "tMIN"),
+  "tusdm-ada-v2": nativeFeed("tusdm-ada-v2", "tUSDM"),
+  "usdcx-ada-v2": nativeFeed("usdcx-ada-v2", "USDCx"),
+};
 export type NativePair = keyof typeof nativeRequests;
+
+export function isNativePair(id: string): id is NativePair {
+  return Object.hasOwn(nativeRequests, id);
+}
 
 export function selectedFeed(search: string) {
   const pairs = new URLSearchParams(search).getAll("pair");
   if (!pairs.length) return { native: "" } as const;
   if (pairs.length !== 1) return;
   const id = pairs[0].toLowerCase();
-  if (id === "tusdm-ada") return { native: id } as const;
+  if (id && isNativePair(id)) return { native: id } as const;
   const pool = MAINNET_FEEDS.find(feed => pairId(feed) === id);
   if (pool) return { pool };
 }

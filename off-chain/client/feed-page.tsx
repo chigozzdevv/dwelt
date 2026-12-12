@@ -1,18 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useFeedConfig, useNativeFeed } from "./native-feed";
-import { selectedFeed, type NativePair } from "./feed-requests";
+import { nativeRequests, selectedFeed, type NativePair } from "./feed-requests";
 import { explorer, relativeTime, roundedUnits, shorten, units } from "./market";
 import { LoadingValue, Metric, usePriceDisplay } from "./metric";
 import { PriceChart } from "./price-chart";
 import { Header } from "./header";
 import { MAINNET_FEEDS, pairId, POOL_WINDOW_MS, type MainnetFeed } from "../src/feed-catalog.js";
 import { usePool } from "./pool-feed";
+import { participation, PoolChecks, venues } from "./pool-checks";
 import "./styles.css";
-
-const venues = { "minswap-v2": "Minswap V2", "sundae-v3": "SundaeSwap V3", "wingriders-rapid": "WingRiders Rapid" };
-const participation = { included: "Included", thin: "Low liquidity", inactive: "Inactive", unpriced: "No price",
-  eligible: "Waiting for quorum", disagreement: "No agreement", outlier: "Outlier" };
 
 function IdentityRow({ name, value }: { name: string; value: string }) {
   const [result, setResult] = useState("");
@@ -65,7 +62,12 @@ function FeedPicker({ id, name, primary = "tMIN/ADA", onSelect, pending }: {
         <option value="">{primary}</option>
         <option value="tusdm-ada">tUSDM/ADA{pending && " · Coming soon"}</option>
       </optgroup>
-      <optgroup label="Mainnet pools · Oracles coming soon">
+      <optgroup label="Dwelt V2 · Preprod">
+        <option value="tmin-ada-v2">tMIN/ADA · V2</option>
+        <option value="tusdm-ada-v2">tUSDM/ADA · V2</option>
+        <option value="usdcx-ada-v2">USDCx/ADA · V2</option>
+      </optgroup>
+      <optgroup label="Mainnet pools · Read-only">
         {MAINNET_FEEDS.map(feed => <option key={pairId(feed)} value={pairId(feed)}>{feed.baseSymbol}/ADA</option>)}
       </optgroup>
     </select>
@@ -170,7 +172,7 @@ function NativeFeed({ id, onSelect }: { id: NativePair; onSelect: SelectPair }) 
   const quote = deployment?.quoteSymbol ?? "ADA";
   const quoteDecimals = deployment?.quoteDecimals ?? 6;
   const price = usePriceDisplay(reading?.twap ?? reading?.price, deployment);
-  const pair = deployment ? `${deployment.baseSymbol}/${quote}` : id ? "tUSDM/ADA" : "tMIN/ADA";
+  const pair = deployment ? `${deployment.baseSymbol}/${quote}` : nativeRequests[id].symbol + "/ADA";
   if (pendingDeployment) return <>
     <div className="market-identity">
       <FeedPicker id={id} name={pair} pending onSelect={onSelect} />
@@ -183,8 +185,8 @@ function NativeFeed({ id, onSelect }: { id: NativePair; onSelect: SelectPair }) 
   </>;
   const identifiers = [
     ["Address", identity?.address], ["Policy ID", identity?.policyId],
-    ["Token name", identity?.feedName], ["Pool", deployment?.poolAddress],
-    ...(deployment?.aggregation?.additional ?? []).map((p, i) => [`Pool ${i + 2}`, p.poolAddress] as const),
+    ["Token name", identity?.feedName], [deployment?.aggregation?.additional.length ? venues[deployment.aggregation.primary.protocol] : "Pool", deployment?.poolAddress],
+    ...(deployment?.aggregation?.additional ?? []).map(p => [venues[p.protocol], p.poolAddress] as const),
   ] as const;
   const transaction = reading?.feedOutRef.split("#")[0];
   const link = transaction ? explorer(config?.network, transaction) : null;
@@ -200,7 +202,7 @@ function NativeFeed({ id, onSelect }: { id: NativePair; onSelect: SelectPair }) 
 
   return <>
     <div className="market-identity">
-      <FeedPicker id={id} name={pair} primary={id ? undefined : pair} onSelect={onSelect} />
+      <FeedPicker id={id} name={id.endsWith("-v2") ? pair + " · V2" : pair} primary={id ? undefined : pair} onSelect={onSelect} />
       {loading ? <LoadingValue /> : <span role="status" className={status === "live" ? "feed-state live-state" : "feed-state"}>
         <span className="visually-hidden">Status </span>{warming ?? (status === "unavailable" ? "Awaiting verification" : statusLabel)}
       </span>}
@@ -214,26 +216,38 @@ function NativeFeed({ id, onSelect }: { id: NativePair; onSelect: SelectPair }) 
     </div>
     <div className="feed-layout">
       <section className="panel history-card" aria-label="Price history">
-        <div className="feed-prices" data-exact={price.exact} aria-busy={loading}>
-          <Metric label={reading?.twap && status !== "live" ? "Last TWAP" : "TWAP"} loading={loading}>
-            {warming && !reading?.twap ? <span className="pool-note">Warming up</span> : price.format(reading?.twap)}
-          </Metric>
-          <Metric label={reading?.price && reading.observations === 0n ? "Initial price" : "Confirmed"} loading={loading}>{price.format(reading?.price || null)}</Metric>
-          <Metric label={deployment?.aggregation ? "Consensus" : reading?.spot == null && reading?.pendingPrice != null ? "Last sample" : "Pool spot"} loading={loading}>{price.format(reading?.spot ?? (reading?.pendingPrice || null))}</Metric>
-        </div>
-        <div className="feed-chart">{configuring ? <LoadingValue /> : <PriceChart pair={pair} nativePair={id} composite={!!deployment?.aggregation} displayExponent={reading ? price.exponent : undefined}
-          nativeIdentity={identity && config ? { ...identity, network: config.network } : undefined}
-          baseDecimals={deployment?.baseDecimals ?? 6} quoteDecimals={quoteDecimals} windowMs={deployment?.windowMs ?? 1_800_000} />}</div>
+        {deployment && reading?.sources?.length === 2 && !reading.price ? <>
+          <div className="section-heading withheld-price"><h2>Oracle price</h2><strong>Unavailable</strong></div>
+          <PoolChecks feed={deployment} reading={reading} />
+        </> : <>
+          <div className="feed-prices" data-exact={price.exact} aria-busy={loading}>
+            <Metric label={reading?.twap && status !== "live" ? "Last TWAP" : "TWAP"} loading={loading}>
+              {warming && !reading?.twap ? <span className="pool-note">Warming up</span> : price.format(reading?.twap)}
+            </Metric>
+            <Metric label={reading?.price && reading.observations === 0n ? "Initial price" : "Confirmed"} loading={loading}>{price.format(reading?.price || null)}</Metric>
+            {reading?.sources?.length === 1
+              ? <Metric label="Pool sample" title="Observed pool ratio before activity checks">{price.format(reading.sources[0].price)}</Metric>
+              : <Metric label={deployment?.aggregation ? "Consensus" : reading?.spot == null && reading?.pendingPrice != null ? "Last sample" : "Pool spot"}
+                  loading={loading}>{price.format(reading?.spot ?? (reading?.pendingPrice || null))}</Metric>}
+          </div>
+          <div className="feed-chart">{configuring ? <LoadingValue /> : <PriceChart pair={pair} nativePair={id} composite={!!deployment?.aggregation} displayExponent={reading ? price.exponent : undefined}
+            nativeIdentity={identity && config ? { ...identity, network: config.network } : undefined}
+            baseDecimals={deployment?.baseDecimals ?? 6} quoteDecimals={quoteDecimals} windowMs={deployment?.windowMs ?? 1_800_000} />}</div>
+        </>}
       </section>
       <aside className="feed-aside">
         <section className="panel feed-metrics">
           <h2>Feed details</h2>
           <div className="detail-rows">
-            {quoteMetric(deployment?.aggregation ? "Included depth" : "Pool depth", reading?.depth)}
+            {quoteMetric(reading?.sources && reading.sources.length > 1 ? "Included depth" : "Pool depth",
+              reading?.sources?.length === 1 ? reading.sources[0].lovelace : reading?.depth)}
             <Metric label="Effective window" loading={loading}>{duration}</Metric>
             <Metric label="Confirmations" loading={loading}>{reading?.observations.toString() ?? "—"}</Metric>
           </div>
           {deployment?.aggregation ? <div className="detail-rows">
+            {reading?.sources?.length === 1 && <Metric label="Reserve change">
+              {reading.sources[0].changedAfter ? "After " + relativeTime(reading.sources[0].changedAfter, now) : "None observed"}
+            </Metric>}
             {reading?.sources?.map((s, i) => <Metric key={i} label={venues[s.protocol]} title={s.changedAfter
               ? `Reserves changed after ${new Date(Number(s.changedAfter)).toUTCString()}` : "No qualifying change recorded"}>
               {participation[s.status]}
@@ -272,7 +286,7 @@ function Feeds() {
   }
 
   return <>
-    <Header nativePair={feed?.native} />
+    <Header nativePair={feed?.native === "usdcx-ada-v2" ? feed.native : feed?.native?.startsWith("tusdm-") ? "tusdm-ada" : ""} />
     <main className="feed-workspace wrap" id="content" tabIndex={-1}>
       {feed?.native !== undefined ? <NativeFeed key={feed.native} id={feed.native} onSelect={select} /> :
         feed?.pool ? <PoolFeed key={pairId(feed.pool)} feed={feed.pool} onSelect={select} /> :

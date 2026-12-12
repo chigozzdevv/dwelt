@@ -7,7 +7,7 @@ import type { Connection } from "./lending-client";
 import { units, type DemoNetwork } from "./market";
 import { sameWalletAccount, walletAccount, type Session } from "./wallet";
 import { useNativeFeed, type DemoConfig } from "./native-feed";
-import type { NativePair } from "./feed-requests";
+import { nativeRequests, type NativePair } from "./feed-requests";
 
 type Scope = { config?: DemoConfig; session: Session | null; revision: number; marketKey?: string };
 type State = {
@@ -135,7 +135,7 @@ export function useLending(session: Session | null, revision: number, pair: Nati
     let checkingWallet = false;
     let cached: Connection | undefined;
     setData(previous => ({ scope, snapshot: matchingSnapshot(previous, scope) }));
-    if (!config) return;
+    if (!config || pair === "usdcx-ada-v2") return;
     const active = config;
     function walletFailed() {
       if (!abort.signal.aborted) setData(previous => ({
@@ -185,7 +185,7 @@ export function useLending(session: Session | null, revision: number, pair: Nati
     }
     void refresh();
     return () => { abort.abort(); window.clearTimeout(timer); window.clearTimeout(walletTimeout); };
-  }, [scope]);
+  }, [scope, pair]);
 
   const feed = config?.deployment?.feed ?? config?.feed;
   const nativeIdentity = config?.nativeIdentity ? { ...config.nativeIdentity, network: config.network } : undefined;
@@ -194,5 +194,5 @@ export function useLending(session: Session | null, revision: number, pair: Nati
   const poolLoading = !active.pool && !active.poolError && !native.configError && (!config || config.connected && !!config.deployment);
   return { ...active, ...native, pair, poolLoading, marketKey: scope.marketKey,
     error: active.poolError ?? active.walletError ?? native.configError, feed, nativeIdentity, ownerKeys,
-    token: feed?.baseSymbol ?? (pair ? "tUSDM" : "tMIN"), decimals: feed?.baseDecimals ?? (pair ? 6 : 0) };
+    token: feed?.baseSymbol ?? nativeRequests[pair].symbol, decimals: feed?.baseDecimals ?? (pair ? 6 : 0) };
 }

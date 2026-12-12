@@ -7,9 +7,10 @@ import {
   adaText, marketUrl, message, persistPending, ratio, restorePending, useLending,
   type LendingView, type PendingTx, type Submit, type TicketProps,
 } from "./lending-market";
-import { BorrowTicket, CollateralPicker, SupplyTicket } from "./lending-ticket";
+import { BorrowTicket, CollateralPicker, CollateralPreview, SupplyTicket } from "./lending-ticket";
 import { selectedFeed, type NativePair } from "./feed-requests";
 import { LoanList, MarketLoans } from "./loan-list";
+import { PoolChecks } from "./pool-checks";
 import { PriceChart } from "./price-chart";
 import { LoadingValue, Metric, usePriceDisplay } from "./metric";
 import { Header } from "./header";
@@ -30,10 +31,10 @@ const destinations = {
   supply: <path d="M12 15V3m-5 5 5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />,
 };
 
-function LendingNav({ page }: { page: Page }) {
+function LendingNav({ page, preview }: { page: Page; preview: boolean }) {
   return <nav className="lending-nav" aria-label="Lending navigation">
     {(Object.keys(pages) as Page[]).map(id =>
-      <a key={id} href={`#${id}`} aria-current={page === id ? "page" : undefined}>
+      <a key={id} href={preview && id !== "borrow" ? `/demo#${id}` : `#${id}`} aria-current={page === id ? "page" : undefined}>
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor"
           strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{destinations[id]}</svg>
         {pages[id]}
@@ -143,18 +144,20 @@ function WalletMenu({ session, shown, show, onConnect, onDisconnect, busy }: {
 
 function FeedDetails({ view }: { view: LendingView }) {
   const { reading, status } = view;
-  const amount = reading?.twap ?? reading?.price;
+  const amount = reading?.twap ?? (reading?.price || undefined);
   const price = usePriceDisplay(amount, view.feed);
   const windowLabel = view.feed ? `${view.feed.windowMs / 60_000}m TWAP` : "TWAP";
-  const basis = !reading || status === "live" ? windowLabel : reading.twap != null ? `Last ${windowLabel}` : "Last confirmed";
+  const basis = !amount && reading?.sources ? "Observed"
+    : !amount || status === "live" ? windowLabel : reading?.twap != null ? `Last ${windowLabel}` : "Last confirmed";
   return <section className="panel feed-summary">
     <div className="section-heading"><h2>Collateral price</h2>
       {status === "loading" ? <LoadingValue /> : <span className={status === "live" ? "feed-state live-state" : "feed-state"}>{view.statusLabel}</span>}
     </div>
     <div className="feed-quote" data-exact={price.exact} aria-busy={status === "loading"}>
-      <strong>{status === "loading" ? <LoadingValue /> : price.format(amount)}</strong>
+      <strong>{status === "loading" ? <LoadingValue /> : !amount && status === "suspended" ? "Unavailable" : price.format(amount)}</strong>
       {view.feed && amount != null && price.unit}
     </div>
+    {view.feed && reading?.sources?.length === 2 && <PoolChecks feed={view.feed} reading={reading} />}
     <div className="quote-footer">
       <span>{status === "loading" ? <LoadingValue /> : <>{basis}{reading && ` · ${relativeTime(reading.lastObservationMs, view.now)}`}</>}</span>
       <a className="inline-link" href={view.pair ? `/feeds?pair=${view.pair}` : "/feeds"}>View feed ↗</a>
@@ -240,7 +243,7 @@ function App() {
     setPair(next);
   }
 
-  if (pair === undefined) return <>
+  if (pair === undefined || (pair.endsWith("-v2") && pair !== "usdcx-ada-v2")) return <>
     <Header />
     <main className="wrap lending-workspace" id="content" tabIndex={-1}>
       <h1>Unknown lending market</h1>
@@ -256,7 +259,8 @@ function LendingMarket({ pair, select, session, setSession, pending, setPending,
   pending: PendingTx | null; setPending: (tx: PendingTx | null) => void; submitting: RefObject<boolean>;
 }) {
   const [route, setRoute] = useState(currentRoute);
-  const page = route === "preview" ? "borrow" : route;
+  const preview = pair === "usdcx-ada-v2";
+  const page = preview || route === "preview" ? "borrow" : route;
   const [walletMenu, setWalletMenu] = useState(false);
   const [revision, setRevision] = useState(0);
   const view = useLending(session, revision, pair);
@@ -327,7 +331,7 @@ function LendingMarket({ pair, select, session, setSession, pending, setPending,
 
   const submit: Submit = async (build, done) => {
     const { connection, balances } = view;
-    if (!connection?.market || !view.pool || !balances || !session || !sameWalletAccount(session.paymentKeys, balances.keys) ||
+    if (preview || !connection?.market || !view.pool || !balances || !session || !sameWalletAccount(session.paymentKeys, balances.keys) ||
         pending || submitting.current || selectedFeed(location.search)?.native !== pair) return false;
     submitting.current = true;
     setSigning(true);
@@ -369,7 +373,7 @@ function LendingMarket({ pair, select, session, setSession, pending, setPending,
     <Header nativePair={pair} action={<WalletMenu busy={busy} session={session} shown={walletMenu} show={setWalletMenu}
       onConnect={connected => { setSession(connected); setNotice(undefined); }} onDisconnect={() => setSession(null)} />} />
     <div className="wrap lending-layout">
-      <LendingNav page={page} />
+      <LendingNav page={page} preview={preview} />
       <main className="lending-workspace" id="content" tabIndex={-1}>
         <div className="lending-title">
           <h1>{page === "markets" ? "Lending markets" : page === "borrow" ? "Borrow ADA" : pages[page]}</h1>
@@ -383,8 +387,10 @@ function LendingMarket({ pair, select, session, setSession, pending, setPending,
         {view.error ? <p className="lending-notice" role="status">{view.error}</p>
           : !view.config ? null
           : !view.config.connected ? <p className="lending-notice" role="status">The chain provider is unavailable.</p>
-          : !view.config.deployment && <p className="lending-notice" role="status">The lending pool has not been deployed on this network.</p>}
-        {page === "markets" ? <Markets view={view} /> : page === "borrow" ? <>
+          : !preview && !view.config.deployment && <p className="lending-notice" role="status">The lending pool has not been deployed on this network.</p>}
+        {preview ? <CollateralPreview view={view} onSelect={select}>
+          <FeedDetails view={view} />
+        </CollateralPreview> : page === "markets" ? <Markets view={view} /> : page === "borrow" ? <>
           <BorrowTicket {...props} preview={route === "preview" && !session} onSelect={select}>
             <FeedDetails view={view} />
           </BorrowTicket>

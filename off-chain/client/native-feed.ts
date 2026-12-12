@@ -22,9 +22,9 @@ class PendingDeployment extends FeedError {}
 
 function checkPair(pair: NativePair, feed: NativeFeedDeployment) {
   if (!pair && feed.network !== "preprod") return;
-  const symbol = pair ? "tUSDM" : "tMIN";
+  const { symbol } = nativeRequests[pair];
   if (feed.network !== "preprod" || feed.feedVersion !== "native" || feed.baseSymbol !== symbol ||
-      feed.baseDecimals !== (pair ? 6 : 0) || (feed.quoteSymbol ?? "ADA") !== "ADA" || (feed.quoteDecimals ?? 6) !== 6 ||
+      !!feed.aggregation !== pair.endsWith("-v2") || feed.baseDecimals !== (symbol === "tMIN" ? 0 : 6) || (feed.quoteSymbol ?? "ADA") !== "ADA" || (feed.quoteDecimals ?? 6) !== 6 ||
       feed.source?.quote?.policyId !== "" || feed.source.quote.tokenName !== "") {
     throw new FeedError(`The response does not match the ${symbol}/ADA Preprod feed.`);
   }
@@ -32,7 +32,7 @@ function checkPair(pair: NativePair, feed: NativeFeedDeployment) {
 
 export async function loadConfig(signal: AbortSignal, pair: NativePair): Promise<DemoConfig> {
   const res = await nativeRequests[pair].config.read(signal);
-  if (pair && res.status === 503 && (await res.json().catch(() => null))?.code === "not_deployed") {
+  if (pair === "tusdm-ada" && res.status === 503 && (await res.json().catch(() => null))?.code === "not_deployed") {
     throw new PendingDeployment("Waiting for the tUSDM/ADA deployment on Preprod.");
   }
   if (!res.ok) throw new FeedError("Could not load the feed configuration. Retrying…");
@@ -41,7 +41,7 @@ export async function loadConfig(signal: AbortSignal, pair: NativePair): Promise
   if ((pair && (!feed || network !== "preprod")) || (feed && feed.network !== network) ||
       (nativeIdentity && nativeIdentity.feedName !== feed?.feedName) ||
       (deployment && (deployment.kind !== "lending" || deployment.network !== network || !feed || !sameFeed(deployment.feed, feed)))) {
-    throw new FeedError(`Could not verify the ${pair ? "tUSDM/ADA" : "lending"} feed configuration.`);
+    throw new FeedError(`Could not verify the ${nativeRequests[pair].symbol}/ADA feed configuration.`);
   }
   if (feed) checkPair(pair, feed);
   return config;
@@ -164,7 +164,7 @@ function validReading(reading: PoolPriceReading, feed: NativeFeedDeployment) {
     if (!Array.isArray(reading.sources) || reading.sources.length !== pools.length ||
         !reading.sources.every((s, i) => s?.protocol === pools[i].protocol &&
           ["included", "eligible", "thin", "inactive", "unpriced", "disagreement", "outlier"].includes(s.status) &&
-          typeof s.lovelace === "bigint" && s.lovelace > 0n &&
+          typeof s.price === "bigint" && s.price >= 0n && typeof s.lovelace === "bigint" && s.lovelace > 0n &&
           typeof s.changedAfter === "bigint" && s.changedAfter >= 0n && s.changedAfter < reading.lastObservationMs)) return false;
     const group = reading.sources.filter(s => s.status === "included");
     if ((reading.status === "suspended" && reading.depth !== 0n) || (reading.depth > 0n && group.length < quorum) ||
