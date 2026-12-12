@@ -167,8 +167,9 @@ function Landing() {
 
       <section className="section" id="how">
         <div className="wrap">
+          <h2>A price has to stay before it counts.</h2>
+          <HoldSim />
           <div className="process">
-            <h2>A price has to stay before it counts.</h2>
             <ol>
               <li>
                 <h3>Observe the pool</h3>
@@ -183,8 +184,8 @@ function Landing() {
                 <p>The lending contract sets a borrowing limit using the time-weighted average price (TWAP). A stale feed blocks new loans.</p>
               </li>
             </ol>
+            <a className="preview-link" href="/demo#preview">Preview with the live feed <span aria-hidden="true">→</span></a>
           </div>
-          <HoldSim />
         </div>
       </section>
 

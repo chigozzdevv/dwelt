@@ -122,7 +122,9 @@ The reader uses public Preprod data and needs no signing wallet. Set `DEMETER_AP
 
 ## Use the lending demo
 
-The lending pool is deployed on Preprod against the native tMIN/ADA feed. Open `/demo` after starting `just frontend` with `CARDANO_NETWORK=preprod` and a standard read-provider credential in `off-chain/.env.local`. Signing takes place in the connected Preprod wallet. The interface reads [the public pool manifest](deployments/preprod-lending.json); users do not deploy their own pool or run a publisher.
+The lending pool is deployed on Preprod against the native tMIN/ADA feed. Open `/demo` after starting `just frontend` with `CARDANO_NETWORK=preprod` and a standard read-provider credential in `off-chain/.env.local`. Signing takes place in the connected Preprod wallet. The interface reads [the public pool manifest](deployments/preprod-lending.json).
+
+For a wallet-free walkthrough, start at `/#how`. The **One spike** simulation shows why a spot price would allow an 80 ADA loan while the Dwelt average keeps the limit at 72 ADA. Select **Preview with the live feed** to open `/demo#preview`. This separate example uses the current Preprod TWAP and pool liquidity. Edit the amounts to test the borrowing limit. Exiting the preview restores the ordinary form without transferring the example values.
 
 The [pool bootstrap](https://preprod.cardanoscan.io/transaction/554021850e2bb00acb23f4a3ddcecb1f3a2a04216905aee32fee2a4ed7f73296) and two separate [60 ADA](https://preprod.cardanoscan.io/transaction/c136930266ce8eb02d2a37ca2fb976c39cf8242568e13a1066064cc3839f0781) [lender deposits](https://preprod.cardanoscan.io/transaction/9f79f8de5cc73a0e4cc2d6c9eddaa3d8da8b4fd6f6f65f2e182ab796b804be38) are confirmed. Initial liquidity is 120 test ADA, with two lender receipts and no loans. The pool policy is `c49047471ba0d0e35485cd8bdefecc85f08d441061a25f29582ac5c7`, with token name `504f4f4c` (`POOL`). Read its current state without a signing wallet:
 

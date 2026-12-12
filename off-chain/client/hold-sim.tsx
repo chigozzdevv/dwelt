@@ -22,9 +22,11 @@ const tracks = [
   { key: "twap", name: "TWAP", color: "var(--mint)" },
 ] as const;
 const loan = { tokens: 100, maxLtv: 60, request: 80 };
+const priceFormat = new Intl.NumberFormat("en", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+const limitFormat = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
 
-export function lendingExample(twap: number) {
-  const limit = loan.tokens * twap * loan.maxLtv / 100;
+export function lendingExample(price: number) {
+  const limit = loan.tokens * price * loan.maxLtv / 100;
   return { limit, withinLimit: loan.request <= limit };
 }
 
@@ -32,7 +34,7 @@ type Scenario = "example" | "spike" | "sustain" | "release";
 
 function endFrame(mode: Scenario, drop: number) {
   const last = normal.length - 1;
-  if (mode === "spike") return 24;
+  if (mode === "spike") return 36;
   if (mode !== "release") return last;
   return Math.max(last, drop + windowSize + 1) + windowSize;
 }
@@ -42,7 +44,7 @@ export function illustration(mode: Scenario, drop = releaseAt) {
   let confirmed = prices.at(-1)!;
   let pending = confirmed;
   return Array.from({ length: endFrame(mode, drop) + 1 }, (_, i) => {
-    const base = mode === "spike" && i >= 9 ? 1.20 : normal[Math.min(i, normal.length - 1)];
+    const base = mode === "spike" && i >= 9 && i <= 24 ? 1.20 : normal[Math.min(i, normal.length - 1)];
     const spike = mode === "example" && i === 12 || mode === "spike" && i === 22;
     const held = i >= start && mode !== "spike" && (mode === "sustain" || i < drop);
     const spot = spike ? 1.50 : held ? raised[i - start] : base;
@@ -66,11 +68,11 @@ export function touchGesture(dx: number, dy: number): Gesture {
 }
 
 export function HoldSim() {
-  const [mode, setMode] = useState<Scenario>("example");
+  const [mode, setMode] = useState<Scenario>("spike");
   const [drop, setDrop] = useState(releaseAt);
-  const [frame, setFrame] = useState(endFrame("example", releaseAt));
+  const [frame, setFrame] = useState(endFrame("spike", releaseAt));
   const [hover, setHover] = useState<number>();
-  const [highlightSpike, setHighlightSpike] = useState(false);
+  const [selection, setSelection] = useState<number>();
   const [playing, setPlaying] = useState(false);
   const [width, setWidth] = useState(880);
   const plot = useRef<HTMLDivElement>(null);
@@ -79,10 +81,11 @@ export function HoldSim() {
   const points = useMemo(() => illustration(mode, drop), [mode, drop]);
   const last = points.length - 1;
   const spike = points.findIndex(entry => entry.spike);
-  const selected = highlightSpike && frame === last && spike >= 0 ? spike : last;
+  const selected = selection ?? (mode === "spike" && frame === last ? spike : last);
   const index = Math.min(hover ?? selected, Math.floor(frame));
   const point = points[index];
-  const { limit, withinLimit } = lendingExample(point.twap);
+  const spotLoan = lendingExample(point.spot);
+  const dweltLoan = lendingExample(point.twap);
   const compact = width < 460;
   const height = compact ? 200 : 237;
   const right = width - 42;
@@ -92,7 +95,7 @@ export function HoldSim() {
   const tick = Math.ceil(last / (compact ? 4 : 8));
   const cursorX = Math.max(24, x(index));
   const showCursor = index < last;
-  const showRelease = mode === "sustain" && frame >= start;
+  const showRelease = mode === "sustain" && (selection ?? frame) >= start;
   const reading = tracks.map(({ key, name }) =>
     (key === "twap" ? point.windowMinutes + " minute TWAP" : name) + " " + point[key].toFixed(4)
   ).join(", ");
@@ -121,7 +124,7 @@ export function HoldSim() {
   function run(next: Scenario, from: number, dropAt = releaseAt) {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setHover(undefined);
-    setHighlightSpike(next === "spike");
+    setSelection(undefined);
     setMode(next);
     setDrop(dropAt);
     const end = endFrame(next, dropAt);
@@ -130,14 +133,15 @@ export function HoldSim() {
   }
 
   function release() {
-    run("release", frame, Math.floor(frame) + 1);
+    const at = selection ?? frame;
+    run("release", at, Math.floor(at) + 1);
   }
 
   function seek(to: number) {
     setPlaying(false);
-    setHighlightSpike(false);
     setHover(undefined);
-    setFrame(Math.max(0, Math.min(last, to)));
+    setSelection(Math.max(0, Math.min(last, to)));
+    setFrame(last);
   }
 
   function position(clientX: number) {
@@ -156,42 +160,41 @@ export function HoldSim() {
     return { twap: line("twap"), spot: line("spot"), confirmed: line("confirmed") };
   }, [points, width, height]);
 
-  return <div className="sim" role="group" aria-label="Illustrative lending example">
+  return <div className="sim" role="group" aria-label="Loan simulation">
     <div className="sim-head">
       <div className="sim-options" role="group" aria-label="Price scenarios">
-        <button type="button" aria-pressed={mode === "example"}
-          onClick={() => run("example", endFrame("example", releaseAt))}>Overview</button>
         <button type="button" aria-pressed={mode === "spike"}
           onClick={() => run("spike", 17)}>One spike</button>
         <button type="button" aria-pressed={mode === "sustain" || mode === "release"}
           onClick={() => run("sustain", 17)}>Sustained rise</button>
+        <button type="button" aria-pressed={mode === "example"}
+          onClick={() => run("example", endFrame("example", releaseAt))}>Overview</button>
       </div>
       <div className="sim-controls">
         <button type="button" aria-label={playing ? "Pause illustration" : frame === last ? "Replay illustration" : "Play illustration"}
           title={playing ? "Pause" : frame === last ? "Replay" : "Play"}
           onClick={() => {
-            if (frame === last) {
-              setHighlightSpike(mode === "spike");
-              setFrame(0);
-            }
+            setSelection(undefined);
+            setHover(undefined);
+            if (frame === last) setFrame(0);
             setPlaying(!playing);
           }}>
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d={playing ? "M7 5v10M13 5v10" : "m7 4 9 6-9 6z"} /></svg>
         </button>
       </div>
     </div>
-    <dl>
+    <dl className="sim-prices">
       {tracks.map(({ key, name, color }) => <div key={key}>
         <dt title={key === "twap" ? `${point.windowMinutes}-minute time-weighted average price` : undefined}>
           <i style={{ background: color }} />{name}
         </dt>
-        <dd>{point[key].toFixed(4)} <span>ADA</span></dd>
+        <dd>{priceFormat.format(point[key])} <span>ADA</span></dd>
       </div>)}
     </dl>
     <div className="sim-chart">
       <div className="sim-plot" ref={plot} role="slider" aria-label="Illustrative price history" tabIndex={0}
         aria-valuemin={0} aria-valuemax={last * minutes} aria-valuenow={point.minute}
-        aria-valuetext={`${point.minute} minutes, ${reading} ADA. Borrow limit ${limit.toFixed(2)} ADA.`}
+        aria-valuetext={`${point.minute} minutes, ${reading} ADA. Spot limit ${spotLoan.limit.toFixed(2)} ADA. Dwelt limit ${dweltLoan.limit.toFixed(2)} ADA.`}
         onPointerDown={event => {
           if (!event.isPrimary || event.button !== 0) return;
           drag.current = { x: event.clientX, y: event.clientY, gesture: event.pointerType === "touch" ? "tap" : "seek" };
@@ -201,7 +204,7 @@ export function HoldSim() {
           if (!event.isPrimary) return;
           const start = drag.current;
           if (!start) {
-            if (event.pointerType !== "touch") setHover(position(event.clientX));
+            if (!playing && event.pointerType !== "touch") setHover(position(event.clientX));
             return;
           }
           if (start.gesture === "tap") start.gesture = touchGesture(event.clientX - start.x, event.clientY - start.y);
@@ -263,14 +266,28 @@ export function HoldSim() {
       </button>}
     </div>
     <div className="sim-foot">
-      <div>
-        <h3>Example loan</h3>
+      <div className="loan-terms">
+        <h3>{loan.request} ADA loan simulation</h3>
         <p>{loan.tokens} tokens at {loan.maxLtv}% LTV</p>
       </div>
-      <div className="loan-result" aria-live={playing ? "off" : "polite"} aria-atomic="true">
-        <h3>{limit.toFixed(2)} ADA limit</h3>
-        <p className={withinLimit ? "within" : "exceeds"}>{loan.request} ADA {withinLimit ? "is within the limit" : "exceeds the limit"}</p>
-      </div>
+      <dl className="loan-results" aria-live={playing ? "off" : "polite"} aria-atomic="true">
+        <LoanResult label="Pool spot limit" result={spotLoan} />
+        <LoanResult label="Dwelt limit" result={dweltLoan} />
+      </dl>
     </div>
+  </div>;
+}
+
+function LoanResult({ label, result }: { label: string; result: ReturnType<typeof lendingExample> }) {
+  return <div>
+    <dt>{label}</dt>
+    <dd>{limitFormat.format(result.limit)} ADA
+      <span className={result.withinLimit ? "allowed" : "blocked"}>
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+          <path d={result.withinLimit ? "M2.5 8.5 6 12l7.5-8" : "M4 4l8 8M12 4l-8 8"} />
+        </svg>
+        {result.withinLimit ? "Allowed" : "Blocked"}
+      </span>
+    </dd>
   </div>;
 }

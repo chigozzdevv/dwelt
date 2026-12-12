@@ -50,14 +50,15 @@ it("preserves the history at every release and runs through recovery of the TWAP
   }
 });
 
-it("keeps an 80 ADA request over the limit throughout a one-sample spike", () => {
+it("shows the spot-only approval and the Dwelt rejection for the same 80 ADA loan", () => {
   const points = illustration("spike");
   const spike = points.findIndex(point => point.spike);
-  expect(lendingExample(points[spike].spot).limit).toBeCloseTo(90);
-  for (const point of points.slice(spike - 1)) {
+  expect(lendingExample(points[spike].spot)).toEqual({ limit: 90, withinLimit: true });
+  expect(points.filter(point => lendingExample(point.spot).withinLimit)).toEqual([points[spike]]);
+  for (const point of points.slice(spike - 1, spike + 3)) {
     expect(lendingExample(point.twap).limit).toBeCloseTo(72);
-    expect(lendingExample(point.twap).withinLimit).toBe(false);
   }
+  expect(points.every(point => !lendingExample(point.twap).withinLimit)).toBe(true);
 });
 
 it("changes the borrowing limit only as the average catches up", () => {

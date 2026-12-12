@@ -31,11 +31,14 @@
 .section h2 { font-size: clamp(34px, 3.22vw, 48px); line-height: 1.12; letter-spacing: -.052em; font-weight: 520; text-wrap: balance; }
 #how .wrap {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-  gap: 6.5%;
-  align-items: center;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7.5fr);
+  gap: 36px 6%;
 }
-.process ol { list-style: none; padding: 0; margin-top: 42px; }
+#how h2 { align-self: end; font-size: clamp(36px, 3.5vw, 52px); }
+.process ol { list-style: none; padding: 0; }
+.preview-link { display: inline-flex; min-height: 44px; align-items: center; gap: 9px; color: var(--mint); margin-top: 18px; font-size: 15px; font-weight: 530; letter-spacing: -.02em; }
+.preview-link span { font-size: 20px; transition: transform .2s; }
+.preview-link:hover span { transform: translateX(3px); }
 .process li { --node: var(--coral); position: relative; padding-left: 32px; }
 .process li:nth-child(2) { --node: var(--blue); }
 .process li:last-child { --node: var(--mint); }
@@ -56,22 +59,26 @@
 .process p { max-width: 43ch; margin: 7px 0 0; font-size: 15px; line-height: 1.55; color: var(--muted); letter-spacing: -.008em; text-wrap: pretty; }
 
 .sim {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-self: center;
+  min-width: 0;
   --inset: clamp(20px, 2.3vw, 32px);
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 14px;
   font-variant-numeric: tabular-nums;
 }
-.sim-head, .sim-options, .sim-foot, .sim dt { display: flex; align-items: center; }
-.sim-head, .sim-foot { justify-content: space-between; gap: 8px; padding: 12px var(--inset); }
-.sim-head { border-bottom: 1px solid var(--line); }
-.sim-options { gap: 6px; margin-left: -10px; }
+.sim-head, .sim-options, .loan-terms, .sim dt { display: flex; align-items: center; }
+.sim-head, .loan-terms { justify-content: space-between; gap: 8px; }
+.sim-head { border-bottom: 1px solid var(--line); padding-inline: var(--inset); }
+.sim-options { gap: clamp(12px, 2vw, 30px); }
 .sim button {
   display: grid;
   place-items: center;
   border: 0;
-  min-height: 38px;
-  padding-inline: 12px;
+  min-height: 44px;
+  padding: 0;
   font-size: 14px;
   font-weight: 490;
   letter-spacing: -.015em;
@@ -79,21 +86,26 @@
   color: var(--muted);
   border-radius: 7px;
 }
-.sim button[aria-pressed="true"] { color: var(--text); background: #23302f; }
-.sim button:hover { color: var(--mint); background: #1a2c27; }
-.sim-controls button { border-radius: 50%; width: 38px; padding: 0; margin-right: -8px; }
+.sim-options button { position: relative; min-height: 58px; }
+.sim-options button::after { content: ""; position: absolute; inset: auto 0 -1px; height: 2px; background: var(--mint); transform: scaleX(0); transition: transform .18s; }
+.sim-options button[aria-pressed="true"] { color: var(--text); }
+.sim-options button[aria-pressed="true"]::after { transform: scaleX(1); }
+.sim button:hover { color: var(--mint); }
+.sim-controls button { border-radius: 50%; width: 44px; margin-right: -10px; }
+.sim-controls button:hover { background: var(--raised); }
 .sim-controls svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
-.sim dl { display: grid; grid-template-columns: repeat(3, 1fr); padding: 24px var(--inset) 0; }
+.sim-prices { display: grid; grid-template-columns: repeat(3, 1fr); padding: 24px var(--inset) 0; }
 .sim dt { color: var(--soft); gap: 8px; font-size: 14px; }
 .sim dt i { width: 8px; height: 8px; border-radius: 50%; }
-.sim dd { margin-top: 6px; font-size: clamp(20px, 1.78vw, 26px); font-weight: 515; letter-spacing: -.04em; }
-.sim dd span { color: var(--muted); font-size: 13px; font-weight: 450; letter-spacing: 0; }
+.sim-prices dd { margin-top: 6px; font-size: clamp(20px, 1.78vw, 26px); font-weight: 515; letter-spacing: -.04em; }
+.sim-prices dd span { color: var(--muted); font-size: 13px; font-weight: 450; letter-spacing: 0; }
 .sim-chart { position: relative; margin: 20px var(--inset) 24px; }
 .sim .end-rise {
   position: absolute;
   left: 0;
   top: 0;
   display: flex;
+  align-items: center;
   gap: 6px;
   padding-inline: 10px;
   font-size: 13px;
@@ -106,16 +118,25 @@
 .sim-plot text { fill: var(--muted); font: 12px var(--mono); }
 .sim-plot .spike-label { fill: var(--coral); }
 .sim-plot .time-label { fill: var(--text); }
-.sim-foot { padding-block: 22px; border-top: 1px solid var(--line); }
-.sim-foot h3 { font-size: 17px; font-weight: 535; letter-spacing: -.025em; }
-.sim-foot p { margin-top: 5px; color: var(--muted); font-size: 14px; }
-.loan-result { text-align: right; }
-.loan-result .within { color: var(--mint); }
-.loan-result .exceeds { color: var(--coral); }
+.sim-foot { padding: 19px var(--inset) 23px; border-top: 1px solid var(--line); }
+.loan-terms h3 { font-size: 16px; font-weight: 545; letter-spacing: -.02em; }
+.loan-terms p { color: var(--muted); font-size: 14px; }
+.loan-results { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 19px; }
+.loan-results > div + div { padding-left: var(--inset); border-left: 1px solid var(--line); }
+.loan-results dt { color: var(--muted); }
+.loan-results dd { display: flex; align-items: center; gap: 5px 12px; margin-top: 4px; flex-wrap: wrap; font-size: clamp(18px, 1.62vw, 23px); font-weight: 530; letter-spacing: -.035em; }
+.loan-results span { display: inline-flex; gap: 3px; align-items: center; color: var(--muted); font-size: 14px; font-weight: 470; letter-spacing: -.01em; }
+.loan-results svg { stroke: currentColor; stroke-width: 1.7; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.loan-results .blocked { color: var(--coral); }
+.loan-results div:last-child .allowed { color: var(--mint); }
 
+@media (min-width: 941px) and (max-height: 800px) {
+  #how .wrap { padding-block: 46px; }
+}
 @media (max-width: 940px) {
   #how .wrap { grid-template-columns: minmax(0, 1fr); gap: 34px; }
-  .process ol { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin-top: 28px; }
+  .sim { grid-area: auto; }
+  .process ol { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
   .process li, .process li:not(:last-child) { padding: 32px 0 0; }
   .process li:not(:last-child)::after { inset: 11.5px -4px auto 20px; border-left: 0; border-top: 1px solid #34423f; }
 }
@@ -127,24 +148,30 @@
   .process p { max-width: none; font-size: 14px; margin-top: 4px; }
   .process h3 { font-size: 17px; }
   .sim { --inset: 14px; }
-  .sim-head { padding-block: 8px; gap: 0; }
-  .sim-options { margin-left: -6px; gap: 0; }
-  .sim-options button { font-size: 13px; padding-inline: 8px; }
-  .sim dl { padding-top: 18px; display: flex; justify-content: space-between; }
+  #how .wrap { gap: 26px; }
+  #how h2 { font-size: clamp(30px, 6.65vw, 36px); }
+  .sim-options { gap: clamp(11px, 4vw, 20px); }
+  .sim-options button { font-size: 13px; min-height: 50px; }
+  .sim-prices { padding-top: 18px; grid-template-columns: 1fr 1fr .78fr; }
   .sim dt { font-size: 12px; gap: 5px; }
   .sim dt i { width: 6px; height: 6px; }
-  .sim dd { font-size: 18px; }
-  .sim dd span { display: block; font-size: 11px; margin-top: 2px; }
+  .sim-prices dd { font-size: 18px; }
+  .sim-prices dd span { display: block; font-size: 11px; margin-top: 2px; }
   .sim-chart { margin-block: 12px 16px; }
   .sim-plot text { font-size: 11px; }
   .sim-foot { padding-block: 16px; }
-  .sim-foot h3 { font-size: 15px; }
-  .sim-foot p { font-size: 12px; }
+  .loan-terms { flex-wrap: wrap; row-gap: 3px; }
+  .loan-terms h3 { font-size: 15px; }
+  .loan-terms p { font-size: 12px; }
+  .loan-results { margin-top: 15px; }
+  .loan-results dd { flex-direction: column; align-items: flex-start; }
+  .loan-results span { font-size: 13px; }
 }
 @media (max-width: 380px) {
-  .sim-options button { padding-inline: 5px; font-size: 12px; }
-  .sim-foot { align-items: start; }
-  .sim-foot p { text-wrap: balance; }
+  .sim-options { gap: 11px; }
+  .sim-options button { font-size: 12px; }
+  .sim { --inset: 12px; }
+  .sim-prices dd { font-size: 16px; }
 }
 
 #why .wrap, .guards { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 8.333%; align-items: center; }
