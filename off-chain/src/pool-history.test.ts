@@ -1,8 +1,8 @@
 import { mConStr0, serializeData } from "@meshsdk/core";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { POOLS } from "./feed-catalog.js";
 import { ADA, assetData, PRICE_SCALE } from "./pool.js";
-import { poolAverages, poolHistory } from "./pool-history.js";
+import { poolAverages, poolHistory, readPoolHistory } from "./pool-history.js";
 import { poolService } from "./pool-service.js";
 
 const origin = 1_800_000_000;
@@ -33,6 +33,8 @@ const poolTimeMs = (origin + 2700) * 1000;
 const current = { spot: 3n * PRICE_SCALE, depth: reserve * 3n, poolOutRef: hash(3) + "#0",
   poolTimeMs, tipTimeMs: poolTimeMs, blockHeight: 1234 };
 
+afterEach(() => vi.unstubAllGlobals());
+
 it("walks predecessors from the pinned head and time-weights the prior states only", () => {
   const points = poolHistory(feed, current, transactions.toReversed());
   expect(points.map(point => point.twap)).toEqual([null, null, PRICE_SCALE * 3n / 2n]);
@@ -51,6 +53,33 @@ it("withholds averages across long gaps and windows without two distinct changes
   expect(poolAverages([old, ...states.slice(1)]).at(-1)?.twap).toBeNull();
   const moved = { ...states[1], timeMs: states[1].timeMs + 450_000 };
   expect(poolAverages([states[0], moved, states[2]]).at(-1)?.twap).toBe(PRICE_SCALE * 5n / 4n);
+});
+
+it("only reuses previous states through a checked predecessor with the same output, time and reserves", async () => {
+  const ids = transactions.map(tx => ({ tx_hash: tx.tx_hash, block_time: tx.tx_timestamp })).reverse();
+  const previous = poolHistory(feed, current, transactions).slice(0, 2);
+  const request = vi.fn(async (url: URL, init: RequestInit) => {
+    if (url.pathname.endsWith("/asset_txs")) return Response.json(ids);
+    const hashes = new Set(JSON.parse(String(init.body))._tx_hashes);
+    return Response.json(transactions.filter(tx => hashes.has(tx.tx_hash)));
+  });
+  vi.stubGlobal("fetch", request);
+  expect(await readPoolHistory(feed, current, previous)).toEqual(poolHistory(feed, current, transactions));
+  expect(JSON.parse(String(request.mock.calls[1][1].body))._tx_hashes).toEqual([hash(3), hash(2)]);
+  const changed = { ...previous[1], depth: previous[1].depth + 1n };
+  const points = await readPoolHistory(feed, current, [previous[0], changed]);
+  expect(points.map(point => point.output)).toEqual([hash(2) + "#0", hash(3) + "#0"]);
+  expect(points.at(-1)?.twap).toBeNull();
+  const rollback = { ...previous[1], timeMs: previous[1].timeMs - 1_000 };
+  expect(await readPoolHistory(feed, current, [previous[0], rollback])).toEqual(poolHistory(feed, current, transactions));
+  expect(JSON.parse(String(request.mock.calls[5][1].body))._tx_hashes).toEqual([hash(3), hash(2), hash(1)]);
+});
+
+it("rejects incomplete responses so the next retry can recover missing history", async () => {
+  const ids = transactions.map(tx => ({ tx_hash: tx.tx_hash, block_time: tx.tx_timestamp }));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(ids))
+    .mockResolvedValueOnce(Response.json([transactions[0], transactions[2]])));
+  await expect(readPoolHistory(feed, current)).rejects.toThrow("Incomplete pool transaction details");
 });
 
 it("shares batch reads, isolates histories and expires cached data during outages", async () => {
@@ -84,4 +113,25 @@ it("never presents the previous average as the current price while history catch
   expect(data.history.status).toBe("loading");
   expect(data.history.points).toHaveLength(3);
   expect(data.poolTwap).toBeNull();
+});
+
+it("returns cached reads while one shared refresh runs and clears pools excluded by the next result", async () => {
+  let now = poolTimeMs;
+  const initial = new Map([[feed.baseSymbol, current]]);
+  let complete!: (value: typeof initial) => void;
+  const refresh = new Promise<typeof initial>(resolve => { complete = resolve; });
+  const load = vi.fn(async () => initial).mockResolvedValueOnce(initial).mockReturnValueOnce(refresh);
+  const service = poolService(load, async () => poolHistory(feed, current, transactions), () => now);
+  await service.detail(feed);
+  now += 31_000;
+  const [cached, prices] = await Promise.all([service.detail(feed), service.list()]);
+  expect(cached.checkedAtMs).toBe(poolTimeMs);
+  expect(cached.sample).toEqual(current);
+  expect(prices.find(row => row.baseSymbol === feed.baseSymbol)?.sample).toEqual(current);
+  expect(load).toHaveBeenCalledTimes(2);
+  now += 30_000;
+  expect((await service.detail(feed)).status).toBe("delayed");
+  complete(new Map());
+  await refresh;
+  expect(await service.detail(feed)).toMatchObject({ status: "unavailable", sample: null, poolTwap: null });
 });

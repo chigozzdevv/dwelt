@@ -42,8 +42,9 @@ export function poolHistory(feed: MainnetFeed, latest: PoolSample, rows: Transac
     if (!tx) break;
     lookup.delete(hash);
     const timeMs = tx.tx_timestamp * 1000;
-    if (!Number.isSafeInteger(timeMs) || timeMs <= 0 || !Number.isSafeInteger(tx.tx_block_index) ||
-        !Number.isSafeInteger(tx.absolute_slot) || !Array.isArray(tx.inputs) || !Array.isArray(tx.outputs) ||
+    if (!Number.isSafeInteger(tx.tx_timestamp) || !Number.isSafeInteger(timeMs) || timeMs <= 0 ||
+        !Number.isSafeInteger(tx.tx_block_index) || tx.tx_block_index < 0 ||
+        !Number.isSafeInteger(tx.absolute_slot) || tx.absolute_slot < 0 || !Array.isArray(tx.inputs) || !Array.isArray(tx.outputs) ||
         (next ? timeMs > next.tx_timestamp * 1000 || tx.absolute_slot > next.absolute_slot ||
           (tx.absolute_slot === next.absolute_slot && tx.tx_block_index >= next.tx_block_index)
           : timeMs !== latest.poolTimeMs)) throw new Error("Invalid pool transaction order.");
@@ -66,15 +67,33 @@ export function poolHistory(feed: MainnetFeed, latest: PoolSample, rows: Transac
   return poolAverages(states.reverse());
 }
 
-export async function readPoolHistory(feed: MainnetFeed, latest: PoolSample) {
+export async function readPoolHistory(feed: MainnetFeed, latest: PoolSample, previous: readonly PoolPoint[] = []) {
   const { authPolicy, lpName } = feed.source;
   const path = `asset_txs?_asset_policy=${authPolicy}&_asset_name=${lpName}&_history=true&order=block_time.desc&limit=${LIMIT}`;
-  const signal = AbortSignal.timeout(28_000);
-  const ids = await koios<{ tx_hash: string }>(path, undefined, "mainnet", { signal, timeoutMs: 16_000 });
-  const hashes = new Set([latest.poolOutRef.split("#")[0]]);
-  for (const row of ids) if (/^[a-f0-9]{64}$/.test(row.tx_hash) && hashes.size < LIMIT) hashes.add(row.tx_hash);
+  const options = { signal: AbortSignal.timeout(28_000), timeoutMs: 12_000, retry: true };
+  const ids = await koios<{ tx_hash: string; block_time: number }>(path, undefined, "mainnet", options);
+  if (!ids.length || ids.some(row => !/^[a-f0-9]{64}$/.test(row?.tx_hash) ||
+      !Number.isSafeInteger(row.block_time) || row.block_time <= 0)) {
+    throw new Error("Missing or malformed pool transaction list.");
+  }
+  const anchor = previous.at(-1);
+  const linked = anchor && anchor.timeMs < latest.poolTimeMs &&
+    ids.some(row => row.tx_hash === anchor.output.split("#")[0] && row.block_time * 1_000 === anchor.timeMs);
+  const hashes = new Map([[latest.poolOutRef.split("#")[0], latest.poolTimeMs]]);
+  for (const row of ids) {
+    const timeMs = row.block_time * 1_000;
+    if (timeMs > latest.poolTimeMs || (linked && timeMs < anchor.timeMs)) continue;
+    if (hashes.size < LIMIT) hashes.set(row.tx_hash, timeMs);
+  }
   const rows = await koios<TransactionRow>("tx_info?select=tx_hash,tx_timestamp,absolute_slot,tx_block_index,inputs,outputs", {
-    _tx_hashes: [...hashes], _inputs: true, _assets: true, _scripts: true, _bytecode: true,
-  }, "mainnet", { signal, timeoutMs: 16_000 });
-  return poolHistory(feed, latest, rows);
+    _tx_hashes: [...hashes.keys()], _inputs: true, _assets: true, _scripts: true, _bytecode: true,
+  }, "mainnet", options);
+  if (rows.length !== hashes.size || rows.some(row => hashes.get(row?.tx_hash) !== row?.tx_timestamp * 1_000)) {
+    throw new Error("Incomplete pool transaction details.");
+  }
+  const points = poolHistory(feed, latest, rows);
+  const first = points[0];
+  if (!linked || first.output !== anchor.output || first.timeMs !== anchor.timeMs ||
+      first.spot !== anchor.spot || first.depth !== anchor.depth) return points;
+  return poolAverages([...previous.slice(0, -1), ...points].slice(-LIMIT));
 }

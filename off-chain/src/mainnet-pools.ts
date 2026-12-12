@@ -3,7 +3,7 @@ import { MAINNET_FEEDS, type MainnetFeed } from "./feed-catalog.js";
 import { reservesAt } from "./pool-source.js";
 import { DEFAULT_PARAMS } from "./settings.js";
 
-const MAX_TIP_AGE_MS = 180_000;
+export const MAX_TIP_AGE_MS = 180_000;
 
 export type PoolSample = {
   spot: bigint;
@@ -35,11 +35,12 @@ function readSample(feed: MainnetFeed, row: PoolOutput, blockHeight: number, tip
 
 export async function readMainnetPools(): Promise<Map<string, PoolSample>> {
   const path = `asset_utxos?is_spent=eq.false&address=eq.${MAINNET_FEEDS[0].poolAddress}`;
+  const options = { signal: AbortSignal.timeout(18_000), retry: true };
   const rows = await koios<PoolOutput>(path, {
     _asset_list: MAINNET_FEEDS.map(({ source }) => [source.authPolicy, source.lpName]),
     _extended: true,
-  }, "mainnet");
-  const tips = await koios<Tip>("tip", undefined, "mainnet");
+  }, "mainnet", options);
+  const tips = await koios<Tip>("tip", undefined, "mainnet", options);
   const tip = tips[0];
   const blockHeight = tip?.block_height ?? tip?.block_no;
   const age = Date.now() - tip?.block_time * 1_000;

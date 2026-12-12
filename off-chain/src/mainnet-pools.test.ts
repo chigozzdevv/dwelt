@@ -1,6 +1,7 @@
 import { mConStr0, serializeData } from "@meshsdk/core";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { koios } from "./chain-reads.js";
 import { MAINNET_FEEDS, POOLS, type MainnetFeed } from "./feed-catalog.js";
 import { readMainnetPools } from "./mainnet-pools.js";
 import { ADA, assetData, PRICE_SCALE } from "./pool.js";
@@ -35,8 +36,38 @@ function mockChain(rows: unknown[], tips: unknown[] = [tip]) {
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it("retries a transient timeout once with a fresh attempt signal", async () => {
+  vi.stubEnv("DWELT_CHAIN_DOH", "0");
+  const request = mockChain([output(POOLS.MIN)]);
+  request.mockRejectedValueOnce(new DOMException("timed out", "TimeoutError"));
+  expect((await readMainnetPools()).size).toBe(1);
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(request.mock.calls[1][0]).toEqual(request.mock.calls[0][0]);
+  expect(request.mock.calls[1][1].signal).not.toBe(request.mock.calls[0][1].signal);
+});
+
+it("bounds provider retries and respects rate limits and caller cancellation", async () => {
+  const request = vi.fn(async () => Response.json([]));
+  const controller = new AbortController();
+  const read = () => koios("tip", undefined, "mainnet", { signal: controller.signal, request, retry: true });
+  request.mockResolvedValueOnce(new Response(null, { status: 502 }))
+    .mockResolvedValueOnce(new Response(null, { status: 504 }));
+  await expect(read()).rejects.toThrow("HTTP 504");
+  expect(request).toHaveBeenCalledTimes(2);
+  request.mockResolvedValueOnce(new Response(null, { status: 503, headers: { "retry-after": "12" } }));
+  await expect(read()).rejects.toThrow("HTTP 503");
+  request.mockResolvedValueOnce(new Response(null, { status: 429 }));
+  await expect(read()).rejects.toThrow("HTTP 429");
+  request.mockResolvedValueOnce(Response.json({}));
+  await expect(read()).rejects.toThrow("unexpected response");
+  controller.abort();
+  await expect(read()).rejects.toThrow();
+  expect(request).toHaveBeenCalledTimes(5);
 });
 
 it("batches the pinned LP tokens and preserves the pool output time independently of tip freshness", async () => {
