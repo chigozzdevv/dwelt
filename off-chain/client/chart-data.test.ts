@@ -167,3 +167,15 @@ it("keeps native token units, honours quote precision and stops at the last arch
   expect(nativeLines(snapshot.points, snapshot.maxStalenessMs, 6, 500_000, 8).samples[0].value).toBeCloseTo(0.00101, 20);
   expect(markText(snapshot.points[0].price, 6, 8)).toBe("0.001");
 });
+
+it("breaks price tracks during suspension without plotting zeros", () => {
+  const stop = { ...nativePoint(180_000, 0, null), samplePrice: "0", depth: "0", continuityReset: true };
+  const resumed = { ...nativePoint(240_000, 101, null), continuityReset: true };
+  const data = nativePayload([nativePoint(120_000, 100, 100), stop, resumed]);
+  const { points } = nativeSnapshot(data, nativeIdentity);
+  const lines = nativeLines(points, 90_000, 6, 250_000);
+  expect(lines.confirmed).toHaveLength(2);
+  expect(lines.samples.map(p => p.time)).toEqual([120, 240]);
+  const malformed = { ...stop, depth: "10" };
+  expect(() => nativeSnapshot(nativePayload([malformed]), nativeIdentity)).toThrow();
+});

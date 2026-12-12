@@ -21,6 +21,8 @@ export type NativeChartPoint = {
   observedAtMs: string;
   price: string;
   samplePrice: string;
+  depth?: string;
+  reservesChanged?: boolean;
   twapAtConfirmation: string | null;
   effectiveWindowMs: string | null;
   output: string;
@@ -46,7 +48,7 @@ function chartPoint(state: NonNullable<Published>): NativeChartPoint {
     observedAtMs, price, samplePrice, twapAtConfirmation, effectiveWindowMs, output, continuityReset, freshnessGapBefore,
   } = state;
   return {
-    confirmedAtMs: String(state.confirmedAtMs), observedAtMs, price, samplePrice,
+    confirmedAtMs: String(state.confirmedAtMs), observedAtMs, price, samplePrice, depth: state.depth,
     twapAtConfirmation, effectiveWindowMs, output, continuityReset, freshnessGapBefore,
   };
 }
@@ -127,7 +129,14 @@ export function nativeChartCache(
     if (append && states[0]?.previousOutput !== previous.output) {
       throw new Error("The latest native chart states do not follow the saved point.");
     }
-    const additions = states.map(chartPoint);
+    const additions = states.map((state, i) => {
+      const point = chartPoint(state);
+      const prior = i > 0 ? states[i - 1] : append ? previous : undefined;
+      if (!identity.composite && prior && prior.depth !== undefined) {
+        point.reservesChanged = prior.depth !== point.depth || prior.samplePrice !== point.samplePrice;
+      }
+      return point;
+    });
     loadedCount = cursor.stateCount;
     return append ? [...snapshot.points, ...additions].slice(-MAX_POINTS) : additions;
   }

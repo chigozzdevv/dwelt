@@ -10,6 +10,10 @@ import { MAINNET_FEEDS, pairId, POOL_WINDOW_MS, type MainnetFeed } from "../src/
 import { usePool } from "./pool-feed";
 import "./styles.css";
 
+const venues = { "minswap-v2": "Minswap V2", "sundae-v3": "SundaeSwap V3", "wingriders-rapid": "WingRiders Rapid" };
+const participation = { included: "Included", thin: "Low liquidity", inactive: "Inactive", unpriced: "No price",
+  eligible: "Waiting for quorum", disagreement: "No agreement", outlier: "Outlier" };
+
 function IdentityRow({ name, value }: { name: string; value: string }) {
   const [result, setResult] = useState("");
   const timer = useRef<number>(undefined);
@@ -180,6 +184,7 @@ function NativeFeed({ id, onSelect }: { id: NativePair; onSelect: SelectPair }) 
   const identifiers = [
     ["Address", identity?.address], ["Policy ID", identity?.policyId],
     ["Token name", identity?.feedName], ["Pool", deployment?.poolAddress],
+    ...(deployment?.aggregation?.additional ?? []).map((p, i) => [`Pool ${i + 2}`, p.poolAddress] as const),
   ] as const;
   const transaction = reading?.feedOutRef.split("#")[0];
   const link = transaction ? explorer(config?.network, transaction) : null;
@@ -213,10 +218,10 @@ function NativeFeed({ id, onSelect }: { id: NativePair; onSelect: SelectPair }) 
           <Metric label={reading?.twap && status !== "live" ? "Last TWAP" : "TWAP"} loading={loading}>
             {warming && !reading?.twap ? <span className="pool-note">Warming up</span> : price.format(reading?.twap)}
           </Metric>
-          <Metric label={reading?.observations === 0n ? "Initial price" : "Confirmed"} loading={loading}>{price.format(reading?.price)}</Metric>
-          <Metric label={reading?.spot == null && reading?.pendingPrice != null ? "Last sample" : "Pool spot"} loading={loading}>{price.format(reading?.spot ?? reading?.pendingPrice)}</Metric>
+          <Metric label={reading?.price && reading.observations === 0n ? "Initial price" : "Confirmed"} loading={loading}>{price.format(reading?.price || null)}</Metric>
+          <Metric label={deployment?.aggregation ? "Consensus" : reading?.spot == null && reading?.pendingPrice != null ? "Last sample" : "Pool spot"} loading={loading}>{price.format(reading?.spot ?? (reading?.pendingPrice || null))}</Metric>
         </div>
-        <div className="feed-chart">{configuring ? <LoadingValue /> : <PriceChart pair={pair} nativePair={id} displayExponent={reading ? price.exponent : undefined}
+        <div className="feed-chart">{configuring ? <LoadingValue /> : <PriceChart pair={pair} nativePair={id} composite={!!deployment?.aggregation} displayExponent={reading ? price.exponent : undefined}
           nativeIdentity={identity && config ? { ...identity, network: config.network } : undefined}
           baseDecimals={deployment?.baseDecimals ?? 6} quoteDecimals={quoteDecimals} windowMs={deployment?.windowMs ?? 1_800_000} />}</div>
       </section>
@@ -224,11 +229,16 @@ function NativeFeed({ id, onSelect }: { id: NativePair; onSelect: SelectPair }) 
         <section className="panel feed-metrics">
           <h2>Feed details</h2>
           <div className="detail-rows">
-            {quoteMetric("Pool depth", reading?.depth)}
+            {quoteMetric(deployment?.aggregation ? "Included depth" : "Pool depth", reading?.depth)}
             <Metric label="Effective window" loading={loading}>{duration}</Metric>
             <Metric label="Confirmations" loading={loading}>{reading?.observations.toString() ?? "—"}</Metric>
           </div>
-          <MoveCost cost={reading?.costToMove} loading={loading} quote={quote} decimals={quoteDecimals} />
+          {deployment?.aggregation ? <div className="detail-rows">
+            {reading?.sources?.map((s, i) => <Metric key={i} label={venues[s.protocol]} title={s.changedAfter
+              ? `Reserves changed after ${new Date(Number(s.changedAfter)).toUTCString()}` : "No qualifying change recorded"}>
+              {participation[s.status]}
+            </Metric>)}
+          </div> : <MoveCost cost={reading?.costToMove} loading={loading} quote={quote} decimals={quoteDecimals} />}
         </section>
         {(identity || configuring) && <section className="panel feed-identity">
           <h2>Feed identity</h2>

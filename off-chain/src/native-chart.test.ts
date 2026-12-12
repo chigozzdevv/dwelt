@@ -71,7 +71,7 @@ it("returns loading while a single background sync catches up and keeps warm-up 
     status: "live", points: [
       { output: first.output, confirmedAtMs: String(first.confirmedAtMs), observedAtMs: first.observedAtMs,
         price: first.price, samplePrice: first.samplePrice, continuityReset: false, freshnessGapBefore: null },
-      { output: resumed.output, twapAtConfirmation: null, effectiveWindowMs: null, continuityReset: true,
+      { output: resumed.output, reservesChanged: true, twapAtConfirmation: null, effectiveWindowMs: null, continuityReset: true,
         freshnessGapBefore: resumed.freshnessGapBefore },
     ],
   }));
@@ -189,4 +189,14 @@ it("caps the response to the newest 1,440 confirmed points in chronological orde
   expect(points[0].output).toBe(`${tx(6)}#0`);
   expect(points.at(-1)?.output).toBe(`${tx(1_445)}#0`);
   expect(archive.tail.mock.calls.map(([limit]) => limit)).toEqual([1_440]);
+});
+
+it("does not count a confirmed-price adjustment as a reserve change", async () => {
+  const { archive, put } = mockArchive();
+  const first = published(1);
+  put([first, { ...published(2), samplePrice: first.samplePrice }, { ...published(3), samplePrice: first.samplePrice, depth: "40000000000" }]);
+  const cache = nativeChartCache(identity, null, async () => archive);
+  await cache.restore();
+  expect(cache.read().points.map(p => p.reservesChanged)).toEqual([undefined, false, true]);
+  cache.close();
 });

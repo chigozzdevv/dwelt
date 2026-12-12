@@ -11,7 +11,7 @@ const seconds = (ms: number) => Math.floor(ms / 1_000) as UTCTimestamp;
 
 export type NativeIdentity = { network: "devnet" | "preprod" | "preview"; policyId: string; feedName: string };
 export type NativeObservation = {
-  confirmedAtMs: number; observedAtMs: number; price: bigint; samplePrice: bigint;
+  confirmedAtMs: number; observedAtMs: number; price: bigint; samplePrice: bigint; depth?: bigint; reservesChanged?: boolean;
   twapAtConfirmation: bigint | null; effectiveWindowMs: number | null; output: string;
   continuityReset: boolean; freshnessGapBefore: { fromMs: number; toMs: number } | null;
 };
@@ -37,9 +37,14 @@ export function nativeSnapshot(payload: unknown, identity: NativeIdentity): Nati
   let observed = 0;
   const points = data.points.map(point => {
     const gap = point?.freshnessGapBefore;
+    const suspended = point?.depth === "0" && point.price === "0" && point.samplePrice === "0" &&
+      point.twapAtConfirmation === null && (confirmed === 0 || point.continuityReset);
     if (!point || !timestamp(point.confirmedAtMs) || !timestamp(point.observedAtMs) ||
         seconds(Number(point.confirmedAtMs)) <= seconds(confirmed) || Number(point.observedAtMs) <= observed ||
-        Number(point.observedAtMs) > Number(point.confirmedAtMs) || !integerText(point.price) || !integerText(point.samplePrice) ||
+        Number(point.observedAtMs) > Number(point.confirmedAtMs) ||
+        (!suspended && (!integerText(point.price) || !integerText(point.samplePrice) ||
+          (point.depth !== undefined && !integerText(point.depth)))) ||
+        (point.reservesChanged !== undefined && typeof point.reservesChanged !== "boolean") ||
         (point.twapAtConfirmation !== null && !integerText(point.twapAtConfirmation)) ||
         (point.effectiveWindowMs !== null && !timestamp(point.effectiveWindowMs)) ||
         (point.twapAtConfirmation === null) !== (point.effectiveWindowMs === null) ||
@@ -51,7 +56,7 @@ export function nativeSnapshot(payload: unknown, identity: NativeIdentity): Nati
     confirmed = Number(point.confirmedAtMs);
     observed = Number(point.observedAtMs);
     return { ...point, confirmedAtMs: confirmed, observedAtMs: observed,
-      price: BigInt(point.price), samplePrice: BigInt(point.samplePrice),
+      price: BigInt(point.price), depth: point.depth === undefined ? undefined : BigInt(point.depth), samplePrice: BigInt(point.samplePrice),
       twapAtConfirmation: point.twapAtConfirmation === null ? null : BigInt(point.twapAtConfirmation),
       effectiveWindowMs: point.effectiveWindowMs === null ? null : Number(point.effectiveWindowMs),
       freshnessGapBefore: gap === null ? null : { fromMs: Number(gap.fromMs), toMs: Number(gap.toMs) } };
@@ -92,7 +97,7 @@ export function useNativeHistory(identity?: NativeIdentity, pair: NativePair = "
             previous.points.length === result.points.length && previous.points.every((point, index) => {
               const next = result.points[index];
               return point.output === next.output && point.confirmedAtMs === next.confirmedAtMs && point.observedAtMs === next.observedAtMs &&
-                point.price === next.price && point.samplePrice === next.samplePrice && point.twapAtConfirmation === next.twapAtConfirmation &&
+                point.price === next.price && point.depth === next.depth && point.reservesChanged === next.reservesChanged && point.samplePrice === next.samplePrice && point.twapAtConfirmation === next.twapAtConfirmation &&
                 point.effectiveWindowMs === next.effectiveWindowMs && point.continuityReset === next.continuityReset &&
                 point.freshnessGapBefore?.fromMs === next.freshnessGapBefore?.fromMs && point.freshnessGapBefore?.toMs === next.freshnessGapBefore?.toMs;
             });
@@ -197,6 +202,7 @@ export function nativeLines(points: readonly NativeObservation[], maxStalenessMs
       if (twapTrack.length) twaps.push(twapTrack);
       confirmedTrack = []; twapTrack = [];
     }
+    if (!point.price) continue;
     const time = seconds(point.confirmedAtMs);
     samples.push({ time, value: valueOf(point.samplePrice) });
     const expires = point.observedAtMs + maxStalenessMs;

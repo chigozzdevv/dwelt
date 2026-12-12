@@ -15,7 +15,7 @@ export type FeedSnapshot = {
 
 const integers = new Set(["price", "twap", "confirmed", "depth", "asOfMs", "lastObservationMs", "lastObservationUpperMs",
   "nextObservationMs", "observations", "confirmations", "windowMs", "effectiveWindowMs", "pendingPrice", "spot",
-  "time", "cumulative", "fivePercent", "tenPercent"]);
+  "time", "cumulative", "changedAfter", "tokens", "lovelace", "fivePercent", "tenPercent"]);
 
 class FeedError extends Error {}
 class PendingDeployment extends FeedError {}
@@ -136,24 +136,40 @@ function sameFeed(a: NativeFeedDeployment, b: NativeFeedDeployment) {
     a.registrationSeed?.txHash === b.registrationSeed?.txHash && a.registrationSeed?.outputIndex === b.registrationSeed?.outputIndex &&
     a.settings?.seedUtxo?.txHash === b.settings.seedUtxo.txHash && a.settings.seedUtxo.outputIndex === b.settings.seedUtxo.outputIndex &&
     a.settings.authKeyHash === b.settings.authKeyHash && a.settings.applyDelay === b.settings.applyDelay &&
+    JSON.stringify(a.aggregation) === JSON.stringify(b.aggregation) &&
     a.poolAddress === b.poolAddress && a.source?.poolScriptHash === b.source.poolScriptHash &&
     a.source.authPolicy === b.source.authPolicy && a.source.authName === b.source.authName && a.source.lpName === b.source.lpName &&
     sameAsset(a.source.base, b.source.base) && sameAsset(a.source.quote, b.source.quote);
 }
 
-const labels = { live: "Live", paused: "Paused", warming: "Warming up", thin: "Low liquidity", stale: "Stale",
+const labels = { live: "Live", paused: "Paused", warming: "Warming up", thin: "Low liquidity", suspended: "Suspended", stale: "Stale",
   offline: "Update delayed", unavailable: "Unavailable", loading: "Loading", checking: "Checking", future: "Clock mismatch" } as const;
 
 function validReading(reading: PoolPriceReading, feed: NativeFeedDeployment) {
-  if (!reading || !["live", "paused", "warming", "thin", "stale"].includes(reading.status) ||
+  if (!reading || !["live", "paused", "warming", "thin", "stale", "suspended"].includes(reading.status) ||
       typeof reading.lastObservationMs !== "bigint" || typeof reading.asOfMs !== "bigint" ||
-      typeof reading.price !== "bigint" || reading.price <= 0n || typeof reading.observations !== "bigint" ||
+      typeof reading.price !== "bigint" || typeof reading.observations !== "bigint" ||
+      (reading.price <= 0n && !(feed.aggregation && reading.price === 0n && reading.depth === 0n &&
+        reading.pendingPrice === 0n && reading.twap === null && reading.observations === 0n &&
+        ["suspended", "stale", "paused"].includes(reading.status))) ||
       typeof reading.depth !== "bigint" || typeof reading.feedOutRef !== "string" || !/^[a-f\d]{64}#\d+$/.test(reading.feedOutRef) ||
       [reading.spot, reading.pendingPrice, reading.effectiveWindowMs].some(value => value != null && typeof value !== "bigint") ||
       (reading.twap !== null && (typeof reading.twap !== "bigint" || reading.twap <= 0n)) ||
       (reading.costToMove && (typeof reading.costToMove.fivePercent !== "bigint" || typeof reading.costToMove.tenPercent !== "bigint"))) {
     return false;
   }
+  if (feed.aggregation) {
+    const { primary, additional, quorum } = feed.aggregation;
+    const pools = [primary, ...additional];
+    if (!Array.isArray(reading.sources) || reading.sources.length !== pools.length ||
+        !reading.sources.every((s, i) => s?.protocol === pools[i].protocol &&
+          ["included", "eligible", "thin", "inactive", "unpriced", "disagreement", "outlier"].includes(s.status) &&
+          typeof s.lovelace === "bigint" && s.lovelace > 0n &&
+          typeof s.changedAfter === "bigint" && s.changedAfter >= 0n && s.changedAfter < reading.lastObservationMs)) return false;
+    const group = reading.sources.filter(s => s.status === "included");
+    if ((reading.status === "suspended" && reading.depth !== 0n) || (reading.depth > 0n && group.length < quorum) ||
+        group.reduce((total, s) => total + s.lovelace, 0n) !== reading.depth) return false;
+  } else if (reading.sources !== undefined || reading.status === "suspended") return false;
   if (reading.status !== "live") return true;
   const proof = reading.nativeReading;
   const age = reading.asOfMs - reading.lastObservationMs;

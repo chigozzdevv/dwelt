@@ -185,3 +185,14 @@ it("refuses cross-network readings, different price units and unverified observa
     { ...snapshot, reading: { ...snapshot.reading, nativeReading: undefined } },
   ]) expect(collateralReading(config, other, false, now)).toMatchObject({ status: "unavailable", price: null, reading: undefined });
 });
+
+it("pins activity rules and withholds collateral prices during suspension", () => {
+  const primary = { protocol: "minswap-v2" as const, minDepth: 1, maxIdleMs: 600_000, minChangeBps: 1 };
+  const feed = { ...deployment, aggregation: { primary, additional: [], quorum: 1, maxSpreadBps: 100 } };
+  const paused: FeedSnapshot = { ...snapshot, deployment: feed, reading: { ...snapshot.reading, status: "suspended",
+    twap: null, depth: 0n, price: 0n, pendingPrice: 0n, observations: 0n, nativeReading: undefined, spot: null,
+    sources: [{ protocol: primary.protocol, status: "inactive", price: 13n, tokens: 20n, lovelace: 15n, changedAfter: 0n }] } };
+  expect(collateralReading({ ...config, feed }, paused, false, now)).toMatchObject({ status: "suspended", price: null });
+  expect(collateralReading(config, paused, false, now).status).toBe("unavailable");
+  expect(collateralReading({ ...config, feed }, { ...snapshot, deployment: feed }, false, now).status).toBe("unavailable");
+});

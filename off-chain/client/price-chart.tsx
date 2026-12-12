@@ -106,9 +106,9 @@ function drawSeries(api: IChartApi, tracks: readonly Track[], relative: boolean,
   return plotted;
 }
 
-export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, nativeIdentity, nativePair, displayExponent, poolHistory }: {
+export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, nativeIdentity, nativePair, displayExponent, poolHistory, composite }: {
   pair: string; baseDecimals: number; quoteDecimals?: number; windowMs: number; nativeIdentity?: NativeIdentity;
-  nativePair?: NativePair; displayExponent?: number; poolHistory?: PoolHistory;
+  nativePair?: NativePair; displayExponent?: number; poolHistory?: PoolHistory; composite?: boolean;
 }) {
   const poolOnly = Boolean(poolHistory);
   const poolPoints = poolHistory?.points;
@@ -140,7 +140,7 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
       const start = (poolPoints.at(-1)?.timeMs ?? 0) - rangeMs;
       return poolPoints.filter(point => point.timeMs >= start);
     }
-    return nativePoints.map(native => ({ native, timeMs: native.confirmedAtMs, spot: native.samplePrice, twap: native.twapAtConfirmation }));
+    return nativePoints.filter(p => p.price > 0n).map(native => ({ native, timeMs: native.confirmedAtMs, spot: native.samplePrice, twap: native.twapAtConfirmation }));
   }, [poolPoints, nativePoints, rangeMs]);
   const reference = relative ? visible[0]?.spot : undefined;
   const last = visible.at(-1);
@@ -176,9 +176,10 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
   const selected = hovered && observations.find(point => stamp(point) === hovered.time);
   const values = selected && { pool: selected.spot, confirmed: selected.native?.price, twap: selected.twap };
   const twapLabel = windowMs < 60_000 ? `${Math.round(windowMs / 1_000)}s TWAP` : `${Math.round(windowMs / 60_000)}m TWAP`;
-  const names = { pool: poolOnly ? "Pool spot" : "Pool sample", confirmed: "Confirmed", twap: twapLabel };
+  const names = { pool: poolOnly ? "Pool spot" : composite ? "Consensus" : "Pool sample", confirmed: "Confirmed", twap: twapLabel };
   const loading = poolHistory?.loading ?? Boolean(nativeIdentity && (!history || history.status === "loading"));
   const failed = poolHistory?.failed ?? (history?.status === "unavailable" || history?.status === "stale");
+  const change = history?.points.findLast(point => point.reservesChanged);
   const gaps = nativePoints.filter((point, index) => index > 0 && (point.continuityReset || point.freshnessGapBefore)).length;
   const [base, quote] = pair.split("/");
 
@@ -345,9 +346,11 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
           <span title={`${exactTime.format(last.timeMs)} UTC`}>Last pool update {clock.format(last.timeMs)} UTC</span>
           <span>{relative && "Change from first pool sample · "}{visible.length} {visible.length === 1 ? "pool state" : "pool states"}</span>
         </> : latest?.native && <>
-          <span title={`Pool sampled ${exactTime.format(latest.native.observedAtMs)} UTC`}>
+          {change ? <span title="First archived observation showing a change in sampled price or reserve depth">
+            Reserve change seen {clock.format(change.confirmedAtMs)} UTC
+          </span> : <span title={`Sampled ${exactTime.format(latest.native.observedAtMs)} UTC`}>
             {loading ? "Syncing" : "Archived"} {clock.format(latest.timeMs)} UTC
-          </span>
+          </span>}
           <span title="Archived after 12 blocks. TWAP values are evaluated at confirmation.">
             {relative && "Change from first pool sample · "}
             {!available.has("twap") && "TWAP warming up · "}
