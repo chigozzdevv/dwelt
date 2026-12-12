@@ -1,8 +1,8 @@
 # Dwelt
 
-**On-chain price feeds for Cardano native assets.**
+**Dwelt is an on-chain price oracle for Cardano native assets.**
 
-Dwelt turns [Minswap V2](https://docs.minswap.org/) pool reserves into time-weighted average prices (TWAPs) in ADA. Smart contracts can use these prices to value assets or check signed quotes.
+Dwelt verifies pool reserves on Cardano and records prices in ADA. Smart contracts can use the time-weighted average price (TWAP) to value collateral, check signed quotes or settle markets.
 
 On Cardano Preprod, two lending markets use Dwelt to set borrowing limits for **tMIN** and **tUSDM**.
 
@@ -15,7 +15,7 @@ On Cardano Preprod, two lending markets use Dwelt to set borrowing limits for **
 
 ## How it works
 
-1. **Observe.** Anyone can submit an observation. The validator checks the pool and calculates the price from its reserves.
+1. **Observe.** Anyone can submit an observation. Dwelt verifies pool identities and reserves on-chain. [Composite feeds](spec/dwelt.md#composite-feeds) require sufficient liquidity, recent reserve changes and price agreement.
 2. **Confirm.** A median filter dampens isolated spikes. After warm-up, both Preprod feeds limit price moves to 0.5% per minute.
 3. **Read.** Both lending markets request a 30-minute TWAP. They reject a price if the last observation will be over six minutes old when the transaction expires.
 
@@ -157,7 +157,7 @@ npm install -g @bloxbean/yaci-devkit@0.12.0
 CARDANO_INIT_REQUIRE_DEVNET=1 just test
 ```
 
-The [oracle test](off-chain/src/oracle.integration.test.ts) moves the pool price by more than 50% in one sample and verifies that the TWAP holds. The [lending tests](off-chain/src/lending.integration.test.ts) exercise deposits, borrowing, repayment, liquidation and lender losses.
+The [oracle test](off-chain/src/oracle.integration.test.ts) moves the pool price by more than 50% in one sample and verifies that the TWAP holds. The [three-pool test](off-chain/src/composite.integration.test.ts) checks outlier exclusion, suspension, repayment and recovery. The [lending tests](off-chain/src/lending.integration.test.ts) exercise deposits, borrowing, repayment, liquidation and lender losses.
 
 ## Team and credits
 

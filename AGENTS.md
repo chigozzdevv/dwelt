@@ -1,12 +1,13 @@
 # Working on Dwelt
 
-Dwelt is a Cardano oracle. The primary feeds read Minswap V2 reserves on the same network as their validators. The lending app is a consumer of those feeds. Start with the [README](README.md) for deployment identities and run commands. [spec/dwelt.md](spec/dwelt.md) is the protocol specification.
+Dwelt is a Cardano oracle. The Preprod feeds read Minswap V2 reserves on the same network as their validators. The lending app is a consumer of those feeds. Start with the [README](README.md) for deployment identities and run commands. [spec/dwelt.md](spec/dwelt.md) is the protocol specification.
 
 ## Code map
 
 | Area | Entry points |
 | --- | --- |
 | Native feed | [Validator](on-chain/validators/feed.ak), [pool checks](on-chain/lib/source.ak), [datum types](on-chain/lib/schema.ak), [price history](on-chain/lib/history.ak), [reader](on-chain/lib/reader.ak) |
+| Composite feeds | [Validator](on-chain/validators/composite.ak), [pool formats](on-chain/lib/reserves.ak), [agreement](on-chain/lib/aggregation.ak), [Mesh readers](off-chain/src/reserves.ts), [keeper calculations](off-chain/src/aggregation.ts) |
 | Developer integrations | [Aiken reader](lib/dwelt.ak), [SDK](off-chain/src/sdk/index.ts), [feed registry](off-chain/src/sdk/feeds.ts), [API](off-chain/src/feed-api.ts), [server](off-chain/src/api.ts) |
 | Feed transactions | [Oracle](off-chain/src/oracle.ts), [Settings](off-chain/src/settings.ts), [native CLI](off-chain/src/native-cli.ts), [keeper](off-chain/src/native-keeper.ts) |
 | Lending | [Validator](on-chain/validators/lending.ak), [transaction builder](off-chain/src/lending.ts), [quotes](off-chain/src/lending-quotes.ts), [commands](off-chain/src/lending-cli.ts) |
@@ -30,6 +31,7 @@ Read the relevant section of [spec/dwelt.md](spec/dwelt.md) before changing vali
 
 - **Identity.** A validator change can change its address and policy ID. Preserve existing deployment identities and check the parameterized scripts against the [contract index](README.md#preprod-contracts). Re-registering creates a different feed. A market pins the exact feed policy, token name and collateral.
 - **Pricing.** Mirror Aiken arithmetic in TypeScript using integers. The native scale is `10^12` quote atoms per base atom. tMIN has zero decimals, tUSDM and ADA have six. Test both directions of asset ordering, low depth, isolated spikes, warm-up, expiry and recovery.
+- **Composite feeds.** Check all configured references in order. Mirror reserve accounting, activity thresholds, expiry coverage and quorum in Aiken and TypeScript. Keep the price and activity outputs paired. Exercise suspension and repayment on the local ledger.
 - **Lending.** Check the full validity interval, share rounding, output deposits and failed liquidation recovery. A stale feed must block borrowing, removing collateral and liquidation while leaving repayment and collateral additions available.
 - **Data sources.** Keep native observations, signed reports and read-only mainnet pool views separate. Preserve history gaps. Scope cached readings and positions to the selected network and identity. Never treat a cached price as authorization to sign.
 - **Interface.** Keep the shared header consistent across `/`, `/feeds` and `/demo`. Verify both markets, deep links, wallet-free previews, loading, refresh failures and small screens. Use kebab-case for new filenames with at most two hyphens.
