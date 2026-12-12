@@ -91,6 +91,19 @@ it("never forwards a provider failure or private credentials", async () => {
   }
 });
 
+it("polls quickly through expiry and returns to normal after a confirmed update", async () => {
+  vi.useFakeTimers({ now });
+  const old = { ...reading, lastObservationMs: BigInt(now - feed.maxStalenessMs + 2_000) };
+  const read = vi.fn().mockResolvedValueOnce(old).mockResolvedValueOnce(old).mockResolvedValue(reading);
+  api = feedApi([source(read)]);
+  await vi.advanceTimersByTimeAsync(6_000);
+  expect(read).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(14_999);
+  expect(read).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(read).toHaveBeenCalledTimes(4);
+});
+
 it("streams the latest state, changes and expiry, then unsubscribes", async () => {
   let current = reading;
   const { client } = await listen(async () => current, 20);

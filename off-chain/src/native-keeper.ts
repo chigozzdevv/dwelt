@@ -5,23 +5,24 @@ import { createWalletFromEnv, type DweltEnv } from "./node.js";
 import { DweltOracle, type NativeFeedDeployment } from "./oracle.js";
 import { readSettings } from "./settings.js";
 
-const targetWidth = 90_000;
+const targetWidth = 60_000;
+const retryWidth = 90_000;
 const minimumRemaining = 45_000;
 
 class UnusableTip extends Error {}
 
-export function keeperWidth(tip: number, maximum: number, now = Date.now()) {
+export function keeperWidth(tip: number, maximum: number, now = Date.now(), retry = false) {
   const lag = now - tip;
   if (lag < -2_000 || maximum - lag < Math.min(minimumRemaining, maximum / 2)) {
     throw new UnusableTip("The chain tip leaves too little time for an observation.");
   }
-  return Math.min(maximum, targetWidth + Math.ceil(Math.max(0, lag) / 1_000) * 1_000);
+  return Math.min(maximum, (retry ? retryWidth : targetWidth) + Math.ceil(Math.max(0, lag) / 1_000) * 1_000);
 }
 
-function checkWindow(built: BuiltTx, width: number) {
+function checkWindow(built: BuiltTx, maximum: number) {
   const now = Date.now();
   if (!built.validity?.from || !built.validity.until || built.validity.from > now + 2_000 ||
-      built.validity.until - now < Math.min(minimumRemaining, width / 2)) {
+      built.validity.until - now < Math.min(minimumRemaining, maximum / 2)) {
     throw new UnusableTip("Observation window too short after building. Refreshing the chain tip.");
   }
 }
@@ -47,17 +48,22 @@ export function nativeKeeper(primary: Source, env: DweltEnv, deployment: NativeF
   } : undefined);
 
   async function prepare(consumed: { observedAt: bigint; retryAt: number } | undefined,
-    reference?: { txHash: string; outputIndex: number }) {
+    reference?: { txHash: string; outputIndex: number }, expired?: { txHash: string; outputIndex: number }) {
     return read(async ({ oracle, provider }) => {
       const [current, settings, tip] = await Promise.all([
         oracle.current(), readSettings(provider, oracle.settings), chainTime(provider),
       ]);
       const { params } = settings;
       if (params.paused || (consumed && current.datum.lastObservationMs <= consumed.observedAt && Date.now() < consumed.retryAt)) return;
-      const width = preprod ? keeperWidth(tip, params.maxWidthMs) : undefined;
-      if (BigInt(tip) < current.datum.lastObservationUpperMs + BigInt(params.minGapMs)) return;
+      const eligibleAt = current.datum.lastObservationUpperMs + BigInt(params.minGapMs);
+      const now = Date.now();
+      const wait = Number(eligibleAt) - now;
+      if (preprod && wait > 0) return { waitMs: Math.min(30_000, Math.max(2_000, wait)) };
+      const retry = expired?.txHash === current.utxo.input.txHash && expired.outputIndex === current.utxo.input.outputIndex;
+      const width = preprod ? keeperWidth(tip, params.maxWidthMs, now, retry) : undefined;
+      if (BigInt(tip) < eligibleAt) return { waitMs: 2_000 };
       const built = await oracle.observe(width, current, reference);
-      if (width !== undefined) checkWindow(built, width);
+      if (preprod) checkWindow(built, params.maxWidthMs);
       return { built, current, tip };
     });
   }

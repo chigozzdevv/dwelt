@@ -90,13 +90,22 @@ async function ensureSettings(context: NativeWallet, stageFile: string, params: 
 export async function checkNativeDelivery(
   oracle: Pick<DweltOracle, "findCurrent">, provider: Pick<MarketInput["provider"], "get">, delivery: NativeDelivery,
 ) {
-  const [current, tip] = await Promise.all([oracle.findCurrent(), chainTime(provider)]);
+  const tip = await chainTime(provider);
+  const current = await oracle.findCurrent();
   if (delivery.reference && current && current.utxo.input.txHash !== delivery.txHash &&
       current.datum.lastObservationMs > BigInt(delivery.reference.observedAtMs) &&
       (current.utxo.input.txHash !== delivery.reference.txHash || current.utxo.input.outputIndex !== delivery.reference.outputIndex)) {
     return { state: "superseded" as const };
   }
-  return delivery.check(tip, current?.utxo.input.txHash);
+  const result = await delivery.check(tip, current?.utxo.input.txHash);
+  // Only a post-expiry read of the original unspent input can bypass the indexer grace period.
+  if (result.state === "pending" && tip >= result.validUntilMs && current && delivery.reference &&
+      current.utxo.input.txHash === delivery.reference.txHash &&
+      current.utxo.input.outputIndex === delivery.reference.outputIndex &&
+      current.datum.lastObservationMs === BigInt(delivery.reference.observedAtMs)) {
+    return { state: "expired" as const };
+  }
+  return result;
 }
 
 async function confirmDelivery(oracle: DweltOracle, provider: MarketInput["provider"], delivery: NativeDelivery, file: string) {
@@ -314,13 +323,17 @@ export async function runNativeCommand(command: string, args: string[], env: Dwe
   }
   const keeper = nativeKeeper({ oracle, provider }, env, deployment);
   let consumed: { observedAt: bigint; retryAt: number } | undefined;
+  let expired: NativeDelivery["reference"];
   for (;;) {
+    let delay = env.provider.kind === "yaci" ? 2_000 : 5_000;
     try {
       delivery ??= await restoreAdaDelivery(context, identity.unit, file);
       let signedAtTip: number | undefined;
       if (!delivery) {
-        const next = await keeper.prepare(consumed, script());
-        if (next) {
+        const next = await keeper.prepare(consumed, script(), expired);
+        if (next?.waitMs !== undefined) {
+          delay = next.waitMs;
+        } else if (next) {
           delivery = await record(next.current, next.built);
           signedAtTip = next.tip;
         }
@@ -337,14 +350,17 @@ export async function runNativeCommand(command: string, args: string[], env: Dwe
           }
           show({ ...identity, txHash: delivery.txHash, observation: result.state }, false);
           clearAdaDelivery(file);
+          expired = result.state === "expired" ? delivery.reference : undefined;
           delivery = undefined;
-        } else if (result.deliveryError) {
-          console.error(`Observation ${delivery.txHash}: ${result.deliveryError}`);
+          if (expired) continue;
+        } else {
+          delay = Math.min(delay, 3_000);
+          if (result.deliveryError) console.error(`Observation ${delivery.txHash}: ${result.deliveryError}`);
         }
       }
     } catch (error) {
       console.error(providerError(error));
     }
-    await sleep(env.provider.kind === "yaci" ? 2_000 : 5_000);
+    await sleep(delay);
   }
 }

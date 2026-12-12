@@ -86,7 +86,9 @@ function channel(source: FeedSource, pollMs: number) {
       price = undefined;
       for (const client of clients) client.end();
     } finally {
-      if (!stopped) next = setTimeout(refresh, pollMs);
+      const nearExpiry = price && (price.status === "live" || price.status === "stale") &&
+        Math.abs(price.expiresAtMs - Date.now()) <= 60_000;
+      if (!stopped) next = setTimeout(refresh, nearExpiry ? Math.min(pollMs, 3_000) : pollMs);
     }
   }
 
