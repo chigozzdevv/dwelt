@@ -5,10 +5,10 @@ import { Brand, GitHub, Header } from "./header";
 import "./landing.css";
 
 const icons = {
-  exchange: <path d="M5 19v-9M12 19V5M19 19v-6" />,
-  key: <><circle cx="8" cy="12" r="3.5" /><path d="M11.5 12H20M17 12v3M20 12v2" /></>,
-  contract: <><rect x="5" y="4" width="14" height="16" rx="3" /><path d="M9 9h6M9 13h4" /></>,
-  pool: <><circle cx="9.5" cy="12" r="5" /><circle cx="14.5" cy="12" r="5" /></>,
+  exchange: <path d="M2 8l4-4m-4 4h19m1 8-4 4m4-4H3" />,
+  key: <><circle cx="7.5" cy="11" r="4.5" /><path d="M12 11h9v4m-4-4v3" /></>,
+  contract: <path d="M4 6a3 3 0 0 1 3-3h8l5 5v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3zM14 3v6h6m-10 3-2 2 2 2m4-4 2 2-2 2" />,
+  pool: <><circle cx="8.5" cy="12" r="6.5" /><circle cx="15.5" cy="12" r="6.5" /></>,
   validator: <><path d="M12 3.5l7 3v5.2c0 4-2.9 7.3-7 8.8-4.1-1.5-7-4.8-7-8.8V6.5z" /><path d="M9 12l2.2 2.2 4-4.2" /></>,
 };
 type IconName = keyof typeof icons;
@@ -20,31 +20,41 @@ const facts = [
   ["0", "authorized price signers"],
 ];
 
-const lanes: { name: string; tone: string; note: string; nodes: [IconName, string][] }[] = [
-  { name: "Signed feed", tone: "risk", note: "Price provenance depends on the reporter.",
+const lanes: { name: string; note: string; nodes: [IconName, string][] }[] = [
+  { name: "Signed feed", note: "Price provenance depends on the reporter.",
     nodes: [["exchange", "Exchange"], ["key", "Signing key"], ["contract", "Contract"]] },
-  { name: "Dwelt", tone: "safe", note: "The feed validator checks the pool on chain.",
+  { name: "Dwelt", note: "The feed validator checks the pool on chain.",
     nodes: [["pool", "DEX pool"], ["validator", "Feed validator"], ["contract", "Contract"]] },
 ];
+
+function TimeAxis({ step }: { step: number }) {
+  return <g>
+    <path className="guide" d="M20 164H340" />
+    {Array.from({ length: 320 / step + 1 }, (_, i) => <g key={i} transform={`translate(${20 + step * i} 164)`}>
+      <path className="guide" d="M0 0v5" />
+      <text y="24">{i * 3}m</text>
+    </g>)}
+  </g>;
+}
 
 const guards = [
   {
     title: "Twice in a row",
     text: "An isolated outlier against a stable history is filtered.",
-    description: "One spike is ignored. The confirmed price moves at the second consecutive higher sample.",
+    description: "A spike at minute 3 is ignored. Higher samples at minutes 15 and 18 confirm a price move at minute 18.",
     art: <>
-      <path className="guide" d="M16 112H324M16 54H324" />
-      <path className="spot dash" d="M20 112H58V40H96V112H210V54H320" />
-      <path className="confirmed draw" pathLength={1} d="M20 112H248V54H320" />
-      {[20,96,134,172].map(cx => <circle className="sample" key={cx} cx={cx} cy="112" r="3" />)}
-      <circle className="sample" cx="58" cy="40" r="4" />
-      <circle className="sample" cx="210" cy="54" r="4" />
-      <circle className="accepted" cx="248" cy="54" r="4.5" />
-      <text className="pool" x="58" y="23">Ignored</text>
-      <text className="pool" x="210" y="36">1</text>
-      <text className="result" x="248" y="36">2</text>
-      <text className="result" x="285" y="81">Confirmed</text>
-      <text x="170" y="149">Samples 3 min apart in this example</text>
+      <TimeAxis step={40} />
+      <path className="guide dash" d="M20 48H340M20 90H340M20 138H340" />
+      <path className="spot dash" d="M20 138H60V48H100V138H220V90H340" />
+      <path className="confirmed draw" pathLength={1} d="M20 138H260V90H340" />
+      {[20,100,140,180].map(cx => <circle className="sample" key={cx} cx={cx} cy="138" r="3.2" />)}
+      <circle className="sample" cx="60" cy="48" r="4" />
+      <circle className="sample" cx="220" cy="90" r="4" />
+      <circle className="accepted" cx="260" cy="90" r="4.5" />
+      <text className="pool" x="60" y="29">Ignored</text>
+      <text className="pool" x="220" y="73">1</text>
+      <text className="result" x="260" y="73">2</text>
+      <text className="result" x="302" y="113">Confirmed</text>
     </>,
   },
   {
@@ -52,13 +62,14 @@ const guards = [
     text: "After warmup, the price moves at most 0.5% a minute.",
     description: "A sustained pool jump at minute 3 causes the first capped move at minute 6. Each 3-minute step is limited to 1.5%.",
     art: <>
-      <path className="guide" d="M20 119H320M20 40H320" />
-      <path className="spot dash" d="M20 119H70V40H320" />
-      <path className="confirmed draw" pathLength={1} d="M20 119H120V100H170V80H220V60H270V40H320" />
-      <text className="pool" x="97" y="24">Pool spot</text>
-      <text className="result" x="254" y="98">Confirmed</text>
-      <text x="254" y="114">≤ 1.5% per step</text>
-      {[0,3,6,9,12,15,18].map(min => <text key={min} x={20 + min * 50 / 3} y="149">{min}m</text>)}
+      <TimeAxis step={40} />
+      <path className="guide dash" d="M20 48H340M20 78H340M20 108H188M20 138H340" />
+      <path className="spot dash" d="M20 138H60V48H340" />
+      <path className="confirmed draw" pathLength={1} d="M20 138H100V120H140V102H180V84H220V66H260V48H340" />
+      {[120,102,84,66,48].map((cy, i) => <circle key={cy} className="accepted" cx={100 + 40 * i} cy={cy} r="3" />)}
+      <text className="pool" x="88" y="29">Pool spot</text>
+      <text className="result" x="269" y="114">Confirmed</text>
+      <text x="269" y="132">≤ 1.5% per step</text>
     </>,
   },
   {
@@ -66,14 +77,14 @@ const guards = [
     text: "Pools that are too thin are refused.",
     description: "The pool needs at least 50,000 ADA in its quote reserve. 25,000 fails this check and 75,000 passes.",
     art: <>
-      <path className="guide dash" d="M204 34V148" />
-      <text x="204" y="23">50,000 ADA minimum</text>
-      <text className="pool" textAnchor="start" x="24" y="52">25,000 ADA</text>
-      <rect className="shortfall" x="24" y="62" width="90" height="14" rx="3" />
-      <path className="spot" d="M125 65l8 8m0-8-8 8" />
-      <text className="good" textAnchor="start" x="24" y="112">75,000 ADA</text>
-      <rect className="sufficient" x="24" y="122" width="270" height="14" rx="3" />
-      <path className="accent" d="M304 129l4 4 8-9" />
+      <text x="220" y="27">50,000 ADA minimum</text>
+      <text className="pool" textAnchor="start" x="20" y="60">25,000 ADA</text>
+      <rect className="shortfall" x="20" y="76" width="100" height="18" rx="3" />
+      <path className="spot" d="M132 81l8 8m0-8-8 8" />
+      <text className="good" textAnchor="start" x="20" y="133">75,000 ADA</text>
+      <rect className="sufficient" x="20" y="149" width="300" height="18" rx="3" />
+      <path className="accent" d="M328 158l4 4 8-9" />
+      <path className="guide dash" d="M220 37V183" />
     </>,
   },
   {
@@ -81,15 +92,17 @@ const guards = [
     text: "Reads fail once the contract’s age limit is exceeded.",
     description: "With a six-minute freshness limit, a read fails if its validity interval extends past six minutes after the last observation.",
     art: <>
-      <path className="guide" d="M20 84H320" />
-      <path className="accent draw" pathLength={1} d="M20 84H240" />
-      <path className="spot dash" d="M240 84H320" />
-      {[20,75,130].map(cx => <circle className="fresh" key={cx} cx={cx} cy="84" r="4" />)}
-      <text className="good" x="130" y="38">Last update</text>
-      <path className="guide" d="M130 48V72M240 38V97M130 102v9h110v-9" />
-      <text x="185" y="134">6 min limit</text>
-      <text className="pool" x="282" y="57">Stale</text>
-      <path className="spot" d="M278 80l8 8m0-8-8 8" />
+      <TimeAxis step={80} />
+      <rect className="sufficient" x="20" y="60" width="160" height="78" rx="3" />
+      <path className="guide dash" d="M180 38V155" />
+      <path className="accent draw" pathLength={1} d="M20 99H180" />
+      <path className="spot dash" d="M180 99H340" />
+      <circle className="fresh" cx="20" cy="99" r="4" />
+      <circle className="fresh" cx="180" cy="99" r="4" />
+      <text className="good" textAnchor="start" x="20" y="43">Last update</text>
+      <text x="180" y="24">6 min limit</text>
+      <text className="pool" x="260" y="79">Stale</text>
+      <path className="spot" d="M256 95l8 8m0-8-8 8" />
     </>,
   },
 ];
@@ -193,15 +206,15 @@ function Landing() {
         <div className="wrap">
           <h2>A signed price asks you to trust a key.</h2>
           <div className="lanes">
-            {lanes.map((lane) => <article className={`lane ${lane.tone}`} key={lane.name}>
-              <header>{lane.name}</header>
+            {lanes.map((lane) => <article className="lane" key={lane.name}>
+              <h3>{lane.name}</h3>
+              <p>{lane.note}</p>
               <div className="track">
                 {lane.nodes.map(([icon, label], i) => <Fragment key={label}>
                   {i > 0 && <span className="wire" aria-hidden="true" />}
                   <div className={i === 1 ? "node core" : "node"}><span><Icon name={icon} /></span><small>{label}</small></div>
                 </Fragment>)}
               </div>
-              <p>{lane.note}</p>
             </article>)}
           </div>
         </div>
@@ -222,7 +235,7 @@ function Landing() {
             <div className="guard-view" id="guard-visual" aria-live="polite" aria-atomic="true">
               <p>{activeGuard.text}</p>
               <div className="guard-art" role="img" aria-label={activeGuard.description}>
-                <svg key={guardIndex} viewBox="0 0 340 168" textAnchor="middle" aria-hidden="true">{activeGuard.art}</svg>
+                <svg key={guardIndex} viewBox="0 0 360 208" textAnchor="middle" aria-hidden="true">{activeGuard.art}</svg>
               </div>
             </div>
           </div>
@@ -239,7 +252,7 @@ function Landing() {
             <figure className="reading">
               <figcaption>Formatted example</figcaption>
               <dl>
-                <div><dt>TWAP · ADA/tMIN</dt><dd className="fn">0.000000011769</dd></div>
+                <div><dt>TWAP · ADA per 100M tMIN</dt><dd className="fn">1.1769</dd></div>
                 <div><dt>as_of</dt><dd>2 min ago</dd></div>
                 <div><dt>effective_window_ms</dt><dd>1,860,000</dd></div>
                 <div><dt>base</dt><dd>tMIN</dd></div>
