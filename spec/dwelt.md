@@ -1,6 +1,6 @@
 # Dwelt protocol
 
-Dwelt turns Cardano pool reserves into a price that another contract can verify in its own transaction. The feed stores samples and confirmed prices. The reader computes the average when a contract requests it.
+Dwelt is an on-chain oracle for Cardano native assets. It verifies DEX pool reserves and publishes a price that another contract can read in its own transaction. The feed stores samples and confirmed prices. The reader computes the average when a contract requests it.
 
 | Value | Meaning |
 | --- | --- |
@@ -14,13 +14,13 @@ Dwelt turns Cardano pool reserves into a price that another contract can verify 
 
 ### Identity
 
-Each [deployment manifest](../deployments) identifies a network, pool, asset pair, Settings instance and registration input. The [native validator](../on-chain/validators/feed.ak) uses the pool source and Settings asset as parameters. Its script hash is also the feed's minting policy.
+Each [deployment manifest](../deployments) identifies a network, asset pair, pool configuration, Settings instance and registration input. The [native validator](../on-chain/validators/feed.ak) uses the pool source and Settings asset as parameters. Its script hash is also the feed's minting policy.
 
 Registration consumes a unique input and mints one feed NFT. The token name is the 28-byte BLAKE2b hash of the CBOR-encoded input reference. Two registrations can share a policy. Consumers pin the network, script address, policy ID **and token name**.
 
 The state output holds the NFT, positive ADA and an inline [feed datum](../on-chain/lib/schema.ak), with no reference script. An observation spends one state at the feed address, preserves its NFT and at least its ADA, and creates the exact successor datum. It cannot mint or burn under the feed policy. Anyone can submit this transaction and pay its fee.
 
-### Pool authentication
+### Preprod pool authentication
 
 Registration and each observation reference the pool and Settings on the same ledger. The [pool reader](../on-chain/lib/source.ak) checks the payment script, one pool authentication token, the configured liquidity token and both asset identities. It decodes [Minswap V2's pool datum](https://github.com/minswap/minswap-dex-v2/blob/main/lib/amm_dex_v2/types.ak) and checks that the output covers both positive reserves. Using the declared reserves avoids counting deposits and accumulated fees as tradable liquidity.
 
@@ -32,7 +32,7 @@ sample = floor(quote reserve × scale / base reserve)
 depth  = quote reserve
 ```
 
-All reserves use atomic units. A zero sample or insufficient quote depth rejects the update.
+All reserves use atomic units. On these Preprod feeds, a zero sample or insufficient quote depth rejects the update.
 
 ### Observation rules
 
@@ -59,6 +59,43 @@ The validator requires finite bounds and records the lower bound as the observat
 [History recovery](../on-chain/lib/history.ak) takes precedence over these updates. If elapsed time exceeds `4 × max(minimum gap + maximum interval, checkpoint spacing)`, the validator reinitializes from the new sample. That threshold is 20 minutes on Preprod. The feed must warm up again and accumulate a complete averaging window. Shorter gaps carry forward the previous confirmed price.
 
 For example, with a confirmed price of 100 and a pending sample of 100, one sample at 150 leaves the confirmed price at 100. A second sample at 150 moves the median to 150. With four minutes elapsed and the default movement limit, the confirmed price can rise only to 102.
+
+## Composite feeds
+
+A [composite feed](../on-chain/validators/composite.ak) prices one native asset in ADA using one to three distinct pools on the same ledger. Its policy commits to the Settings identity, ordered pool rules, required votes, maximum spread and price lifetime. A pool cannot be added or replaced by a keeper.
+
+The price output uses the native feed datum. A second NFT under the same policy appends the byte `01` to the feed token name. Its output records the Settings depth floor and each pool’s token reserve, lovelace reserve and activity time. Both outputs must come from the same transaction and move together, preserving their respective deposits. Consumers reference only the price output and enforce a maximum age no greater than the feed’s configured lifetime.
+
+### Sources
+
+Every update supplies a distinct reference input for each configured pool. The [validator](../on-chain/lib/reserves.ak) checks the payment script, authentication policy, marker quantity, asset identities, inline datum and reserve coverage. The operator verifies the DEX deployment and pool identifiers before registration.
+
+| Pool | Identity | Tradable reserves |
+| --- | --- | --- |
+| [Minswap V2](https://github.com/minswap/minswap-dex-v2/blob/main/lib/amm_dex_v2/types.ak) | `MSP` marker and pool LP token | ADA and token reserves declared in the datum |
+| [SundaeSwap V3](https://github.com/SundaeSwap-finance/sundae-contracts/blob/main/lib/types/pool.ak) | Pool NFT with prefix `000de140` and the datum identifier | Token balance and ADA less protocol fees, once the market opens |
+| [WingRiders Rapid](https://github.com/WingRiders/rapid-dex/blob/main/sdk/core/src/on-chain/transaction/create-pool.ts) | `P` marker and the share token named by the datum | Balances less treasury amounts and the 2 ADA pool deposit |
+
+### Activity and agreement
+
+Registration records the reserves with no activity credit. Each source must hold at least the larger of its configured minimum and the Settings minimum. Falling below that floor clears activity. A qualifying change requires both reserves to move in opposite directions, each by at least `minChangeBps` of its previous balance. Both snapshots must satisfy the depth floor. The previous observation’s lower bound provides a conservative timestamp for the change. This measures net reserve movement. It cannot identify individual trades or rule out wash trading.
+
+An observation counts the pool only when the price is positive and its activity remains valid through the later of the transaction’s upper bound and the price’s expiry. Repeated reads, new output references, deposits and withdrawals alone cannot renew activity.
+
+The [agreement rule](../on-chain/lib/aggregation.ak) requires a strict majority of the configured pools, even when a pool becomes ineligible. A group agrees when `(highest − lowest) × 10,000 ≤ lowest × maxSpreadBps`.
+
+| Eligible observations | Result |
+| --- | --- |
+| Three agree | Median price |
+| Two agree and meet quorum | Integer midpoint, rounded down |
+| One agrees with each of the other two, which disagree with each other | Suspend because the majority is ambiguous |
+| Only one qualifies | Accept only for a feed configured with one source |
+| Too few qualify or no group agrees | Suspend |
+| A required reference is missing, duplicated, malformed or unauthenticated | Reject the transaction. The previous observation expires normally |
+
+Only participating ADA reserves contribute to depth. Each pool has one vote regardless of size. The aggregate sample enters the same time filter, movement limit and TWAP calculation as a native price. A single-pool manipulation cost estimate does not apply to this aggregate.
+
+Suspension clears the price, pending sample, depth, confirmations and cumulative price. The zero fields encode an unavailable reading. Readers cannot use them for valuation. The first agreeing sample after suspension or a gap beyond the price lifetime starts fresh history. A complete warm-up and averaging window are required before borrowing or liquidation. Repayment and adding collateral remain available.
 
 ## Reading a feed
 
@@ -104,15 +141,15 @@ ADA per token = TWAP × 10^baseDecimals / (10^12 × 10^6)
 
 tMIN uses whole units. The interface can group 100 million tMIN for display. tUSDM uses six decimals and trades against test ADA. Its price makes no assumption about a dollar peg.
 
-The client uses a price only when the reading is `live`. Other states include `warming`, `thin`, `paused` and `stale`. A Settings pause prevents new observations. An on-chain consumer reading only the feed can still accept an existing observation until its own age limit expires.
+The client uses a price only when the reading is `live`. Other states include `warming`, `thin`, `suspended`, `paused` and `stale`. A Settings pause prevents new observations. An on-chain consumer reading only the feed can still accept an existing observation until its own age limit expires.
 
 ### Risk and liquidity
 
-A fresh observation can repeat unchanged reserves. The median filters isolated moves against a stable history, while persistent moves can affect the TWAP. A slow average can lag a real crash. Keepers must continue submitting observations for price-dependent actions to remain available.
+Both public Preprod feeds can repeat unchanged reserves. Composite feeds enforce a separate activity deadline. The median filters isolated moves against a stable history, while persistent moves can affect the TWAP. A slow average can lag a real crash. Keepers must continue submitting observations for price-dependent actions to remain available.
 
 `anchor_ok` compares an independently authenticated price with the TWAP within an inclusive basis-point tolerance. `cost_to_move` estimates one round of constant-product arbitrage loss in quote units. It excludes fees and assumes arbitrage restores the original price. Neither pool depth nor this estimate guarantees the proceeds of selling collateral.
 
-[Liqwid’s CGOLD proposal](https://gov.liqwid.finance/t/list-cgold-on-liqwid/2023) illustrates the distinction. It proposed gold benchmarks for valuation and a separate borrowing cap of 20% of available DEX liquidity. Dwelt reports one pool’s quote reserve. The demo limits borrowing by collateral value and available ADA, without applying a market-wide liquidity cap.
+[Liqwid’s CGOLD proposal](https://gov.liqwid.finance/t/list-cgold-on-liqwid/2023) illustrates the distinction. It proposed gold benchmarks for valuation and a separate borrowing cap of 20% of available DEX liquidity. The demo reads the quote reserve of its configured Minswap pool. The demo limits borrowing by collateral value and available ADA, without applying a market-wide liquidity cap.
 
 ## Lending
 
@@ -176,7 +213,7 @@ When a quote is present, both prices must permit liquidation. The TWAP determine
 
 The feed datum holds a bounded list of cumulative checkpoints. The [archive](../off-chain/src/native-history.ts) follows the feed NFT from its registration seed through successive spends, verifying the network, identity, datum, assets, block and validity interval. It waits 12 additional blocks before archiving an observation. A changed chain checkpoint stops advancement and preserves the saved history.
 
-The [chart](../off-chain/src/native-chart.ts) keeps up to 1,440 verified observations. It shows pool samples, confirmed prices and averages evaluated at confirmation. It preserves gaps during warm-up, expiry and recovery. Backfill can recover published observations after an outage. It cannot recover trades between observations or create missing prices.
+The [chart](../off-chain/src/native-chart.ts) keeps up to 1,440 verified observations. It shows pool samples, confirmed prices and averages evaluated at confirmation. It preserves gaps during warm-up, suspension, expiry and recovery. For a direct pool reading, `reservesChanged` compares each archived reserve ratio and ADA depth with the preceding observation. The first observation has no comparison. A price adjustment by the time filter alone leaves this flag false. Backfill can recover published observations after an outage. It cannot recover trades between observations or create missing prices.
 
 ## Developer API
 
@@ -211,6 +248,8 @@ curl -N https://dwelt.trydepth.xyz/v1/feeds/tUSDM-ADA/stream
 ```
 
 **Prices.** `price` is the decimal TWAP in ADA per whole token. `twap` is the [scaled integer](#units-and-status) as a string. Both are null unless the current reading is live. Times are Unix milliseconds. `asOfMs` is the chain tip used for the average, `observedAtMs` is the last sample and `expiresAtMs` is the local cutoff. Discard cached values at expiry. Use `checkExpiry(reading)` before displaying a saved snapshot.
+
+**Pool activity.** Composite readings include `sources` in configuration order. Each source reports its protocol, selection status, depth in lovelace and `changedAfterMs`. A null time means no qualifying activity is recorded. A source may be eligible while the feed lacks quorum.
 
 **Subscriptions.** Each feed shares one refresh loop. The server waits 15 seconds between reads, shortening that delay to three seconds within a minute of expiry or when checking for recovery in the first minute after expiry. Clients receive the latest snapshot on connection, then updates when the output, TWAP or status changes. A new output can carry an unchanged price. Heartbeats arrive every 12 seconds. On provider failure the server closes affected streams and returns HTTP 503 for new reads. The SDK calls `onError`, retries with backoff and expires the last live reading locally even while disconnected. Call the returned function or pass an `AbortSignal` as `options.signal` to stop. Reconnection returns the latest snapshot without replaying missed events.
 
@@ -270,6 +309,30 @@ node "$DWELT/off-chain/dist/cli.js" feed-keeper native-feed.json
 | [Referenced script](https://preprod.cardanoscan.io/transaction/fca5fc20832d4b44193b39d7ee5061a6160f3fbfbca67d5dbbb04be22d81a94c) | 776 | 0.317061 |
 
 These are individual Preprod transactions during warm-up. Transaction size and fees change as the checkpoint history grows.
+
+### Configuring a composite feed
+
+Use the same `feed-register` command with a [source manifest](../off-chain/preprod-source.json). The top-level `poolAddress` and `source` specify the first pool. Attach the following `aggregation` object for activity tracking on that pool. The values illustrate the configuration format.
+
+```json
+{
+  "primary": {
+    "protocol": "minswap-v2",
+    "minDepth": 50000000000,
+    "maxIdleMs": 3600000,
+    "minChangeBps": 1
+  },
+  "additional": [],
+  "quorum": 1,
+  "maxSpreadBps": 100
+}
+```
+
+For a two-of-three feed, set `quorum` to 2 and supply two entries in `additional`. Each entry has the same four limits as `primary` plus its own `poolAddress` and `source`. A two-pool feed requires both votes. See the [three-source ledger test](../off-chain/src/composite.integration.test.ts) for a complete registration.
+
+- `protocol` accepts `minswap-v2`, `sundae-v3` or `wingriders-rapid`. Use the pool’s payment script hash as the authentication policy for SundaeSwap and Rapid. Set `lpName` to null for SundaeSwap or the 32-byte LP or share name for the other formats.
+- `minDepth` is a positive lovelace amount. `maxIdleMs` must exceed `maxStalenessMs`. `minChangeBps` ranges from 1 to 10,000 and `maxSpreadBps` from 1 to 1,000.
+- `feed-read` shows the consensus, the reserve balances and the decision for each source. Use the registered policy and feed token when configuring a consumer.
 
 ### Monitoring and backfill
 
