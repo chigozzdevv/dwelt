@@ -116,7 +116,14 @@ button.price-unit:hover { color: var(--text); }
 .loan-health .metric > span { font-size: 13px; }
 .loan-health strong { font-size: 20px; letter-spacing: -.03em; }
 .borrow-columns .lending-ticket { display: flex; flex-direction: column; }
-.borrow-quote { display: grid; align-content: center; gap: 4px; flex: 1; min-height: 60px; }
+.borrow-quote {
+  display: grid;
+  gap: 4px;
+  margin-block: auto;
+  padding: 14px 16px;
+  border-radius: 9px;
+  background: #172222;
+}
 .borrow-quote > span { color: var(--muted); }
 .borrow-quote > strong { color: var(--soft); font-weight: 540; font-size: clamp(22px, 2.1vw, 28px); letter-spacing: -.035em; overflow-wrap: anywhere; }
 .borrow-quote > strong[data-active="true"] { color: var(--mint); }
