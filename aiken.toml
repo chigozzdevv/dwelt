@@ -1,0 +1,16 @@
+name = "chigozzdevv/dwelt"
+version = "0.1.0"
+compiler = "v1.1.24"
+plutus = "v3"
+license = "Apache-2.0"
+description = "Read authenticated Dwelt native prices from Cardano reference inputs"
+
+[repository]
+user = "chigozzdevv"
+project = "dwelt"
+platform = "github"
+
+[[dependencies]]
+name = "aiken-lang/stdlib"
+version = "v4.0.0"
+source = "github"
