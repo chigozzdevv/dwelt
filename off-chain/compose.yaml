@@ -121,6 +121,66 @@ services:
       - ./tusdm/native-feed.json:/feed/native-feed.json:ro
       - ./tusdm-archive:/archive
 
+  min-active:
+    <<: *native
+    profiles: [composite]
+    image: ${DWELT_COMPOSITE_IMAGE:-dwelt-offchain:composite}
+    volumes: ["./min-active:/state"]
+
+  min-active-monitor:
+    <<: *native-monitor
+    profiles: [composite]
+    image: ${DWELT_COMPOSITE_IMAGE:-dwelt-offchain:composite}
+    volumes: ["./min-active/native-feed.json:/feed/native-feed.json:ro"]
+
+  min-active-backfill:
+    <<: *native-backfill
+    profiles: [composite]
+    image: ${DWELT_COMPOSITE_IMAGE:-dwelt-offchain:composite}
+    volumes:
+      - ./min-active/native-feed.json:/feed/native-feed.json:ro
+      - ./min-active-archive:/archive
+
+  usdm-active:
+    <<: *native
+    profiles: [composite]
+    image: ${DWELT_COMPOSITE_IMAGE:-dwelt-offchain:composite}
+    volumes: ["./usdm-active:/state"]
+
+  usdm-active-monitor:
+    <<: *native-monitor
+    profiles: [composite]
+    image: ${DWELT_COMPOSITE_IMAGE:-dwelt-offchain:composite}
+    volumes: ["./usdm-active/native-feed.json:/feed/native-feed.json:ro"]
+
+  usdm-active-backfill:
+    <<: *native-backfill
+    profiles: [composite]
+    image: ${DWELT_COMPOSITE_IMAGE:-dwelt-offchain:composite}
+    volumes:
+      - ./usdm-active/native-feed.json:/feed/native-feed.json:ro
+      - ./usdm-active-archive:/archive
+
+  usdcx-active:
+    <<: *native
+    profiles: [composite]
+    image: ${DWELT_COMPOSITE_IMAGE:-dwelt-offchain:composite}
+    volumes: ["./usdcx-active:/state"]
+
+  usdcx-active-monitor:
+    <<: *native-monitor
+    profiles: [composite]
+    image: ${DWELT_COMPOSITE_IMAGE:-dwelt-offchain:composite}
+    volumes: ["./usdcx-active/native-feed.json:/feed/native-feed.json:ro"]
+
+  usdcx-active-backfill:
+    <<: *native-backfill
+    profiles: [composite]
+    image: ${DWELT_COMPOSITE_IMAGE:-dwelt-offchain:composite}
+    volumes:
+      - ./usdcx-active/native-feed.json:/feed/native-feed.json:ro
+      - ./usdcx-active-archive:/archive
+
   keeper:
     <<: *runtime
     working_dir: /state

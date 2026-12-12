@@ -1,0 +1,72 @@
+{
+  "settings": {
+    "seedUtxo": {
+      "txHash": "b190f7a799acdbb9bdd33931ef187becb64c4645c2248da05a4c83eeab0929eb",
+      "outputIndex": 0
+    },
+    "authKeyHash": "f730407d294a4d278da53c9959cfbb5dff8040ad5efa650e8066d57b",
+    "applyDelay": 3600000
+  },
+  "source": {
+    "poolScriptHash": "d6ba9b7509eac866288ff5072d2a18205ac56f744bc82dcd808cb8fe",
+    "authPolicy": "d6aae2059baee188f74917493cf7637e679cd219bdfbbf4dcbeb1d0b",
+    "authName": "4d5350",
+    "lpName": "232c40d2f3b8b90d064d98334a02f539fb341b26e105c06931521e23e96fa8d3",
+    "base": {
+      "policyId": "31dde3db98ad05feb688d4dbb146b3b6054e1246cbcef98c79b0bf66",
+      "tokenName": "5553444378"
+    },
+    "quote": {
+      "policyId": "",
+      "tokenName": ""
+    }
+  },
+  "poolAddress": "addr_test1zrtt4xm4p84vse3g3l6swtf2rqs943t0w39ustwdszxt3l5rajt8r8wqtygrfduwgukk73m5gcnplmztc5tl5ngy0upqhns793",
+  "aggregation": {
+    "primary": {
+      "protocol": "minswap-v2",
+      "minDepth": 50000000000,
+      "maxIdleMs": 3600000,
+      "minChangeBps": 1
+    },
+    "additional": [
+      {
+        "protocol": "sundae-v3",
+        "minDepth": 50000000000,
+        "maxIdleMs": 3600000,
+        "minChangeBps": 1,
+        "poolAddress": "addr_test1zr7y2hk875v59ek3pk8qwqa5wd9xzvx0h306nrrr9rutm8cjrlfzuz6h4ssxlm78v0utlgrhryvl2gvtgp53a6j9zngqv5fv4x",
+        "source": {
+          "poolScriptHash": "fc455ec7f51942e6d10d8e0703b4734a6130cfbc5fa98c6328f8bd9f",
+          "authPolicy": "fc455ec7f51942e6d10d8e0703b4734a6130cfbc5fa98c6328f8bd9f",
+          "authName": "000de140891f20625f06d0d27fe479fe0ac150c2ff1ecf7bb12b9dc9c101ae3f",
+          "lpName": null,
+          "base": {
+            "policyId": "31dde3db98ad05feb688d4dbb146b3b6054e1246cbcef98c79b0bf66",
+            "tokenName": "5553444378"
+          },
+          "quote": {
+            "policyId": "",
+            "tokenName": ""
+          }
+        }
+      }
+    ],
+    "quorum": 2,
+    "maxSpreadBps": 100
+  },
+  "baseSymbol": "USDCx",
+  "baseDecimals": 6,
+  "quoteSymbol": "ADA",
+  "quoteDecimals": 6,
+  "windowMs": 1800000,
+  "maxStalenessMs": 360000,
+  "warmup": 5,
+  "feedVersion": "native",
+  "feedName": "ef16bb30977aa76410a1c076db074809422c147e43a16616a7202593",
+  "registrationSeed": {
+    "txHash": "b190f7a799acdbb9bdd33931ef187becb64c4645c2248da05a4c83eeab0929eb",
+    "outputIndex": 1
+  },
+  "network": "preprod"
+}

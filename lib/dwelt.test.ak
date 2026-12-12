@@ -84,3 +84,14 @@ test rejects_insufficient_confirmations() fail {
 test rejects_missing_history() fail {
   dwelt.read(tusdm(), Feed { ..preprod_tusdm, window_ms: 3_600_000 }).twap > 0
 }
+
+test rejects_suspended_usdcx_registration() fail {
+  let feed = dwelt.preprod_usdcx_v2
+  let tx = sample(
+    feed,
+    #"aaa7cb5935b30e3b9168d55c0e0c1128359e0cb89a67745eebc34ff0c333741e",
+    #"d8799fd8799f581c31dde3db98ad05feb688d4dbb146b3b6054e1246cbcef98c79b0bf66455553444378ffd8799f4040ff001b000001a26c81d2281b000001a26c83a6e8000000009fd8799f1b000001a26c81d22800ffffff",
+    1797116782000,
+  )
+  dwelt.read(tx, feed).twap > 0
+}

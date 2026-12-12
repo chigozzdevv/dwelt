@@ -51,6 +51,48 @@ pub const preprod_tusdm =
     warmup: 5,
   }
 
+pub const preprod_tmin_v2 =
+  Feed {
+    policy: #"283bc4940d1d8acd23d98e517605f29b073b2116bddd1c03a469fe25",
+    name: #"5c085ad8f8e6c2bf73c9923d46043be4f3c0e52a541a9b7bbfc470b4",
+    base: Asset {
+      policy_id: #"e16c2dc8ae937e8d3790c7fd7168d7b994621ba14ca11415f39fed72",
+      asset_name: #"4d494e",
+    },
+    quote: ada,
+    window_ms: 1_800_000,
+    max_age_ms: 360_000,
+    warmup: 5,
+  }
+
+pub const preprod_tusdm_v2 =
+  Feed {
+    policy: #"506fb9ff23e6f35c25579c41afa554464bc284839d219b2f692e0304",
+    name: #"46301bee8aecf2b9366dc2b967f0bb35a5958fedb82f6ddbeb35b4ab",
+    base: Asset {
+      policy_id: #"11c93226aabf1e9157620857d9ac013ba111680bd837f62a7ca90214",
+      asset_name: #"0014df10745553444d",
+    },
+    quote: ada,
+    window_ms: 1_800_000,
+    max_age_ms: 360_000,
+    warmup: 5,
+  }
+
+pub const preprod_usdcx_v2 =
+  Feed {
+    policy: #"151e990cb315e1c48171117d30cca59152ebc0b10c19973f976ed517",
+    name: #"ef16bb30977aa76410a1c076db074809422c147e43a16616a7202593",
+    base: Asset {
+      policy_id: #"31dde3db98ad05feb688d4dbb146b3b6054e1246cbcef98c79b0bf66",
+      asset_name: #"5553444378",
+    },
+    quote: ada,
+    window_ms: 1_800_000,
+    max_age_ms: 360_000,
+    warmup: 5,
+  }
+
 type Checkpoint {
   time: Int,
   cumulative: Int,
