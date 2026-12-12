@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { HoldSim } from "./hold-sim";
 import { Brand, GitHub, Header } from "./header";
@@ -157,9 +157,70 @@ function Actions() {
   </div>;
 }
 
+const guardDuration = 6000;
+
+function Defences() {
+  const section = useRef<HTMLDivElement>(null);
+  const [selected, setSelected] = useState(0);
+  const [playing, setPlaying] = useState(() => !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const [visible, setVisible] = useState(false);
+  const active = guards[selected];
+  const running = playing && visible;
+
+  useEffect(() => {
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const updateMotion = () => setPlaying(!motion.matches);
+    let inView = false;
+    const updateVisibility = () => setVisible(inView && !document.hidden);
+    const observer = new IntersectionObserver(([entry]) => {
+      inView = entry.intersectionRatio >= 0.5;
+      updateVisibility();
+    }, { threshold: 0.5 });
+    observer.observe(section.current!);
+    document.addEventListener("visibilitychange", updateVisibility);
+    motion.addEventListener("change", updateMotion);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", updateVisibility);
+      motion.removeEventListener("change", updateMotion);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setTimeout(() => setSelected((selected + 1) % guards.length), guardDuration);
+    return () => window.clearTimeout(timer);
+  }, [running, selected]);
+
+  return <div className="guards" ref={section}>
+    <div>
+      <h2>Four checks stand between a pool and your contract.</h2>
+      <div className="guard-list" role="group" aria-label="Defences"
+        onFocus={event => { if (event.target.matches(":focus-visible")) setPlaying(false); }}>
+        {guards.map((guard, index) => <button type="button" key={guard.title} className="guard"
+          onClick={() => setSelected(index)} aria-pressed={selected === index} aria-controls="guard-visual">
+          <span>{guard.title}</span><span>{guard.text}</span>
+          {running && selected === index && <i aria-hidden="true" style={{ animationDuration: guardDuration + "ms" }} />}
+        </button>)}
+      </div>
+    </div>
+    <div className="guard-view">
+      <div id="guard-visual" aria-live={running ? "off" : "polite"} aria-atomic="true">
+        <p>{active.text}</p>
+        <div className="guard-art" role="img" aria-label={active.description}>
+          <svg key={selected} viewBox="0 0 360 208" textAnchor="middle" aria-hidden="true">{active.art}</svg>
+        </div>
+      </div>
+      <button type="button" className="guard-toggle" onClick={() => setPlaying(!playing)}
+        aria-label={playing ? "Pause automatic checks" : "Play automatic checks"}
+        title={playing ? "Pause" : "Play"}>
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d={playing ? "M7 5v10M13 5v10" : "m7 4 9 6-9 6z"} /></svg>
+      </button>
+    </div>
+  </div>;
+}
+
 function Landing() {
-  const [guardIndex, setGuardIndex] = useState(0);
-  const activeGuard = guards[guardIndex];
   useEffect(() => {
     document.title = "Dwelt: Trust-minimized TWAP Oracle for Cardano DeFi";
     document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
@@ -222,23 +283,7 @@ function Landing() {
 
       <section className="section" id="guards">
         <div className="wrap">
-          <div className="guards">
-            <div>
-              <h2>Four checks stand between a pool and your contract.</h2>
-              <div className="guard-list" role="group" aria-label="Defences">
-                {guards.map((guard, index) => <button type="button" key={guard.title} className="guard"
-                  onClick={() => setGuardIndex(index)} aria-pressed={guardIndex === index} aria-controls="guard-visual">
-                  <span>{guard.title}</span><span>{guard.text}</span>
-                </button>)}
-              </div>
-            </div>
-            <div className="guard-view" id="guard-visual" aria-live="polite" aria-atomic="true">
-              <p>{activeGuard.text}</p>
-              <div className="guard-art" role="img" aria-label={activeGuard.description}>
-                <svg key={guardIndex} viewBox="0 0 360 208" textAnchor="middle" aria-hidden="true">{activeGuard.art}</svg>
-              </div>
-            </div>
-          </div>
+          <Defences />
         </div>
       </section>
 

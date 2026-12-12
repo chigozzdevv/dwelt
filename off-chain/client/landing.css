@@ -73,7 +73,7 @@
 .sim-head, .loan-terms { justify-content: space-between; gap: 8px; }
 .sim-head { border-bottom: 1px solid var(--line); padding-inline: var(--inset); }
 .sim-options { gap: clamp(12px, 2vw, 30px); }
-.sim button {
+.sim button, .guard-toggle {
   display: grid;
   place-items: center;
   border: 0;
@@ -90,10 +90,11 @@
 .sim-options button::after { content: ""; position: absolute; inset: auto 0 -1px; height: 2px; background: var(--mint); transform: scaleX(0); transition: transform .18s; }
 .sim-options button[aria-pressed="true"] { color: var(--text); }
 .sim-options button[aria-pressed="true"]::after { transform: scaleX(1); }
-.sim button:hover { color: var(--mint); }
-.sim-controls button { border-radius: 50%; width: 44px; margin-right: -10px; }
-.sim-controls button:hover { background: var(--raised); }
-.sim-controls svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.sim button:hover, .guard-toggle:hover { color: var(--mint); }
+.sim-controls button, .guard-toggle { border-radius: 50%; width: 44px; }
+.sim-controls button { margin-right: -10px; }
+.sim-controls button:hover, .guard-toggle:hover { background: var(--raised); }
+.sim-controls svg, .guard-toggle svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
 .sim-prices { display: grid; grid-template-columns: repeat(3, 1fr); padding: 24px var(--inset) 0; }
 .sim dt { color: var(--soft); gap: 8px; font-size: 14px; }
 .sim dt i { width: 8px; height: 8px; border-radius: 50%; }
@@ -192,16 +193,20 @@
 .wire::after, .link::after { content: ""; position: absolute; right: 0; top: -3.5px; width: 7px; height: 7px; border-top: 1px solid var(--muted); border-right: 1px solid var(--muted); transform: rotate(45deg); }
 
 .guards { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 7.5%; align-items: center; }
-.guard-view { grid-area: 1 / 1; }
+.guard-view { grid-area: 1 / 1; position: relative; }
+.guard-toggle { position: absolute; top: 4px; right: 4px; }
 .guard-list { display: grid; margin-top: 32px; }
-.guard { text-align: left; display: grid; gap: 5px; padding: 15px 16px 15px 22px; background: transparent; border: 0; color: var(--soft); border-left: 2px solid var(--line); }
+.guard { position: relative; text-align: left; display: grid; gap: 5px; padding: 15px 16px 15px 22px; background: transparent; border: 0; color: var(--soft); border-left: 2px solid var(--line); }
 .guard span:first-child { font-weight: 525; font-size: 17px; letter-spacing: -.022em; }
 .guard span + span { margin: 0; font-size: 15px; }
 .guard[aria-pressed="true"] { border-color: var(--mint); color: var(--mint); background: linear-gradient(90deg, #74e0bb0d, transparent); }
+.guard:has(i) { border-color: #33564a; }
+.guard i { position: absolute; inset: 0 auto 0 -2px; width: 2px; background: var(--mint); transform-origin: top; animation: advance linear both; }
+@keyframes advance { from { transform: scaleY(0); } }
 @media (hover: hover) {
   .guard:hover span:first-child { color: var(--mint); }
 }
-.guard-view > p { display: none; }
+#guard-visual > p { display: none; }
 .guard-art {
   display: grid;
   place-items: center;
@@ -300,11 +305,15 @@
     border-radius: 7px;
   }
   .guard[aria-pressed="true"] { background: #152a23; border-color: #407764; }
+  .guard i { inset: auto 5px -1px; width: auto; height: 2px; transform-origin: left; animation-name: advance-across; }
+  @keyframes advance-across { from { transform: scaleX(0); } }
   .guard span:first-child { font-size: 14px; }
   .guard span + span { display: none; }
-  .guard-view > p {
+  .guard-toggle { top: 0; right: 0; }
+  #guard-visual > p {
     display: block;
     min-height: 3em;
+    padding-right: 52px;
     margin-bottom: 12px;
     color: var(--soft);
     font-size: 14px;
