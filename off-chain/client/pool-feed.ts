@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { MAINNET_FEEDS, pairId, POOL_WINDOW_MS, type MainnetFeed } from "../src/feed-catalog.js";
+import { pairId, POOL_WINDOW_MS, type MainnetFeed } from "../src/feed-catalog.js";
 import type { PoolDetail } from "../src/pool-service.js";
 import { PRICE_SCALE } from "../src/price-scale.js";
 import { poolPrice } from "./feed-requests";
@@ -9,11 +9,6 @@ const saved = new Map<string, PoolDetail>();
 const integerFields = new Set(["spot", "depth", "twap", "poolTwap", "priceScale", "fivePercent", "tenPercent"]);
 const positive = (n: unknown): n is bigint => typeof n === "bigint" && n > 0n;
 const validOutput = (value: string) => /^[0-9a-f]{64}#\d+$/.test(value);
-
-export function selectedPool(search: string) {
-  const value = new URLSearchParams(search).get("pair");
-  return MAINNET_FEEDS.find(feed => pairId(feed) === value?.toLowerCase());
-}
 
 export function parsePool(text: string, feed: MainnetFeed): PoolDetail {
   const data: PoolDetail = JSON.parse(text, (key, value) => integerFields.has(key) &&

@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
-import { feedPrice } from "./feed-requests";
-import { collateralReading, type DemoConfig, type FeedSnapshot } from "./native-feed";
+import { nativeRequests, selectedFeed } from "./feed-requests";
+import { collateralReading, loadConfig, loadSnapshot, type DemoConfig, type FeedSnapshot } from "./native-feed";
 
 const seed = { txHash: "a".repeat(64), outputIndex: 0 };
 const feedName = "b".repeat(56), policyId = "c".repeat(56), address = "addr_test_oracle";
@@ -23,6 +23,75 @@ const snapshot: FeedSnapshot = {
       asOfMs: observed, effectiveWindowMs: 1_800_000n } },
 };
 const now = Number(observed) + 1;
+const feedPrice = nativeRequests[""].price;
+
+it("distinguishes the native Preprod feeds from read-only mainnet pools", () => {
+  expect(selectedFeed("")).toEqual({ native: "" });
+  expect(selectedFeed("?pair=tUSDM-ADA")).toEqual({ native: "tusdm-ada" });
+  for (const id of ["usdm-ada", "min-ada"]) expect(selectedFeed("?pair=" + id)?.native).toBeUndefined();
+  for (const id of ["tusdm-usd", "tusdm-ada&pair=min-ada", "usdm-ada&pair=tusdm-ada", ""]) {
+    expect(selectedFeed("?pair=" + id)).toBeUndefined();
+  }
+});
+
+it("only reports a pending deployment when the config endpoint explicitly confirms it", async () => {
+  const request = vi.fn().mockResolvedValueOnce(Response.json({ code: "not_deployed" }, { status: 503 }))
+    .mockResolvedValueOnce(new Response("Gateway unavailable", { status: 503 }));
+  vi.stubGlobal("fetch", request);
+  try {
+    const signal = new AbortController().signal;
+    nativeRequests["tusdm-ada"].config.preload();
+    await expect(loadConfig(signal, "tusdm-ada")).rejects.toThrow("Waiting for the tUSDM/ADA deployment");
+    expect(request).toHaveBeenCalledTimes(1);
+    await expect(loadConfig(signal, "tusdm-ada")).rejects.toThrow("Could not load the feed configuration");
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("isolates native preloads, cached prices and archive requests by feed", async () => {
+  const signal = new AbortController().signal;
+  const pair = "tusdm-ada";
+  const token = { policyId: "f".repeat(56), tokenName: "745553444d" };
+  const other = { ...deployment, baseSymbol: "tUSDM", baseDecimals: 6, feedName: "e".repeat(56),
+    source: { ...deployment.source, base: token } };
+  const usdmConfig = { ...config, feed: other, nativeIdentity: { address, policyId, feedName: other.feedName } };
+  const usdm = { ...snapshot, deployment: other, identity: { ...snapshot.identity, tokenName: other.feedName },
+    reading: { ...snapshot.reading, nativeReading: { ...snapshot.reading.nativeReading!, base: token } } };
+  const encode = (data: unknown) => JSON.stringify(data, (_, val) => typeof val === "bigint" ? String(val) : val);
+  const storage = new Map<string, string>();
+  const request = vi.fn(async (path: string) => {
+    if (path === "/api/demo/lending-config?pair=tusdm-ada") return Response.json(usdmConfig);
+    if (path === "/api/demo/native-history?pair=tusdm-ada") return new Response("tUSDM history");
+    if (path === "/api/feeds?pair=tusdm-ada") return new Response(encode(usdm));
+    if (path === "/api/feeds") return new Response(encode(snapshot));
+    throw new Error(path);
+  });
+  vi.stubGlobal("fetch", request);
+  vi.stubGlobal("sessionStorage", { setItem: storage.set.bind(storage) });
+  try {
+    const resources = nativeRequests[pair];
+    resources.price.preload();
+    feedPrice.preload();
+    resources.history.preload();
+    resources.config.preload();
+    expect(await loadSnapshot(signal, "")).toEqual(snapshot);
+    expect(await loadConfig(signal, pair)).toEqual(usdmConfig);
+    expect(await loadSnapshot(signal, pair)).toEqual(usdm);
+    expect(await (await resources.history.read(signal)).text()).toBe("tUSDM history");
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(storage.get(nativeRequests[""].snapshotKey)).toBe(encode(snapshot));
+    expect(storage.get(resources.snapshotKey)).toBe(encode(usdm));
+    expect(collateralReading(usdmConfig, usdm, false, now).price).toBe(12n);
+    expect(collateralReading(config, usdm, false, now).price).toBeNull();
+    expect(collateralReading(usdmConfig, snapshot, false, now).price).toBeNull();
+    request.mockResolvedValueOnce(Response.json(config))
+      .mockResolvedValueOnce(Response.json({ ...usdmConfig, nativeIdentity: config.nativeIdentity }))
+      .mockResolvedValueOnce(new Response(encode(snapshot)));
+    await expect(loadConfig(signal, pair)).rejects.toThrow("tUSDM/ADA");
+    await expect(loadConfig(signal, pair)).rejects.toThrow("tUSDM/ADA");
+    await expect(loadSnapshot(signal, pair)).rejects.toThrow("tUSDM/ADA");
+    expect(storage.get(resources.snapshotKey)).toBe(encode(usdm));
+  } finally { vi.unstubAllGlobals(); }
+});
 
 it("consumes an early public read once and fetches a new reading for the next poll", async () => {
   const request = vi.fn().mockResolvedValueOnce(new Response("first")).mockResolvedValueOnce(new Response("next"));
@@ -75,6 +144,7 @@ it("refuses cross-network readings, different price units and unverified observa
     { ...snapshot, identity: { ...snapshot.identity, tokenName: "00" } },
     { ...snapshot, identity: { ...snapshot.identity, address: "other" } },
     { ...snapshot, deployment: { ...deployment, baseDecimals: 6 } },
+    { ...snapshot, deployment: { ...deployment, baseSymbol: "tUSDM" } },
     { ...snapshot, reading: { ...snapshot.reading, nativeReading: { ...proof, base: quote } } },
     { ...snapshot, reading: { ...snapshot.reading, asOfMs: observed + BigInt(deployment.maxStalenessMs) + 1n } },
     { ...snapshot, reading: { ...snapshot.reading, nativeReading: { ...proof, effectiveWindowMs: 1n } } },

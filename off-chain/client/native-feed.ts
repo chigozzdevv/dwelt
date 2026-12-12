@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LendingDeployment, NativeFeedDeployment, PoolPriceReading } from "../src/index.js";
 import type { DemoNetwork } from "./market";
-import { feedPrice, marketConfig } from "./feed-requests";
+import { nativeRequests, type NativePair } from "./feed-requests";
 
 type FeedIdentity = { address: string; policyId: string; feedName: string };
 export type DemoConfig = {
@@ -17,58 +17,80 @@ const integers = new Set(["price", "twap", "confirmed", "depth", "asOfMs", "last
   "nextObservationMs", "observations", "confirmations", "windowMs", "effectiveWindowMs", "pendingPrice", "spot",
   "time", "cumulative", "fivePercent", "tenPercent"]);
 
-async function loadConfig(signal: AbortSignal): Promise<DemoConfig> {
-  const res = await marketConfig.read(signal);
-  if (!res.ok) throw new Error("Could not load the market configuration.");
-  return res.json();
+class FeedError extends Error {}
+class PendingDeployment extends FeedError {}
+
+function checkPair(pair: NativePair, feed: NativeFeedDeployment) {
+  if (pair === "tusdm-ada" && (feed.network !== "preprod" || feed.feedVersion !== "native" || feed.baseSymbol !== "tUSDM" ||
+      feed.baseDecimals !== 6 || (feed.quoteSymbol ?? "ADA") !== "ADA" || (feed.quoteDecimals ?? 6) !== 6 ||
+      feed.source?.quote?.policyId !== "" || feed.source.quote.tokenName !== "")) {
+    throw new FeedError("The response does not match the tUSDM/ADA Preprod feed.");
+  }
 }
 
-const snapshotKey = "dwelt:public-price";
+export async function loadConfig(signal: AbortSignal, pair: NativePair): Promise<DemoConfig> {
+  const res = await nativeRequests[pair].config.read(signal);
+  if (pair && res.status === 503 && (await res.json().catch(() => null))?.code === "not_deployed") {
+    throw new PendingDeployment("Waiting for the tUSDM/ADA deployment on Preprod.");
+  }
+  if (!res.ok) throw new FeedError("Could not load the feed configuration. Retrying…");
+  const config: DemoConfig = await res.json();
+  if (pair && (!config.feed || config.network !== "preprod" || config.deployment !== null ||
+      (config.nativeIdentity && config.nativeIdentity.feedName !== config.feed.feedName))) {
+    throw new FeedError("Could not verify the tUSDM/ADA feed configuration.");
+  }
+  if (config.feed) checkPair(pair, config.feed);
+  return config;
+}
 
-function parseSnapshot(text: string): FeedSnapshot {
+function parseSnapshot(text: string, pair: NativePair): FeedSnapshot {
   const snapshot: FeedSnapshot = JSON.parse(text, (key, value) =>
     integers.has(key) && typeof value === "string" && /^\d+$/.test(value) ? BigInt(value) : value);
   if (!snapshot.deployment?.source || !snapshot.identity || !validReading(snapshot.reading, snapshot.deployment)) {
-    throw new Error("Invalid feed reading.");
+    throw new FeedError("The feed returned an invalid price. Retrying…");
   }
+  checkPair(pair, snapshot.deployment);
   return snapshot;
 }
 
-async function loadSnapshot(signal: AbortSignal) {
-  const response = await feedPrice.read(signal);
-  if (!response.ok) throw new Error("Could not refresh the feed.");
+export async function loadSnapshot(signal: AbortSignal, pair: NativePair) {
+  const request = nativeRequests[pair];
+  const response = await request.price.read(signal);
+  if (!response.ok) throw new FeedError("Could not verify the latest on-chain price. Retrying…");
   const text = await response.text();
-  const snapshot = parseSnapshot(text);
+  const snapshot = parseSnapshot(text, pair);
   signal.throwIfAborted();
-  try { sessionStorage.setItem(snapshotKey, text); } catch { /* Storage is optional. */ }
+  try { sessionStorage.setItem(request.snapshotKey, text); } catch { /* Storage is optional. */ }
   return snapshot;
 }
 
 export function prefetchPrice() {
-  void loadSnapshot(AbortSignal.timeout(20_000)).catch(() => {});
+  void loadSnapshot(AbortSignal.timeout(20_000), "").catch(() => {});
 }
 
-function savedSnapshot() {
+function savedSnapshot(pair: NativePair) {
   try {
-    const text = sessionStorage.getItem(snapshotKey);
+    const text = sessionStorage.getItem(nativeRequests[pair].snapshotKey);
     if (!text) return;
-    const snapshot = parseSnapshot(text);
+    const snapshot = parseSnapshot(text, pair);
     const age = Date.now() - Number(snapshot.reading.asOfMs);
     if (age >= 0 && age < 600_000) return snapshot;
   } catch { return; }
 }
 
-export function useRead<T>(load: (signal: AbortSignal) => Promise<T>, interval: number | ((value: T) => number), equal?: (a: T, b: T) => boolean) {
-  const [state, setState] = useState<{ value?: T; failed?: boolean }>({});
+export function useRead<T>(load: ((signal: AbortSignal) => Promise<T>) | undefined,
+  interval: number | ((value: T) => number), equal?: (a: T, b: T) => boolean) {
+  const [state, setState] = useState<{ value?: T; failed?: boolean; reason?: FeedError }>({});
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    if (!load) return;
     const controller = new AbortController();
     let timer: number;
     let pending = false;
     function refresh() {
       if (!document.hidden) void read();
     }
-    async function read() {
+    const read = async () => {
       if (pending || controller.signal.aborted) return;
       pending = true;
       window.clearTimeout(timer);
@@ -79,12 +101,14 @@ export function useRead<T>(load: (signal: AbortSignal) => Promise<T>, interval: 
         if (!controller.signal.aborted) setState(previous => ({
           value: previous.value !== undefined && equal?.(previous.value, value) ? previous.value : value,
         }));
-      } catch {
-        if (!controller.signal.aborted) setState(previous => ({ ...previous, failed: true }));
+      } catch (error) {
+        const reason = error instanceof FeedError ? error : undefined;
+        if (reason instanceof PendingDeployment) delay = 30_000;
+        if (!controller.signal.aborted) setState(previous => ({ ...previous, failed: true, reason }));
       }
       pending = false;
       if (!controller.signal.aborted) timer = window.setTimeout(refresh, delay);
-    }
+    };
     void read();
     document.addEventListener("visibilitychange", refresh);
     return () => {
@@ -129,7 +153,8 @@ export function collateralReading(config: DemoConfig | undefined, snapshot: Feed
   const pin = config?.nativeIdentity;
   let reading: PoolPriceReading | undefined;
   let status: keyof typeof labels = failed || (config && (!feed || !pin)) ? "unavailable" : "loading";
-  let error = feed && !pin ? "The configured feed identity is unavailable." : undefined;
+  let error = config && !feed ? "No native feed is configured for this network."
+    : feed && !pin ? "Could not verify the configured feed identity." : undefined;
   const source = snapshot ?? saved;
   if (source && config && feed && pin) {
     const { identity, deployment, reading: candidate } = source;
@@ -137,6 +162,7 @@ export function collateralReading(config: DemoConfig | undefined, snapshot: Feed
     const matches = source.network === config.network && deployment?.network === config.network &&
       identity?.address === pin.address && identity.policyId === pin.policyId && identity.tokenName === pin.feedName &&
       deployment.feedName === feed.feedName && feed.feedName === pin.feedName && deployment.feedVersion === "native" &&
+      deployment.baseSymbol === feed.baseSymbol && (deployment.quoteSymbol ?? "ADA") === (feed.quoteSymbol ?? "ADA") &&
       deployment.baseDecimals === feed.baseDecimals && deployment.quoteDecimals === feed.quoteDecimals &&
       deployment.windowMs === feed.windowMs && deployment.maxStalenessMs === feed.maxStalenessMs && deployment.warmup === feed.warmup &&
       sameAsset(pair?.base, feed.source.base) && sameAsset(pair?.quote, feed.source.quote);
@@ -153,13 +179,13 @@ export function collateralReading(config: DemoConfig | undefined, snapshot: Feed
         : failed ? "offline" : snapshot ? reading.status : "checking";
     }
   }
-  if (failed && !error) error = reading ? "Showing the last reading. Retrying…" : "Could not refresh the feed.";
+  if (failed && !error) error = reading ? "Showing the last reading. Retrying…" : "Could not refresh the feed. Retrying…";
   const price = status === "live" ? reading?.twap ?? null : null;
   return { reading, price, status, statusLabel: labels[status], feedError: error };
 }
 
-export function useFeedConfig() {
-  return useRead(loadConfig, 30_000, sameConfig);
+export function useFeedConfig(pair: NativePair = "") {
+  return useRead(useCallback((signal: AbortSignal) => loadConfig(signal, pair), [pair]), 30_000, sameConfig);
 }
 
 export function useClock() {
@@ -173,11 +199,15 @@ export function useClock() {
   return now;
 }
 
-export function useNativeFeed() {
-  const config = useFeedConfig();
-  const snapshot = useRead(loadSnapshot, 15_000);
-  const [saved] = useState(savedSnapshot);
+export function useNativeFeed(pair: NativePair = "") {
+  const config = useFeedConfig(pair);
+  const pendingDeployment = config.reason instanceof PendingDeployment;
+  const load = useCallback((signal: AbortSignal) => loadSnapshot(signal, pair), [pair]);
+  const snapshot = useRead(pair && (!config.value || pendingDeployment) ? undefined : load, 15_000);
+  const saved = useMemo(() => savedSnapshot(pair), [pair]);
   const now = useClock();
-  return { config: config.value, configError: config.failed ? "Could not refresh the market configuration." : undefined, now,
-    ...collateralReading(config.value, snapshot.value, Boolean(snapshot.failed || config.failed), now, saved) };
+  const result = collateralReading(config.value, snapshot.value, Boolean(snapshot.failed || config.failed), now, saved);
+  const configError = config.failed ? config.reason?.message ?? "Could not refresh the feed configuration. Retrying…" : undefined;
+  const feedError = result.reading || !config.value?.nativeIdentity ? result.feedError : snapshot.reason?.message ?? result.feedError;
+  return { ...result, config: config.value, pendingDeployment, configError, feedError, now };
 }

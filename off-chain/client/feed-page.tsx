@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useFeedConfig, useNativeFeed } from "./native-feed";
+import { selectedFeed, type NativePair } from "./feed-requests";
 import { explorer, relativeTime, roundedUnits, shorten, units } from "./market";
 import { LoadingValue, Metric, usePriceDisplay } from "./metric";
 import { PriceChart } from "./price-chart";
 import { Header } from "./header";
 import { MAINNET_FEEDS, pairId, POOL_WINDOW_MS, type MainnetFeed } from "../src/feed-catalog.js";
-import { selectedPool, usePool } from "./pool-feed";
+import { usePool } from "./pool-feed";
 import "./styles.css";
 
 function IdentityRow({ name, value }: { name: string; value: string }) {
@@ -46,17 +47,21 @@ function IdentityRow({ name, value }: { name: string; value: string }) {
 
 type SelectPair = (id: string) => void;
 
-function FeedPicker({ selected, native, onSelect }: { selected?: MainnetFeed; native: string; onSelect: SelectPair }) {
-  const name = selected ? selected.baseSymbol + "/ADA" : native;
+function FeedPicker({ id, name, primary = "tMIN/ADA", onSelect, pending }: {
+  id: string; name: string; primary?: string; onSelect: SelectPair; pending?: boolean;
+}) {
   useEffect(() => { document.title = name + " · Dwelt"; }, [name]);
   return <h1 className="feed-picker">
     {name}
     <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor"
       strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m5 8 5 5 5-5" /></svg>
-    <select aria-label="Select price feed" value={selected ? pairId(selected) : ""}
-      onChange={event => onSelect(event.target.value)}>
-      <optgroup label="Dwelt oracle"><option value="">{native}</option></optgroup>
-      <optgroup label="Mainnet · Minswap V2">
+    <select aria-label="Select price feed" value={id} onChange={event => onSelect(event.target.value)}>
+      {id === "unknown" && <option disabled value={id}>Select a feed</option>}
+      <optgroup label={primary === "tMIN/ADA" ? "Dwelt oracles · Preprod" : "Dwelt oracles"}>
+        <option value="">{primary}</option>
+        <option value="tusdm-ada">tUSDM/ADA{pending && " · Coming soon"}</option>
+      </optgroup>
+      <optgroup label="Mainnet pools · Oracles coming soon">
         {MAINNET_FEEDS.map(feed => <option key={pairId(feed)} value={pairId(feed)}>{feed.baseSymbol}/ADA</option>)}
       </optgroup>
     </select>
@@ -86,14 +91,14 @@ function PoolFeed({ feed, onSelect }: { feed: MainnetFeed; onSelect: SelectPair 
   const pending = data?.history.status === "loading";
   const price = usePriceDisplay(sample?.spot, feed);
   const pair = feed.baseSymbol + "/ADA";
-  const native = config?.feed ? config.feed.baseSymbol + "/" + (config.feed.quoteSymbol ?? "ADA") : "Native feed";
+  const primary = config?.feed ? config.feed.baseSymbol + "/" + (config.feed.quoteSymbol ?? "ADA") : undefined;
   const link = sample && "https://cardanoscan.io/transaction/" + sample.poolOutRef.split("#")[0];
   const history = data?.history;
   return <>
     <div className="market-identity">
-      <FeedPicker native={native} selected={feed} onSelect={onSelect} />
+      <FeedPicker id={pairId(feed)} name={pair} primary={primary} onSelect={onSelect} />
       {loading ? <LoadingValue /> : <span role="status" className={status === "Recent" ? "feed-state live-state" : "feed-state"}>
-        {status === "Recent" ? "Pool updated" : status}
+        {status === "Recent" ? "Pool updated" : status === "Unavailable" ? "Retrying" : status}
       </span>}
       {sample && <span className="observation-age" title={new Date(sample.poolTimeMs).toUTCString()}>
         <span className="visually-hidden">Last pool output </span>{relativeTime(BigInt(sample.poolTimeMs), now)}
@@ -107,7 +112,7 @@ function PoolFeed({ feed, onSelect }: { feed: MainnetFeed; onSelect: SelectPair 
           <Metric label="30m pool TWAP" loading={loading || pending}
             title={data?.poolTwap == null ? "Requires two reserve changes and a complete 30-minute window." : "At the last pool output"}>
             {data?.poolTwap != null ? price.format(data.poolTwap) :
-              <span className="pool-note">{history?.status === "ready" ? "Low activity" : "Unavailable"}</span>}
+              <span className="pool-note">{history?.status === "ready" ? "Low activity" : "Awaiting history"}</span>}
           </Metric>
           <Metric label="Depth (ADA)" loading={loading} title={sample ? units(sample.depth, 6, 6) + " ADA" : undefined}>
             {sample ? roundedUnits(sample.depth, 6, 0) : "—"}
@@ -123,8 +128,8 @@ function PoolFeed({ feed, onSelect }: { feed: MainnetFeed; onSelect: SelectPair 
         <section className="panel feed-metrics">
           <h2>Pool details</h2>
           <div className="detail-rows">
-            <Metric label="Source">Minswap V2</Metric>
-            <Metric label="Feed type">Read-only pool</Metric>
+            <Metric label="Source">Minswap V2 · Read-only</Metric>
+            <Metric label="Dwelt oracle">Coming soon</Metric>
             <Metric label="Last checked" loading={loading}>{data ? relativeTime(BigInt(data.checkedAtMs), now) : "—"}</Metric>
           </div>
           <MoveCost cost={data?.costToMove} loading={loading} />
@@ -142,26 +147,36 @@ function PoolFeed({ feed, onSelect }: { feed: MainnetFeed; onSelect: SelectPair 
       </aside>
     </div>
     {(failed || status === "Update delayed" || status === "Unavailable") &&
-      <p className="feed-warning" role="status">{sample ? "Showing the last pool reading. Retrying…" : "Pool data unavailable. Retrying…"}</p>}
+      <p className="feed-warning" role="status">{sample ? "Showing the last pool reading. Retrying…" : "Could not verify the latest pool output. Retrying…"}</p>}
   </>;
 }
 
-function NativeFeed({ onSelect }: { onSelect: SelectPair }) {
-  const { config, configError, reading, status, statusLabel, feedError, now } = useNativeFeed();
+function NativeFeed({ id, onSelect }: { id: NativePair; onSelect: SelectPair }) {
+  const { config, configError, pendingDeployment, reading, status, statusLabel, feedError, now } = useNativeFeed(id);
   const deployment = config?.feed;
   const identity = config?.nativeIdentity;
   const configuring = !config && !configError;
   const loading = status === "loading";
   const error = configError ?? feedError;
-  const warming = reading?.status === "warming" && deployment
+  const warming = status === "warming" && reading && deployment
     ? reading.observations < BigInt(deployment.warmup)
-      ? `Warm-up ${reading.observations}/${deployment.warmup}`
+      ? `${reading.observations}/${deployment.warmup} confirmations`
       : `Building ${Math.ceil(deployment.windowMs / 60_000)}m history`
     : null;
   const quote = deployment?.quoteSymbol ?? "ADA";
   const quoteDecimals = deployment?.quoteDecimals ?? 6;
   const price = usePriceDisplay(reading?.twap ?? reading?.price, deployment);
-  const pair = deployment ? `${deployment.baseSymbol}/${quote}` : "Price feed";
+  const pair = deployment ? `${deployment.baseSymbol}/${quote}` : id ? "tUSDM/ADA" : "tMIN/ADA";
+  if (pendingDeployment) return <>
+    <div className="market-identity">
+      <FeedPicker id={id} name={pair} pending onSelect={onSelect} />
+    </div>
+    <section className="panel empty-panel" role="status">
+      <h2>Coming soon</h2>
+      <p className="field-note">{configError}</p>
+      <a href="/feeds" className="inline-link">View tMIN/ADA →</a>
+    </section>
+  </>;
   const identifiers = [
     ["Address", identity?.address], ["Policy ID", identity?.policyId],
     ["Token name", identity?.feedName], ["Pool", deployment?.poolAddress],
@@ -169,7 +184,7 @@ function NativeFeed({ onSelect }: { onSelect: SelectPair }) {
   const transaction = reading?.feedOutRef.split("#")[0];
   const link = transaction ? explorer(config?.network, transaction) : null;
   const windowMs = reading?.effectiveWindowMs;
-  const duration = !windowMs ? (status === "warming" ? "Warming up" : "—")
+  const duration = !windowMs ? "—"
     : windowMs < 60_000n ? `${Number(windowMs) / 1000}s`
     : `${(Number(windowMs) / 60_000).toLocaleString("en-US", { maximumFractionDigits: 1 })} min`;
 
@@ -180,9 +195,9 @@ function NativeFeed({ onSelect }: { onSelect: SelectPair }) {
 
   return <>
     <div className="market-identity">
-      <FeedPicker native={pair} onSelect={onSelect} />
+      <FeedPicker id={id} name={pair} primary={id ? undefined : pair} onSelect={onSelect} />
       {loading ? <LoadingValue /> : <span role="status" className={status === "live" ? "feed-state live-state" : "feed-state"}>
-        <span className="visually-hidden">Status </span>{status === "warming" ? warming ?? statusLabel : statusLabel}
+        <span className="visually-hidden">Status </span>{warming ?? (status === "unavailable" ? "Awaiting verification" : statusLabel)}
       </span>}
       {reading && <span className="observation-age" title={new Date(Number(reading.lastObservationMs)).toUTCString()}>
         <span className="visually-hidden">Last observation </span>{relativeTime(reading.lastObservationMs, now)}
@@ -195,11 +210,13 @@ function NativeFeed({ onSelect }: { onSelect: SelectPair }) {
     <div className="feed-layout">
       <section className="panel history-card" aria-label="Price history">
         <div className="feed-prices" data-exact={price.exact} aria-busy={loading}>
-          <Metric label={reading?.twap && status !== "live" ? "Last TWAP" : "TWAP"} loading={loading}>{price.format(reading?.twap)}</Metric>
-          <Metric label="Confirmed" loading={loading}>{price.format(reading?.price)}</Metric>
+          <Metric label={reading?.twap && status !== "live" ? "Last TWAP" : "TWAP"} loading={loading}>
+            {warming && !reading?.twap ? <span className="pool-note">Warming up</span> : price.format(reading?.twap)}
+          </Metric>
+          <Metric label={reading?.observations === 0n ? "Initial price" : "Confirmed"} loading={loading}>{price.format(reading?.price)}</Metric>
           <Metric label={reading?.spot == null && reading?.pendingPrice != null ? "Last sample" : "Pool spot"} loading={loading}>{price.format(reading?.spot ?? reading?.pendingPrice)}</Metric>
         </div>
-        <div className="feed-chart">{configuring ? <LoadingValue /> : <PriceChart pair={pair} displayExponent={reading ? price.exponent : undefined}
+        <div className="feed-chart">{configuring ? <LoadingValue /> : <PriceChart pair={pair} nativePair={id} displayExponent={reading ? price.exponent : undefined}
           nativeIdentity={identity && config ? { ...identity, network: config.network } : undefined}
           baseDecimals={deployment?.baseDecimals ?? 6} quoteDecimals={quoteDecimals} windowMs={deployment?.windowMs ?? 1_800_000} />}</div>
       </section>
@@ -229,7 +246,7 @@ function NativeFeed({ onSelect }: { onSelect: SelectPair }) {
 
 function Feeds() {
   const [search, setSearch] = useState(location.search);
-  const pool = selectedPool(search);
+  const feed = selectedFeed(search);
   useEffect(() => {
     const restore = () => setSearch(location.search);
     window.addEventListener("popstate", restore);
@@ -247,11 +264,12 @@ function Feeds() {
   return <>
     <Header />
     <main className="feed-workspace wrap" id="content" tabIndex={-1}>
-      {pool ? <PoolFeed key={pairId(pool)} feed={pool} onSelect={select} /> :
-        new URLSearchParams(search).has("pair") ? <div className="market-identity">
-          <FeedPicker native="Dwelt oracle" onSelect={select} />
+      {feed?.native !== undefined ? <NativeFeed key={feed.native} id={feed.native} onSelect={select} /> :
+        feed?.pool ? <PoolFeed key={pairId(feed.pool)} feed={feed.pool} onSelect={select} /> :
+        <div className="market-identity">
+          <FeedPicker id="unknown" name="Select a feed" onSelect={select} />
           <span role="alert">Unknown pair.</span><a className="inline-link" href="/feeds">Open default feed</a>
-        </div> : <NativeFeed onSelect={select} />}
+        </div>}
     </main>
   </>;
 }

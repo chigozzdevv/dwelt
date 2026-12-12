@@ -2,7 +2,8 @@ import { expect, it } from "vitest";
 import { MAINNET_FEEDS, pairId, POOLS } from "../src/feed-catalog.js";
 import { poolService } from "../src/pool-service.js";
 import { displayPrice } from "../src/price-scale.js";
-import { parsePool, selectedPool } from "./pool-feed";
+import { selectedFeed } from "./feed-requests";
+import { parsePool } from "./pool-feed";
 
 const stringify = (data: unknown) => JSON.stringify(data, (_, value) => typeof value === "bigint" ? value.toString() : value);
 
@@ -11,10 +12,10 @@ it("maps all 12 links without confusing testnet tMIN, native MIN or USD quotes",
   expect(pairs).toEqual(["night-ada", "usdm-ada", "usda-ada", "iag-ada", "snek-ada", "min-ada",
     "djed-ada", "strike-ada", "iusd-ada", "lq-ada", "usdcx-ada", "wmtx-ada"]);
   expect(new Set(MAINNET_FEEDS.map(feed => feed.source.lpName)).size).toBe(12);
-  for (const feed of MAINNET_FEEDS) expect(selectedPool("?pair=" + pairId(feed))).toBe(feed);
-  expect(selectedPool("?pair=tmin-ada")).toBeUndefined();
-  expect(selectedPool("?pair=usdcx-usd")).toBeUndefined();
-  expect(selectedPool("?pair=iUSD-ADA")).toBe(POOLS.iUSD);
+  for (const feed of MAINNET_FEEDS) expect(selectedFeed("?pair=" + pairId(feed))?.pool).toBe(feed);
+  expect(selectedFeed("?pair=tmin-ada")).toBeUndefined();
+  expect(selectedFeed("?pair=usdcx-usd")).toBeUndefined();
+  expect(selectedFeed("?pair=iUSD-ADA")?.pool).toBe(POOLS.iUSD);
   expect(displayPrice(2_500_000_000_000_000n, POOLS.SNEK.baseDecimals, 6)).toBe(0.0025);
 });
 

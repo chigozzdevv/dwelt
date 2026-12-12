@@ -14,6 +14,7 @@ import { nativeChartCache } from "../src/native-chart.js";
 import { nativeHistoryIdentity, nativeHistoryProvider } from "../src/native-history.js";
 import { createProvider, loadDeployment, publicProvider, type ProviderConfig } from "../src/node.js";
 import { DweltOracle, isDirectMarket, nativeFeedIdentity, type NativeFeedDeployment } from "../src/oracle.js";
+import type { NativePair } from "./feed-requests";
 
 const root = new URL("./", import.meta.url);
 const chainPrefix = "/api/demo/chain/";
@@ -21,9 +22,9 @@ const mainnetPath = "/api/feeds/mainnet";
 const pools = poolService();
 const nativeHistoryPath = "/api/demo/native-history";
 const lendingConfigPath = "/api/demo/lending-config";
-let nativeChartHistory: { identity: string; ready: Promise<ReturnType<typeof nativeChartCache>> } | undefined;
-let feedReader: { key: string; read: ReturnType<typeof buildFeedReader> } | undefined;
-let pinnedFeed: { key: string; identity: ReturnType<typeof nativeFeedIdentity> } | undefined;
+const histories = new Map<NativePair, { key: string; ready: Promise<ReturnType<typeof nativeChartCache>> }>();
+const readers = new Map<NativePair, { key: string; read: ReturnType<typeof buildFeedReader> }>();
+const pins = new Map<NativePair, { key: string; identity: ReturnType<typeof nativeFeedIdentity> }>();
 
 function readFile(path: string): string {
   try {
@@ -69,7 +70,7 @@ function buildFeedReader(network: Connection["network"], deployment: NativeFeedD
   const fromSource = feedSources(configs[0], configs[1]);
   return shareFeedRead(() => fromSource(async config => {
     // Mesh may paginate a single read. Bound the whole attempt before trying the backup.
-    const provider = readProvider(config, AbortSignal.timeout(10_000));
+    const provider = readProvider(config, AbortSignal.timeout(8_000));
     const oracle = new DweltOracle({ provider, deployment,
       network: network === "devnet" ? await resolveDevnetNetwork(provider) : network });
     return { network, deployment, identity: { address: oracle.address, policyId: oracle.policyId, tokenName: deployment.feedName },
@@ -77,11 +78,14 @@ function buildFeedReader(network: Connection["network"], deployment: NativeFeedD
   }));
 }
 
-function pinnedIdentity(deployment: NativeFeedDeployment | null) {
+function pinnedIdentity(pair: NativePair, deployment: NativeFeedDeployment | null) {
   if (!deployment || !hasBundledBlueprint()) return null;
   const key = JSON.stringify(deployment);
-  if (pinnedFeed?.key !== key) pinnedFeed = { key, identity: nativeFeedIdentity(deployment, 0) };
-  return pinnedFeed.identity;
+  const cached = pins.get(pair);
+  if (cached?.key === key) return cached.identity;
+  const identity = nativeFeedIdentity(deployment, 0);
+  pins.set(pair, { key, identity });
+  return identity;
 }
 
 function json(res: ServerResponse, status: number, data: unknown) {
@@ -89,12 +93,14 @@ function json(res: ServerResponse, status: number, data: unknown) {
   res.end(JSON.stringify(data, (_key, value) => typeof value === "bigint" ? value.toString() : value));
 }
 
-function nativeDeployment(network: string): NativeFeedDeployment | null {
-  const paths = ["../native-feed.json", "../../deployments/preprod.json"];
+function nativeDeployment(network: string, pair: NativePair): NativeFeedDeployment | null {
+  const paths = pair === "tusdm-ada" ? ["../../deployments/preprod-tusdm.json"] :
+    ["../native-feed.json", "../../deployments/preprod.json"];
   for (const path of paths) {
     const deployment = loadDeployment(fileURLToPath(new URL(path, root)));
     if (deployment && !isDirectMarket(deployment) && !deployment.usd &&
-        deployment.feedVersion === "native" && deployment.network === network) {
+        deployment.feedVersion === "native" && deployment.network === network &&
+        (!pair || (network === "preprod" && deployment.baseSymbol === "tUSDM" && deployment.quoteSymbol === "ADA"))) {
       return { ...deployment, feedVersion: "native", network };
     }
   }
@@ -165,27 +171,40 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
       return json(res, result.sample ? 200 : 503, result);
     }
     const active = connection();
+    let pair: NativePair = "";
+    if (!path.pathname.startsWith(chainPrefix) && path.search) {
+      const params = [...path.searchParams];
+      if (params.length !== 1 || params[0][0] !== "pair" || params[0][1] !== "tusdm-ada") {
+        return json(res, 400, { message: "Unknown native feed." });
+      }
+      pair = "tusdm-ada";
+    }
     if (path.pathname === lendingConfigPath) {
       if (req.method !== "GET") {
         res.setHeader("Allow", "GET");
         return json(res, 405, { message: "Use GET for lending configuration." });
       }
-      const feed = nativeDeployment(active.network);
+      const feed = nativeDeployment(active.network, pair);
+      if (pair && !feed) return json(res, 503, { code: "not_deployed", message: "tUSDM/ADA is unavailable on this network." });
       return json(res, 200, { network: active.network, kind: active.kind, connected: Boolean(active.url),
-        feed, nativeIdentity: pinnedIdentity(feed), deployment: lendingDeployment(active.network, feed) });
+        feed, nativeIdentity: pinnedIdentity(pair, feed), deployment: pair ? null : lendingDeployment(active.network, feed) });
     }
     if (path.pathname === "/api/feeds") {
       if (req.method !== "GET") {
         res.setHeader("Allow", "GET");
         return json(res, 405, { message: "Use GET to read the feed." });
       }
-      const deployment = nativeDeployment(active.network);
+      const deployment = nativeDeployment(active.network, pair);
       if (!deployment) return json(res, 503, { message: "A native Dwelt feed has not been deployed on this network." });
       const configs = readProviders(active);
       if (!configs.length) return json(res, 503, { message: "Configure a Cardano provider to read this feed." });
       const key = JSON.stringify([deployment, configs]);
       try {
-        if (feedReader?.key !== key) feedReader = { key, read: buildFeedReader(active.network, deployment, configs) };
+        let feedReader = readers.get(pair);
+        if (feedReader?.key !== key) {
+          feedReader = { key, read: buildFeedReader(active.network, deployment, configs) };
+          readers.set(pair, feedReader);
+        }
         return json(res, 200, await feedReader.read());
       } catch {
         return json(res, 503, { message: "The current Dwelt reading could not be verified. Retrying." });
@@ -196,16 +215,15 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
         res.setHeader("Allow", "GET");
         return json(res, 405, { message: "Use GET for native feed history." });
       }
-      if (path.search) return json(res, 400, { message: "Native history uses the active native market." });
-      const deployment = nativeDeployment(active.network);
+      const deployment = nativeDeployment(active.network, pair);
       const configs = readProviders(active);
       if (!deployment || !configs.length) {
         return json(res, 503, { message: "The active native feed history is unavailable." });
       }
       const cacheKey = JSON.stringify([configs, deployment]);
-      if (nativeChartHistory?.identity !== cacheKey) {
-        const previous = nativeChartHistory;
-        if (previous) void previous.ready.then(cache => cache.close(), () => {});
+      let entry = histories.get(pair);
+      if (entry?.key !== cacheKey) {
+        if (entry) void entry.ready.then(cache => cache.close(), () => {});
         const ready = (async () => {
           const providers = configs.map(config => ({ provider: readProvider(config), kind: config.kind }));
           const { provider } = providers[0];
@@ -217,13 +235,13 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
           await cache.restore();
           return cache;
         })();
-        nativeChartHistory = { identity: cacheKey, ready };
+        entry = { key: cacheKey, ready };
+        histories.set(pair, entry);
       }
-      const entry = nativeChartHistory;
       try {
         return json(res, 200, (await entry.ready).read());
       } catch {
-        if (nativeChartHistory === entry) nativeChartHistory = undefined;
+        if (histories.get(pair) === entry) histories.delete(pair);
         return json(res, 503, { message: "The active native feed history could not be initialized." });
       }
     }
@@ -271,7 +289,6 @@ export default defineConfig({
 });
 
 function closeHistory() {
-  const entry = nativeChartHistory;
-  nativeChartHistory = undefined;
-  if (entry) void entry.ready.then(cache => cache.close(), () => {});
+  for (const entry of histories.values()) void entry.ready.then(cache => cache.close(), () => {});
+  histories.clear();
 }

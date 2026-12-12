@@ -5,6 +5,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { exactPrice, priceExponent, priceUnit } from "./market";
 import { LoadingValue } from "./metric";
+import type { NativePair } from "./feed-requests";
 import {
   nativeGrid, nativeLines, poolLines, relativeBps, seriesUpdate, useNativeHistory,
   type ChartPoint, type NativeIdentity, type NativeObservation, type PoolChartPoint,
@@ -105,15 +106,15 @@ function drawSeries(api: IChartApi, tracks: readonly Track[], relative: boolean,
   return plotted;
 }
 
-export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, nativeIdentity, displayExponent, poolHistory }: {
+export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, nativeIdentity, nativePair, displayExponent, poolHistory }: {
   pair: string; baseDecimals: number; quoteDecimals?: number; windowMs: number; nativeIdentity?: NativeIdentity;
-  displayExponent?: number; poolHistory?: PoolHistory;
+  nativePair?: NativePair; displayExponent?: number; poolHistory?: PoolHistory;
 }) {
   const poolOnly = Boolean(poolHistory);
   const poolPoints = poolHistory?.points;
   const channels: readonly Channel[] = poolOnly ? poolChannels : nativeChannels;
   const colors = poolOnly ? poolColors : nativeColors;
-  const native = useNativeHistory(poolOnly ? undefined : nativeIdentity);
+  const native = useNativeHistory(poolOnly ? undefined : nativeIdentity, nativePair);
   const history = native.snapshot;
   const requesting = poolHistory?.loading ?? native.requesting;
   const retry = poolHistory?.retry ?? native.retry;
@@ -163,7 +164,8 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
   const shown = useMemo(() => {
     const selected = enabled?.filter(kind => available.has(kind));
     if (selected?.length) return selected;
-    return channels.filter(kind => available.has(kind)).slice(0, 1);
+    const choices = channels.filter(kind => available.has(kind));
+    return available.has("twap") ? choices.slice(0, 1) : choices;
   }, [available, enabled, channels]);
   const active = useMemo(() => tracks.filter(track => shown.some(kind => kind === track.kind)), [tracks, shown]);
   const observations = useMemo(() => {
@@ -316,7 +318,7 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
       {latest && (expanded || relative || displayExponent === undefined) &&
         <span className="chart-unit">{relative ? "bps" : priceUnit(base, quote, unitExponent)}</span>}
       {!latest && <div className="chart-empty" role="status">{loading ? <LoadingValue /> :
-        failed ? "History unavailable" : poolOnly ? "No pool history" :
+        failed ? poolOnly ? "Could not load pool history" : "Could not load confirmed observations" : poolOnly ? "No pool history" :
           !nativeIdentity ? "Waiting for feed" : "Waiting for confirmation"}</div>}
       <div className="chart-canvas" ref={element} tabIndex={latest ? 0 : -1} role="group"
         aria-label="Use the left and right arrow keys to inspect observations" onKeyDown={inspect}
@@ -335,7 +337,7 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
       </div>}
     </div>
     <div className="chart-meta">
-      {failed ? <><span className="chart-status" role="status">{latest ? poolOnly ? "History updates delayed" : "Archive updates delayed" : "Sync failed"}</span>
+      {failed ? <><span className="chart-status" role="status">{latest ? poolOnly ? "History updates delayed" : "Archive updates delayed" : "Retrying automatically"}</span>
         <button type="button" onClick={retry} disabled={requesting}
           title={history?.retryAtMs ? `Automatic retry after ${clock.format(Number(history.retryAtMs))} UTC` : undefined}>
           {requesting ? "Checking…" : "Retry"}</button></>
@@ -349,7 +351,7 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
           <span title="Archived after 12 blocks. TWAP values are evaluated at confirmation.">
             {relative && "Change from first pool sample · "}
             {!available.has("twap") && "TWAP warming up · "}
-            {visible.length} {visible.length === 1 ? "observation" : "observations"}
+            {visible.length} {visible.length === 1 ? "archived point" : "archived points"}
             {gaps ? ` · ${gaps} ${gaps === 1 ? "gap" : "gaps"}` : ""}
           </span>
         </>}

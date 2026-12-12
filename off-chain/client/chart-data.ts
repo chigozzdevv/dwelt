@@ -2,7 +2,7 @@ import type { UTCTimestamp } from "lightweight-charts";
 import { useEffect, useState } from "react";
 import { displayPrice, PRICE_SCALE } from "../src/price-scale.js";
 import type { NativeChartSnapshot } from "../src/native-chart.js";
-import { feedHistory } from "./feed-requests";
+import { nativeRequests, type NativePair } from "./feed-requests";
 
 const maxBuckets = 1440;
 const archiveScale = PRICE_SCALE.toString();
@@ -61,7 +61,7 @@ export function nativeSnapshot(payload: unknown, identity: NativeIdentity): Nati
     retryAtMs: data.retryAtMs === undefined ? undefined : Number(data.retryAtMs) };
 }
 
-export function useNativeHistory(identity?: NativeIdentity) {
+export function useNativeHistory(identity?: NativeIdentity, pair: NativePair = "") {
   const [snapshot, setSnapshot] = useState<NativeSnapshot>();
   const [requesting, setRequesting] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -73,16 +73,20 @@ export function useNativeHistory(identity?: NativeIdentity) {
     const expected = { network, policyId, feedName };
     const controller = new AbortController();
     let timer: number | undefined;
+    let pending = false;
     async function poll() {
+      if (pending || document.hidden || controller.signal.aborted) return;
+      window.clearTimeout(timer);
+      pending = true;
       setRequesting(true);
       let delay = 15_000;
       try {
-        const response = await feedHistory.read(AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]));
+        const response = await nativeRequests[pair].history.read(AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]));
         if (!response.ok) throw new Error("Native history unavailable.");
         const result = nativeSnapshot(await response.json(), expected);
         if (controller.signal.aborted) return;
         if (result.status === "loading") delay = 3_000;
-        if (result.retryAtMs) delay = Math.min(delay, Math.max(1_000, result.retryAtMs - Date.now()));
+        if (result.retryAtMs) delay = Math.min(300_000, Math.max(1_000, result.retryAtMs - Date.now()));
         setSnapshot(previous => {
           const unchanged = previous !== undefined && previous.network === network && previous.policyId === result.policyId && previous.feedName === result.feedName &&
             previous.points.length === result.points.length && previous.points.every((point, index) => {
@@ -103,13 +107,19 @@ export function useNativeHistory(identity?: NativeIdentity) {
             status: matching?.points.length ? "stale" : "unavailable" };
         });
       } finally {
+        pending = false;
         if (!controller.signal.aborted) setRequesting(false);
       }
       timer = window.setTimeout(poll, delay);
     }
     void poll();
-    return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [network, policyId, feedName, attempt]);
+    document.addEventListener("visibilitychange", poll);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", poll);
+    };
+  }, [network, policyId, feedName, pair, attempt]);
   return { snapshot: snapshot?.network === network && snapshot?.policyId === policyId && snapshot?.feedName === feedName ? snapshot : undefined,
     requesting, retry: () => setAttempt(value => value + 1) };
 }
