@@ -116,6 +116,7 @@ export function useNativeHistory(identity?: NativeIdentity) {
 
 type NativeLinePoint = { time: UTCTimestamp; value: number };
 export type ChartPoint = { time: UTCTimestamp; value?: number };
+export type PoolChartPoint = { timeMs: number; spot: bigint; twap: bigint | null };
 
 export function seriesUpdate(previous: readonly ChartPoint[], next: readonly ChartPoint[]) {
   if (next.length < previous.length || next.length > previous.length + 1) return "replace";
@@ -140,11 +141,37 @@ export function nativeGrid(times: readonly UTCTimestamp[]): UTCTimestamp[] {
   return [...grid].sort((left, right) => left - right);
 }
 
+function lineValue(baseDecimals: number, quoteDecimals: number, relativeTo: bigint | undefined, axisExponent: number) {
+  const divisor = 10 ** axisExponent;
+  return (price: bigint) => relativeTo ? relativeBps(price, relativeTo)
+    : displayPrice(price, baseDecimals, quoteDecimals) / divisor;
+}
+
+export function poolLines(points: readonly PoolChartPoint[], baseDecimals: number, quoteDecimals = 6,
+  relativeTo?: bigint, axisExponent = 0) {
+  const valueOf = lineValue(baseDecimals, quoteDecimals, relativeTo, axisExponent);
+  const samples: NativeLinePoint[] = [];
+  const twaps: NativeLinePoint[][] = [];
+  let average: NativeLinePoint[] | undefined;
+  for (const point of points) {
+    const time = seconds(point.timeMs);
+    samples.push({ time, value: valueOf(point.spot) });
+    if (point.twap === null) {
+      average = undefined;
+      continue;
+    }
+    if (!average) {
+      average = [];
+      twaps.push(average);
+    }
+    average.push({ time, value: valueOf(point.twap) });
+  }
+  return { samples, twaps };
+}
+
 export function nativeLines(points: readonly NativeObservation[], maxStalenessMs: number, baseDecimals: number,
   nowMs: number, quoteDecimals = 6, relativeTo?: bigint, axisExponent = 0) {
-  const divisor = 10 ** axisExponent;
-  const valueOf = (price: bigint) => relativeTo ? relativeBps(price, relativeTo)
-    : displayPrice(price, baseDecimals, quoteDecimals) / divisor;
+  const valueOf = lineValue(baseDecimals, quoteDecimals, relativeTo, axisExponent);
   const samples: NativeLinePoint[] = [];
   const confirmed: NativeLinePoint[][] = [];
   const twaps: NativeLinePoint[][] = [];

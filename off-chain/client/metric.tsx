@@ -10,7 +10,9 @@ export function Metric({ label, title, children, loading }: { label: string; tit
   return <div className="metric"><span>{label}</span><strong title={title}>{loading ? <LoadingValue /> : children}</strong></div>;
 }
 
-export function usePriceDisplay(reference: bigint | undefined, feed?: NativeFeedDeployment | null) {
+type PriceUnits = Pick<NativeFeedDeployment, "baseSymbol" | "baseDecimals" | "quoteSymbol" | "quoteDecimals">;
+
+export function usePriceDisplay(reference: bigint | undefined, feed?: PriceUnits | null) {
   const [perToken, setPerToken] = useState(false);
   const { baseSymbol = "Collateral", quoteSymbol = "ADA", baseDecimals = 6, quoteDecimals = 6 } = feed ?? {};
   const exponent = Math.min(0, priceExponent(reference, baseDecimals, quoteDecimals));

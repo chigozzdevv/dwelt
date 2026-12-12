@@ -6,15 +6,19 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { exactPrice, priceExponent, priceUnit } from "./market";
 import { LoadingValue } from "./metric";
 import {
-  nativeGrid, nativeLines, relativeBps, seriesUpdate, useNativeHistory,
-  type ChartPoint, type NativeIdentity, type NativeObservation,
+  nativeGrid, nativeLines, poolLines, relativeBps, seriesUpdate, useNativeHistory,
+  type ChartPoint, type NativeIdentity, type NativeObservation, type PoolChartPoint,
 } from "./chart-data";
 import "./price-chart.css";
 
-const colors = { twap: "#76e7be", confirmed: "#a2b7ee", pool: "#ffb68d" };
-const channels = ["twap", "confirmed", "pool"] as const;
+const nativeColors = { twap: "#76e7be", confirmed: "#a2b7ee", pool: "#ffb68d" };
+const poolColors = { ...nativeColors, pool: nativeColors.twap, twap: nativeColors.confirmed };
+const nativeChannels = ["twap", "confirmed", "pool"] as const;
+const poolChannels = ["pool", "twap"] as const;
 const ranges = [{ label: "1h", ms: 3_600_000 }, { label: "3h", ms: 10_800_000 }, { label: "All", ms: Infinity }];
-type Channel = keyof typeof colors;
+type Channel = keyof typeof nativeColors;
+type Observation = PoolChartPoint & { native?: NativeObservation };
+type PoolHistory = { points: readonly PoolChartPoint[]; loading: boolean; failed: boolean; retry: () => void };
 type Track = { kind: Channel; points: readonly LineData<UTCTimestamp>[] };
 type ChartSeries = ISeriesApi<"Area"> | ISeriesApi<"Line">;
 type Plot = { series: ChartSeries; style: string; precision: number; shift: number; data: readonly ChartPoint[] };
@@ -23,7 +27,7 @@ const clock = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short",
 const exactTime = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric",
   hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "UTC" });
 const basis = new Intl.NumberFormat("en-US", { maximumFractionDigits: 5, signDisplay: "exceptZero" });
-const stamp = (point: NativeObservation) => Math.floor(point.confirmedAtMs / 1_000) as UTCTimestamp;
+const stamp = (point: Observation) => Math.floor(point.timeMs / 1_000) as UTCTimestamp;
 
 function axisFor(tracks: readonly Track[], relative: boolean, shift: number) {
   const prices = tracks.flatMap(track => track.points.map(point => point.value));
@@ -34,7 +38,10 @@ function axisFor(tracks: readonly Track[], relative: boolean, shift: number) {
   return { precision, minMove, format: (value: number) => format.format(value * 10 ** shift) };
 }
 
-function drawSeries(api: IChartApi, tracks: readonly Track[], relative: boolean, previous: readonly Plot[], shift: number) {
+function drawSeries(api: IChartApi, tracks: readonly Track[], relative: boolean, previous: readonly Plot[], shift: number,
+  poolOnly: boolean) {
+  const colors = poolOnly ? poolColors : nativeColors;
+  const primary = poolOnly ? "pool" : "twap";
   const { precision, minMove, format } = axisFor(tracks, relative, shift);
   if (previous[0]?.precision !== precision || previous[0]?.shift !== shift) api.applyOptions({ localization: { priceFormatter: format } });
   const times = tracks.flatMap(track => track.points.map(point => point.time));
@@ -66,27 +73,29 @@ function drawSeries(api: IChartApi, tracks: readonly Track[], relative: boolean,
   }
   for (const { kind, points } of tracks) {
     const isolated = points.length === 1;
-    const radius = isolated ? 3 : kind === "pool" && points.length > 180 ? 1.5 : 2.5;
+    const markers = !poolOnly && kind === "pool";
+    const radius = isolated ? 3 : markers && points.length > 180 ? 1.5 : 2.5;
     let data: readonly ChartPoint[] = points;
     if (plotted.length === 0) {
       const samples = new Map(points.map(point => [point.time, point]));
       data = grid.map(time => samples.get(time) ?? { time });
     }
-    plot(`${kind}/${radius}`, data, () => kind === "twap" && !isolated
+    plot(`${kind}/${radius}`, data, () => kind === primary && !isolated
       ? api.addSeries(AreaSeries, {
-        ...common, lineColor: colors.twap, lineWidth: 2, topColor: "rgba(118, 231, 190, .26)",
+        ...common, lineColor: colors[kind], lineType: poolOnly ? LineType.WithSteps : LineType.Simple,
+        lineWidth: 2, topColor: "rgba(118, 231, 190, .26)",
         bottomColor: "rgba(118, 231, 190, .008)", relativeGradient: false,
       })
       : api.addSeries(LineSeries, {
-        ...common, color: colors[kind], lineWidth: 2, lineType: LineType.WithSteps,
-        lineVisible: kind !== "pool" && !isolated, pointMarkersVisible: kind === "pool" || isolated,
+        ...common, color: colors[kind], lineWidth: 2, lineType: poolOnly ? LineType.Simple : LineType.WithSteps,
+        lineVisible: !markers && !isolated, pointMarkersVisible: markers || isolated,
         pointMarkersRadius: radius,
       }));
   }
-  const lastAverage = tracks.findLast(track => track.kind === "twap");
-  if (lastAverage && lastAverage.points.length > 1) {
-    plot("endpoint", [lastAverage.points.at(-1)!], () => api.addSeries(LineSeries, {
-      ...common, color: colors.twap, lineVisible: false, pointMarkersVisible: true,
+  const lastTrack = tracks.findLast(track => track.kind === primary);
+  if (lastTrack && lastTrack.points.length > 1) {
+    plot("endpoint", [lastTrack.points.at(-1)!], () => api.addSeries(LineSeries, {
+      ...common, color: colors[primary], lineVisible: false, pointMarkersVisible: true,
       pointMarkersRadius: 3.5, crosshairMarkerVisible: false,
     }));
   }
@@ -96,11 +105,18 @@ function drawSeries(api: IChartApi, tracks: readonly Track[], relative: boolean,
   return plotted;
 }
 
-export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, nativeIdentity, displayExponent }: {
+export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, nativeIdentity, displayExponent, poolHistory }: {
   pair: string; baseDecimals: number; quoteDecimals?: number; windowMs: number; nativeIdentity?: NativeIdentity;
-  displayExponent?: number;
+  displayExponent?: number; poolHistory?: PoolHistory;
 }) {
-  const { snapshot: history, requesting, retry } = useNativeHistory(nativeIdentity);
+  const poolOnly = Boolean(poolHistory);
+  const poolPoints = poolHistory?.points;
+  const channels: readonly Channel[] = poolOnly ? poolChannels : nativeChannels;
+  const colors = poolOnly ? poolColors : nativeColors;
+  const native = useNativeHistory(poolOnly ? undefined : nativeIdentity);
+  const history = native.snapshot;
+  const requesting = poolHistory?.loading ?? native.requesting;
+  const retry = poolHistory?.retry ?? native.retry;
   const [rangeMs, setRangeMs] = useState(Infinity);
   const [relative, setRelative] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -112,32 +128,43 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
   const chart = useRef<IChartApi | null>(null);
   const plotted = useRef<Plot[]>([]);
   const navigated = useRef(false);
-  const identity = nativeIdentity ? `${nativeIdentity.network}/${nativeIdentity.policyId}${nativeIdentity.feedName}` : "";
-  const points = history?.points;
-  const visible = useMemo(() => {
-    if (!points?.length) return [];
-    const start = points[points.length - 1].confirmedAtMs - rangeMs;
+  const identity = poolOnly ? `pool/${pair}` : nativeIdentity ? `${nativeIdentity.network}/${nativeIdentity.policyId}${nativeIdentity.feedName}` : "";
+  const nativePoints = useMemo(() => {
+    const points = history?.points ?? [];
+    const start = (points.at(-1)?.confirmedAtMs ?? 0) - rangeMs;
     return points.filter(point => point.confirmedAtMs >= start);
-  }, [points, rangeMs]);
-  const reference = relative ? visible[0]?.samplePrice : undefined;
+  }, [history?.points, rangeMs]);
+  const visible = useMemo<readonly Observation[]>(() => {
+    if (poolPoints) {
+      const start = (poolPoints.at(-1)?.timeMs ?? 0) - rangeMs;
+      return poolPoints.filter(point => point.timeMs >= start);
+    }
+    return nativePoints.map(native => ({ native, timeMs: native.confirmedAtMs, spot: native.samplePrice, twap: native.twapAtConfirmation }));
+  }, [poolPoints, nativePoints, rangeMs]);
+  const reference = relative ? visible[0]?.spot : undefined;
   const last = visible.at(-1);
-  const exponent = relative ? 0 : priceExponent(last?.twapAtConfirmation ?? last?.price, baseDecimals, quoteDecimals);
+  const exponent = relative ? 0 : priceExponent(poolOnly ? last?.spot : last?.twap ?? last?.native?.price, baseDecimals, quoteDecimals);
   const unitExponent = displayExponent ?? exponent;
   const shift = relative ? 0 : exponent - unitExponent;
-  const lines = useMemo(() => nativeLines(visible, history?.maxStalenessMs ?? 0, baseDecimals, Date.now(), quoteDecimals, reference, exponent),
-    [visible, history?.maxStalenessMs, baseDecimals, quoteDecimals, reference, exponent]);
-  const tracks = useMemo<Track[]>(() => [
-    ...lines.twaps.map(track => ({ kind: "twap" as const, points: track })),
-    ...lines.confirmed.map(track => ({ kind: "confirmed" as const, points: track })),
-    ...(lines.samples.length ? [{ kind: "pool" as const, points: lines.samples }] : []),
-  ], [lines]);
+  const tracks = useMemo<Track[]>(() => {
+    if (!visible.length) return [];
+    if (poolOnly) {
+      const lines = poolLines(visible, baseDecimals, quoteDecimals, reference, exponent);
+      return [{ kind: "pool", points: lines.samples }, ...lines.twaps.map(points => ({ kind: "twap" as const, points }))];
+    }
+    const lines = nativeLines(nativePoints, history?.maxStalenessMs ?? 0, baseDecimals, Date.now(), quoteDecimals, reference, exponent);
+    return [
+      ...lines.twaps.map(points => ({ kind: "twap" as const, points })),
+      ...lines.confirmed.map(points => ({ kind: "confirmed" as const, points })),
+      { kind: "pool", points: lines.samples },
+    ];
+  }, [visible, poolOnly, nativePoints, history?.maxStalenessMs, baseDecimals, quoteDecimals, reference, exponent]);
   const available = useMemo(() => new Set(tracks.map(track => track.kind)), [tracks]);
   const shown = useMemo(() => {
     const selected = enabled?.filter(kind => available.has(kind));
     if (selected?.length) return selected;
-    if (available.has("twap")) return ["twap"] as const;
     return channels.filter(kind => available.has(kind)).slice(0, 1);
-  }, [available, enabled]);
+  }, [available, enabled, channels]);
   const active = useMemo(() => tracks.filter(track => shown.some(kind => kind === track.kind)), [tracks, shown]);
   const observations = useMemo(() => {
     const times = new Set(active.flatMap(track => track.points.map(point => point.time)));
@@ -145,12 +172,12 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
   }, [active, visible]);
   const latest = observations.at(-1);
   const selected = hovered && observations.find(point => stamp(point) === hovered.time);
-  const values = selected && { pool: selected.samplePrice, confirmed: selected.price, twap: selected.twapAtConfirmation };
+  const values = selected && { pool: selected.spot, confirmed: selected.native?.price, twap: selected.twap };
   const twapLabel = windowMs < 60_000 ? `${Math.round(windowMs / 1_000)}s TWAP` : `${Math.round(windowMs / 60_000)}m TWAP`;
-  const names = { pool: "Pool sample", confirmed: "Confirmed", twap: twapLabel };
-  const loading = Boolean(nativeIdentity && (!history || history.status === "loading"));
-  const failed = history?.status === "unavailable" || history?.status === "stale";
-  const gaps = visible.filter((point, index) => index > 0 && (point.continuityReset || point.freshnessGapBefore)).length;
+  const names = { pool: poolOnly ? "Pool spot" : "Pool sample", confirmed: "Confirmed", twap: twapLabel };
+  const loading = poolHistory?.loading ?? Boolean(nativeIdentity && (!history || history.status === "loading"));
+  const failed = poolHistory?.failed ?? (history?.status === "unavailable" || history?.status === "stale");
+  const gaps = nativePoints.filter((point, index) => index > 0 && (point.continuityReset || point.freshnessGapBefore)).length;
   const [base, quote] = pair.split("/");
 
   function reset() {
@@ -200,7 +227,7 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
     const anchor = navigated.current ? scale.getVisibleRange()?.to : undefined;
     const range = scale.getVisibleLogicalRange();
     const before = anchor === undefined ? null : scale.timeToIndex(anchor);
-    plotted.current = drawSeries(api, active, relative, plotted.current, shift);
+    plotted.current = drawSeries(api, active, relative, plotted.current, shift, poolOnly);
     const after = anchor === undefined ? null : scale.timeToIndex(anchor, true);
     if (range && before !== null && after !== null) {
       const shift = after - before;
@@ -210,7 +237,7 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
       api.priceScale("right").setAutoScale(true);
       scale.fitContent();
     }
-  }, [active, relative, identity, shift]);
+  }, [active, relative, identity, shift, poolOnly]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -247,7 +274,7 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
     if (next) setHovered({ time: stamp(next), left: false, above: true });
   }
 
-  return <section className={`chart-panel${expanded ? " chart-expanded" : ""}`} aria-label={`${pair} native feed history`}
+  return <section className={`chart-panel${expanded ? " chart-expanded" : ""}`} aria-label={`${pair} ${poolOnly ? "pool" : "native feed"} history`}
     ref={panel} role={expanded ? "dialog" : undefined} aria-modal={expanded || undefined}>
     <div className="chart-toolbar">
       {expanded && <strong>{pair}</strong>}
@@ -289,32 +316,35 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
       {latest && (expanded || relative || displayExponent === undefined) &&
         <span className="chart-unit">{relative ? "bps" : priceUnit(base, quote, unitExponent)}</span>}
       {!latest && <div className="chart-empty" role="status">{loading ? <LoadingValue /> :
-        !nativeIdentity ? "Waiting for feed" : failed ? "History unavailable" :
-          "Waiting for confirmation"}</div>}
+        failed ? "History unavailable" : poolOnly ? "No pool history" :
+          !nativeIdentity ? "Waiting for feed" : "Waiting for confirmation"}</div>}
       <div className="chart-canvas" ref={element} tabIndex={latest ? 0 : -1} role="group"
         aria-label="Use the left and right arrow keys to inspect observations" onKeyDown={inspect}
         onBlur={() => setHovered(undefined)} onPointerMoveCapture={event => { if (event.buttons) navigated.current = true; }} />
       {selected && values && <div className="chart-tooltip" role="status"
         style={{ [hovered.left ? "left" : "right"]: 12, [hovered.above ? "top" : "bottom"]: hovered.above ? 18 : 40 }}>
-        <time dateTime={new Date(selected.confirmedAtMs).toISOString()}>{exactTime.format(selected.confirmedAtMs)} UTC</time>
+        <time dateTime={new Date(selected.timeMs).toISOString()}>{exactTime.format(selected.timeMs)} UTC</time>
         {shown.map(kind => {
           const value = values[kind];
           if (value == null) return null;
           return <div key={kind}><span style={{ color: colors[kind] }}>{names[kind]}</span>
             <b>{reference ? `${basis.format(relativeBps(value, reference))} bp` : exactPrice(value, baseDecimals, quoteDecimals, unitExponent)}</b></div>;
         })}
-        {selected.freshnessGapBefore ? <span>Feed resumed after a freshness gap</span>
-          : selected.continuityReset && <span>TWAP warm-up restarted</span>}
+        {selected.native?.freshnessGapBefore ? <span>Feed resumed after a freshness gap</span>
+          : selected.native?.continuityReset && <span>TWAP warm-up restarted</span>}
       </div>}
     </div>
     <div className="chart-meta">
-      {failed ? <><span className="chart-status" role="status">{latest ? "Archive updates delayed" : "Sync failed"}</span>
+      {failed ? <><span className="chart-status" role="status">{latest ? poolOnly ? "History updates delayed" : "Archive updates delayed" : "Sync failed"}</span>
         <button type="button" onClick={retry} disabled={requesting}
           title={history?.retryAtMs ? `Automatic retry after ${clock.format(Number(history.retryAtMs))} UTC` : undefined}>
           {requesting ? "Checking…" : "Retry"}</button></>
-        : latest && <>
-          <span title={`Pool sampled ${exactTime.format(latest.observedAtMs)} UTC`}>
-            {loading ? "Syncing" : "Archived"} {clock.format(latest.confirmedAtMs)} UTC
+        : poolOnly && last ? <>
+          <span title={`${exactTime.format(last.timeMs)} UTC`}>Last pool update {clock.format(last.timeMs)} UTC</span>
+          <span>{relative && "Change from first pool sample · "}{visible.length} {visible.length === 1 ? "pool state" : "pool states"}</span>
+        </> : latest?.native && <>
+          <span title={`Pool sampled ${exactTime.format(latest.native.observedAtMs)} UTC`}>
+            {loading ? "Syncing" : "Archived"} {clock.format(latest.timeMs)} UTC
           </span>
           <span title="Archived after 12 blocks. TWAP values are evaluated at confirmation.">
             {relative && "Change from first pool sample · "}

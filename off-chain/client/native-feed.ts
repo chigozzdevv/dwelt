@@ -58,8 +58,9 @@ function savedSnapshot() {
   } catch { return; }
 }
 
-function useRead<T>(load: (signal: AbortSignal) => Promise<T>, interval: number, equal?: (a: T, b: T) => boolean) {
+export function useRead<T>(load: (signal: AbortSignal) => Promise<T>, interval: number | ((value: T) => number), equal?: (a: T, b: T) => boolean) {
   const [state, setState] = useState<{ value?: T; failed?: boolean }>({});
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     let timer: number;
@@ -71,14 +72,14 @@ function useRead<T>(load: (signal: AbortSignal) => Promise<T>, interval: number,
       if (pending || controller.signal.aborted) return;
       pending = true;
       window.clearTimeout(timer);
-      let delay = interval;
+      let delay = 5_000;
       try {
         const value = await load(AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]));
+        delay = typeof interval === "number" ? interval : interval(value);
         if (!controller.signal.aborted) setState(previous => ({
           value: previous.value !== undefined && equal?.(previous.value, value) ? previous.value : value,
         }));
       } catch {
-        delay = 5_000;
         if (!controller.signal.aborted) setState(previous => ({ ...previous, failed: true }));
       }
       pending = false;
@@ -91,8 +92,8 @@ function useRead<T>(load: (signal: AbortSignal) => Promise<T>, interval: number,
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [load, interval, equal]);
-  return state;
+  }, [load, interval, equal, attempt]);
+  return { ...state, retry: () => setAttempt(n => n + 1) };
 }
 
 const sameConfig = (a: DemoConfig, b: DemoConfig) => JSON.stringify(a) === JSON.stringify(b);
@@ -157,10 +158,11 @@ export function collateralReading(config: DemoConfig | undefined, snapshot: Feed
   return { reading, price, status, statusLabel: labels[status], feedError: error };
 }
 
-export function useNativeFeed() {
-  const config = useRead(loadConfig, 30_000, sameConfig);
-  const snapshot = useRead(loadSnapshot, 15_000);
-  const [saved] = useState(savedSnapshot);
+export function useFeedConfig() {
+  return useRead(loadConfig, 30_000, sameConfig);
+}
+
+export function useClock() {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const update = () => setNow(Date.now());
@@ -168,6 +170,14 @@ export function useNativeFeed() {
     document.addEventListener("visibilitychange", update);
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", update); };
   }, []);
+  return now;
+}
+
+export function useNativeFeed() {
+  const config = useFeedConfig();
+  const snapshot = useRead(loadSnapshot, 15_000);
+  const [saved] = useState(savedSnapshot);
+  const now = useClock();
   return { config: config.value, configError: config.failed ? "Could not refresh the market configuration." : undefined, now,
     ...collateralReading(config.value, snapshot.value, Boolean(snapshot.failed || config.failed), now, saved) };
 }

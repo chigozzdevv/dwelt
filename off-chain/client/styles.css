@@ -273,6 +273,14 @@ button.price-unit:hover { color: var(--text); }
 
 .feed-workspace { padding-block: clamp(24px, 4vh, 42px) 42px; }
 .market-identity { gap: 14px; margin-bottom: 20px; }
+.feed-picker { position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; border-radius: 6px; }
+.feed-picker svg { color: var(--muted); transition: color .16s; }
+.feed-picker:is(:hover, :focus-within) svg { color: var(--mint); }
+.feed-picker:has(select:focus-visible) { outline: 2px solid var(--mint); outline-offset: 4px; }
+.feed-picker select {
+  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;
+  font-size: 16px; font-weight: 500; background: var(--panel); color: var(--text);
+}
 .observation-age, .feed-units, .feed-identity dt { color: var(--muted); }
 .observation-age { margin-left: -4px; font-size: 13px; }
 .feed-units { margin-left: auto; display: flex; align-items: center; gap: 18px; }
@@ -293,6 +301,7 @@ button.price-unit:hover { color: var(--text); }
 .feed-prices .metric:first-child strong { color: var(--mint); font-size: clamp(24px, 2.3vw, 32px); letter-spacing: -.04em; }
 .feed-prices[data-exact="true"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .feed-prices[data-exact="true"] .metric strong { font-size: clamp(12px, 1.18vw, 16px); }
+.feed-prices .pool-note { font-size: clamp(12px, 1.12vw, 15px); font-weight: 500; letter-spacing: 0; color: var(--muted); }
 .history-card .feed-chart { min-height: clamp(426px, 52vh, 555px); }
 .feed-aside { display: grid; gap: 16px; min-width: 0; }
 .feed-aside .panel { display: flex; flex-direction: column; justify-content: center; padding: 20px 22px; }

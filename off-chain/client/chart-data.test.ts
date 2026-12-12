@@ -1,7 +1,10 @@
 import type { UTCTimestamp } from "lightweight-charts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { nativeGrid, nativeLines, nativeSnapshot, relativeBps, seriesUpdate } from "./chart-data";
+import { nativeGrid, nativeLines, nativeSnapshot, poolLines, relativeBps, seriesUpdate } from "./chart-data";
 import { exactPrice, markText, priceExponent, priceUnit, roundedUnits } from "./market";
+import { PriceChart } from "./price-chart";
 
 const nativeIdentity = { network: "preprod" as const, policyId: "a".repeat(56), feedName: "b".repeat(56) };
 const nativePoint = (confirmedAtMs: number, price: number, twap: number | null) => ({
@@ -81,6 +84,46 @@ it("uses one archived sample as the relative baseline for every series in the ch
 
 it("adds axis whitespace only in empty intervals without rounding recorded sample timestamps", () => {
   expect(nativeGrid([120, 173, 243] as UTCTimestamp[])).toEqual([120, 173, 180, 210, 243]);
+});
+
+it("charts linked reserves at their actual pool times and breaks the average where it is unavailable", () => {
+  const lines = poolLines([
+    { timeMs: 120_000, spot: 100_000_000_000n, twap: null },
+    { timeMs: 197_000, spot: 101_000_000_000n, twap: 100_000_000_000n },
+    { timeMs: 2_700_000, spot: 102_000_000_000n, twap: null },
+    { timeMs: 2_752_000, spot: 105_000_000_000n, twap: 103_000_000_000n },
+  ], 6);
+  expect(lines.samples).toEqual([
+    { time: 120, value: 0.1 }, { time: 197, value: 0.101 },
+    { time: 2700, value: 0.102 }, { time: 2752, value: 0.105 },
+  ]);
+  expect(lines.twaps).toEqual([[{ time: 197, value: 0.1 }], [{ time: 2752, value: 0.103 }]]);
+});
+
+it("uses the same units and relative baseline for pool spot and rolling average", () => {
+  const points = [{ timeMs: 120_000, spot: 100_000_000_000n, twap: 98_000_000_000n }];
+  const absolute = poolLines(points, 0, 6, undefined, -7);
+  expect(absolute.samples[0].value).toBeCloseTo(1);
+  expect(absolute.twaps[0][0].value).toBeCloseTo(0.98);
+  expect(poolLines(points, 0, 6, points[0].spot)).toEqual({
+    samples: [{ time: 120, value: 0 }], twaps: [[{ time: 120, value: -200 }]],
+  });
+  expect(poolLines([], 0)).toEqual({ samples: [], twaps: [] });
+});
+
+it("keeps the pool chart distinct from native oracle confirmations, including during failed refreshes", () => {
+  const render = (failed: boolean) => renderToStaticMarkup(createElement(PriceChart, {
+    pair: "MIN/ADA", baseDecimals: 6, windowMs: 1_800_000,
+    poolHistory: { points: [{ timeMs: 120_000, spot: 100_000_000_000n, twap: null }], loading: false, failed, retry() {} },
+  }));
+  const chart = render(false);
+  expect(chart).toContain("Pool spot");
+  expect(chart).toContain("30m TWAP");
+  expect(chart).toContain("Last pool update");
+  expect(chart).not.toMatch(/Confirmed|Archived|warm-up|native feed/i);
+  const delayed = render(true);
+  expect(delayed).toContain("History updates delayed");
+  expect(delayed).toContain("Retry");
 });
 
 it("only appends a new chart sample if the existing prices and time grid still match", () => {
