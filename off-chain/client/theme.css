@@ -27,7 +27,7 @@
   --sans: "Geist", "Helvetica Neue", Arial, sans-serif;
   --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --gutter: clamp(24px, 6.25vw, 108px);
-  --header-height: 76px;
+  --header-height: 64px;
   --width: min(1200px, 100% - 2 * var(--gutter));
   color: var(--text);
   background: var(--page);
@@ -51,9 +51,9 @@ a, button { -webkit-tap-highlight-color: transparent; transition: color .17s, ba
 .boot .brand { color: var(--text); }
 .boot a { color: var(--mint); padding: 12px; }
 .wrap { position: relative; width: var(--width); margin-inline: auto; }
-.brand { display: inline-flex; align-items: center; gap: 10px; font-size: 25px; line-height: 1; letter-spacing: -.055em; }
+.brand { display: inline-flex; align-items: center; gap: .4em; font-size: 22px; line-height: 1; letter-spacing: -.055em; }
 .brand strong { font-weight: 630; }
-.brand-mark { display: inline-block; width: 21px; height: 19px; margin-inline: 3px; border-inline: 6px solid var(--mint); transform: skewX(-21deg); }
+.brand-mark { display: inline-block; width: .86em; height: .78em; margin-inline: 3px; border-inline: .24em solid var(--mint); transform: skewX(-21deg); }
 .btn, .primary-button, .secondary-button, .wallet-button {
   display: inline-flex; justify-content: center; align-items: center; gap: 9px; min-height: 44px;
   padding: 0 19px; border: 1px solid transparent; border-radius: 8px; font-size: 14px;
@@ -73,9 +73,9 @@ html { scroll-padding-top: calc(var(--header-height) + 1px); }
 .mast nav, .repo-link, .mast nav a, .quick-links a { display: flex; align-items: center; }
 .mast nav { flex: 1; height: 100%; gap: clamp(22px, 2.6vw, 44px); }
 .mast nav a, .quick-links a { height: 100%; color: #adbbba; font-size: 14px; font-weight: 490; letter-spacing: -.014em; }
-.mast nav a:hover, .mast .repo-link:hover, .quick-links a:hover { color: var(--mint); }
-.mast a[aria-current] { position: relative; color: var(--text); }
-.mast a[aria-current]::after { content: ""; position: absolute; inset: auto 0 -1px; height: 2px; background: var(--mint); }
+.mast nav a:where(:hover), .quick-links a:where(:hover) { color: var(--text); }
+.mast a[aria-current], .mast nav .repo-link:hover { color: var(--mint); }
+.mast a[aria-current] { font-weight: 550; }
 .repo-link { gap: 8px; }
 .mast nav .repo-link { margin-left: auto; color: var(--text); }
 .repo-link svg:last-child { color: var(--muted); }
@@ -94,7 +94,8 @@ html { scroll-padding-top: calc(var(--header-height) + 1px); }
   :root { --gutter: 32px; }
 }
 @media (max-width: 800px) {
-  :root { --header-height: 64px; }
+  :root { --header-height: 56px; }
+  .brand { font-size: 20px; }
   .mast { gap: 10px; }
   .header-action { order: 1; margin-left: auto; }
   .has-action .quick-links { order: 2; margin-left: 6px; }
@@ -103,10 +104,9 @@ html { scroll-padding-top: calc(var(--header-height) + 1px); }
   .quick-links button { width: 44px; height: 44px; border: 0; color: var(--text); background: none; display: grid; place-items: center; margin-inline: -7px -10px; }
   .mast nav { display: none; max-height: calc(100dvh - var(--header-height)); overflow-y: auto; position: absolute; inset: 100% calc(-1 * var(--gutter)) auto; background: #101718; padding: 10px var(--gutter) 16px; height: auto; z-index: 1; border-block: 1px solid var(--line); }
   .mast .is-open { display: grid; gap: 0; }
-  .mast nav a { min-height: 48px; font-size: 16px; }
+  .mast nav a { min-height: 46px; font-size: 15px; }
   .mast nav .repo-link { margin: 0; }
-  .mast:not(.has-action) nav a:is([href="/feeds"], [href="/demo"]), .mast nav a[aria-current]::after { display: none; }
-  .mast nav a[aria-current] { color: var(--mint); }
+  .mast:not(.has-action) nav a:is([href="/feeds"], [href="/demo"]) { display: none; }
   .menu-dismiss { display: block; position: absolute; inset: 100% 0 auto; height: 100dvh; background: #03070790; }
 }
 @media (max-width: 640px) {
@@ -114,8 +114,6 @@ html { scroll-padding-top: calc(var(--header-height) + 1px); }
 }
 @media (max-width: 370px) {
   :root { --gutter: 16px; }
-  .brand { font-size: 20px; gap: 7px; }
-  .brand-mark { width: 17px; height: 15px; border-width: 5px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
