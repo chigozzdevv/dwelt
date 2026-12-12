@@ -3,9 +3,9 @@ import {
   type AutoscaleInfo, type IChartApi, type ISeriesApi, type LineData, type UTCTimestamp,
 } from "lightweight-charts";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { displayPrice } from "../src/price-scale.js";
+import { exactPrice, priceExponent, priceUnit } from "./market";
 import {
-  archivePrice, nativeGrid, nativeLines, priceExponent, relativeBps, useNativeHistory,
+  nativeGrid, nativeLines, relativeBps, useNativeHistory,
   type NativeIdentity, type NativeObservation,
 } from "./chart-data";
 import "./price-chart.css";
@@ -103,7 +103,8 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
     return points.filter(point => point.confirmedAtMs >= start);
   }, [points, rangeMs]);
   const reference = relative ? visible[0]?.samplePrice : undefined;
-  const exponent = relative || !visible.length ? 0 : priceExponent(displayPrice(visible[0].samplePrice, baseDecimals, quoteDecimals));
+  const last = visible.at(-1);
+  const exponent = relative ? 0 : priceExponent(last?.twapAtConfirmation ?? last?.price, baseDecimals, quoteDecimals);
   const lines = useMemo(() => nativeLines(visible, history?.maxStalenessMs ?? 0, baseDecimals, Date.now(), quoteDecimals, reference, exponent),
     [visible, history?.maxStalenessMs, baseDecimals, quoteDecimals, reference, exponent]);
   const tracks = useMemo<Track[]>(() => [
@@ -131,7 +132,7 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
   const loading = Boolean(nativeIdentity && (!history || history.status === "loading"));
   const failed = history?.status === "unavailable" || history?.status === "stale";
   const gaps = visible.filter((point, index) => index > 0 && (point.continuityReset || point.freshnessGapBefore)).length;
-  const quote = pair.split("/").at(-1);
+  const [base, quote] = pair.split("/");
 
   function reset() {
     navigated.current = false;
@@ -260,8 +261,7 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
       </div>
     </div>
     <div className="chart-plot">
-      {latest && <span className="chart-unit">{relative ? "bps" : <>
-        {exponent !== 0 && <>×10<sup>{exponent}</sup> </>}{quote}</>}</span>}
+      {latest && <span className="chart-unit">{relative ? "bps" : priceUnit(base, quote, exponent)}</span>}
       {!latest && <div className="chart-empty" role="status">{loading ? "Loading confirmed Dwelt observations…" :
         !nativeIdentity ? "Waiting for the feed identity" : failed ? "Confirmed history is temporarily unavailable" :
           "Waiting for the first observation to confirm"}</div>}
@@ -275,7 +275,7 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
           const value = values[kind];
           if (value == null) return null;
           return <div key={kind}><span style={{ color: colors[kind] }}>{names[kind]}</span>
-            <b>{reference ? `${basis.format(relativeBps(value, reference))} bp` : archivePrice(value, baseDecimals, quoteDecimals)}</b></div>;
+            <b>{reference ? `${basis.format(relativeBps(value, reference))} bp` : exactPrice(value, baseDecimals, quoteDecimals, exponent)}</b></div>;
         })}
         {selected.freshnessGapBefore ? <span>Feed resumed after a freshness gap</span>
           : selected.continuityReset && <span>TWAP warm-up restarted</span>}

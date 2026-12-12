@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { LENDING_RISK, quoteWithdrawal } from "../src/lending.js";
-import { explorer, markText, relativeTime, shorten, units, type DemoNetwork } from "./market";
+import { explorer, relativeTime, shorten, units, type DemoNetwork } from "./market";
 import { enableWallet, sameWalletAccount, wallets, type Session } from "./wallet";
 import { adaText, message, ratio, useLending, type LendingView, type Submit, type TicketProps } from "./lending-market";
 import { BorrowTicket, SupplyTicket } from "./lending-ticket";
 import { LoanList } from "./loan-list";
 import { PriceChart } from "./price-chart";
-import { Metric } from "./metric";
+import { Metric, usePriceDisplay } from "./metric";
 import { Header } from "./header";
 import "./styles.css";
 
@@ -75,10 +75,14 @@ function WalletMenu({ session, shown, show, onConnect, onDisconnect, connecting 
 function FeedDetails({ view }: { view: LendingView }) {
   const { reading, status } = view;
   const amount = reading?.twap ?? reading?.price;
+  const price = usePriceDisplay(amount, view.feed);
   const basis = status === "live" ? "TWAP" : reading?.twap != null ? "Last verified TWAP" : "Last confirmed price";
   return <section className="panel feed-summary">
     <div className="section-heading"><h2>Collateral oracle</h2><span className={status === "live" ? "feed-state live-state" : "feed-state"}>{view.statusLabel}</span></div>
-    <div className="feed-quote" aria-busy={status === "loading"}><strong>{markText(amount, view.decimals, view.feed?.quoteDecimals)}</strong><span>ADA / {view.token}{reading && ` · ${basis}`}</span></div>
+    <div className="feed-quote" data-exact={price.exact} aria-busy={status === "loading"}>
+      <strong>{price.format(amount)}</strong>
+      <span>{price.unit}{reading && ` · ${basis}`}</span>
+    </div>
     <div className="detail-rows"><Metric label="Price window">{view.feed ? `${view.feed.windowMs / 60_000} min TWAP` : "—"}</Metric>
       <Metric label="Last observation">{view.reading ? relativeTime(view.reading.lastObservationMs, view.now) : "—"}</Metric></div>
     {view.feedError && <p className="field-note" role="status">{view.feedError}</p>}

@@ -18,7 +18,7 @@ Native Preprod registration confirmed in [transaction `0eb58bc3…`](https://pre
 
 The [first native observation](https://preprod.cardanoscan.io/transaction/8b1eb91b16d0e26ffcf68e92afbfe1f029488889d2e3ee014b7bb6a389a0f416) paid 0.452237 test ADA in transaction fees for 5,501 bytes with the script attached directly. Fees depend on the datum, execution and witness size.
 
-The Preprod source is a Minswap V2 **tMIN/ADA testnet pool**. Its reserve ratio prices test tokens in test ADA. The token has no published decimal metadata. The configuration displays one raw token unit using `baseDecimals: 0`. Production token prices require a deployment against a verified mainnet pool. The default consumer demo at `/demo` selects a native feed for its configured network. `/feeds` shows its state, depth, cost estimates and confirmed feed history without connecting a wallet.
+The Preprod source is a Minswap V2 **tMIN/ADA testnet pool**. Its reserve ratio prices test tokens in test ADA. The token has no published decimal metadata, so the configuration uses raw token units with `baseDecimals: 0`. The interface groups tiny prices for readability. Select the unit label (for example, **ADA per 100M tMIN**) to see the exact price per token. Collateral inputs always use individual tokens. Production token prices require a deployment against a verified mainnet pool. The default consumer demo at `/demo` selects a native feed for its configured network. `/feeds` shows its state, depth, cost estimates and confirmed feed history without connecting a wallet.
 
 ### Register and operate a feed
 

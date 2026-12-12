@@ -92,7 +92,6 @@
 .chart-canvas:focus-visible { outline: 1px solid var(--mint); outline-offset: 2px; }
 .chart-unit, .chart-empty, .chart-tooltip { position: absolute; z-index: 1; pointer-events: none; color: var(--muted); }
 .chart-unit { top: -18px; right: 5px; font-size: 12px; }
-.chart-unit sup { font-size: .75em; line-height: 0; }
 .chart-empty { inset: 0; display: grid; place-items: center; font-size: 13px; text-align: center; }
 .chart-tooltip {
   width: max-content;

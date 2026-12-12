@@ -2,7 +2,6 @@ import type { UTCTimestamp } from "lightweight-charts";
 import { useEffect, useState } from "react";
 import { displayPrice, PRICE_SCALE } from "../src/price-scale.js";
 import type { NativeChartSnapshot } from "../src/native-chart.js";
-import { units } from "./market";
 
 const maxBuckets = 1440;
 const archiveScale = PRICE_SCALE.toString();
@@ -118,16 +117,6 @@ export function useNativeHistory(identity?: NativeIdentity) {
 }
 
 type NativeLinePoint = { time: UTCTimestamp; value: number };
-
-export function archivePrice(raw: bigint, baseDecimals: number, quoteDecimals: number): string {
-  const decimals = archiveScale.length - 1 + quoteDecimals - baseDecimals;
-  return decimals < 0 ? units(raw * 10n ** BigInt(-decimals), 0) : units(raw, decimals, decimals);
-}
-
-export function priceExponent(price: number) {
-  if (price <= 0 || !Number.isFinite(price) || (price >= 0.001 && price < 1_000_000)) return 0;
-  return Math.floor(Math.log10(price));
-}
 
 export function relativeBps(price: bigint, baseline: bigint): number {
   return Number(price - baseline) * 10_000 / Number(baseline);

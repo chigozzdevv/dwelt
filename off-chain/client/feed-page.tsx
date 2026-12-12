@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useNativeFeed } from "./native-feed";
-import { explorer, markText, relativeTime, units } from "./market";
-import { Metric } from "./metric";
+import { explorer, relativeTime, roundedUnits, units } from "./market";
+import { Metric, usePriceDisplay } from "./metric";
 import { PriceChart } from "./price-chart";
 import { Header } from "./header";
 import "./styles.css";
@@ -49,9 +49,19 @@ function Feeds() {
     : null;
   const quote = deployment?.quoteSymbol ?? "ADA";
   const quoteDecimals = deployment?.quoteDecimals ?? 6;
+  const price = usePriceDisplay(reading?.twap ?? reading?.price, deployment);
   const pair = deployment ? `${deployment.baseSymbol}/${quote}` : "Dwelt feeds";
   const transaction = reading?.feedOutRef.split("#")[0];
   const link = transaction ? explorer(config?.network, transaction) : null;
+  const windowMs = reading?.effectiveWindowMs;
+  const duration = !windowMs ? (status === "warming" ? "Warming up" : "—")
+    : windowMs < 60_000n ? `${Number(windowMs) / 1000}s`
+    : `${(Number(windowMs) / 60_000).toLocaleString("en-US", { maximumFractionDigits: 1 })} min`;
+
+  function quoteMetric(label: string, value?: bigint) {
+    const title = value == null ? undefined : `${units(value, quoteDecimals, quoteDecimals)} ${quote}`;
+    return <Metric label={label} title={title}>{value == null ? "—" : `${roundedUnits(value, quoteDecimals)} ${quote}`}</Metric>;
+  }
 
   return <>
     <Header />
@@ -63,12 +73,13 @@ function Feeds() {
           <span role="status" className={status === "live" ? "feed-state live-state" : "feed-state"}>
             <span className="visually-hidden">Status </span>{status === "warming" ? warming ?? statusLabel : statusLabel}
           </span>
+          {deployment && price.unit}
           <span className="network-label">{config?.network === "devnet" ? "Local devnet" : config?.network}</span>
         </div>
-        <div className="metrics" aria-busy={status === "loading"}>
-          <Metric label={reading?.twap && status !== "live" ? "Last verified TWAP" : "TWAP"}>{markText(reading?.twap, deployment?.baseDecimals ?? 6, quoteDecimals)}</Metric>
-          <Metric label="Confirmed price">{markText(reading?.price, deployment?.baseDecimals ?? 6, quoteDecimals)}</Metric>
-          <Metric label={reading?.spot == null && reading?.pendingPrice != null ? "Last sampled pool price" : "Pool spot"}>{markText(reading?.spot ?? reading?.pendingPrice, deployment?.baseDecimals ?? 6, quoteDecimals)}</Metric>
+        <div className="metrics" data-exact={price.exact} aria-busy={status === "loading"}>
+          <Metric label={reading?.twap && status !== "live" ? "Last verified TWAP" : "TWAP"}>{price.format(reading?.twap)}</Metric>
+          <Metric label="Confirmed price">{price.format(reading?.price)}</Metric>
+          <Metric label={reading?.spot == null && reading?.pendingPrice != null ? "Last sampled pool price" : "Pool spot"}>{price.format(reading?.spot ?? reading?.pendingPrice)}</Metric>
           <Metric label="Last observation">{reading ? relativeTime(reading.lastObservationMs, now) : "—"}</Metric>
         </div>
       </div>
@@ -79,10 +90,10 @@ function Feeds() {
           baseDecimals={deployment?.baseDecimals ?? 6} quoteDecimals={quoteDecimals} windowMs={deployment?.windowMs ?? 1_800_000} /></div>
       </section>
       <section className="metrics feed-metrics" aria-label="Feed verification">
-        <Metric label="Quote reserve depth">{reading ? `${units(reading.depth, quoteDecimals)} ${quote}` : "—"}</Metric>
-        <Metric label="Cost to move 5%">{reading?.costToMove ? `${units(reading.costToMove.fivePercent, quoteDecimals)} ${quote}` : "—"}</Metric>
-        <Metric label="Cost to move 10%">{reading?.costToMove ? `${units(reading.costToMove.tenPercent, quoteDecimals)} ${quote}` : "—"}</Metric>
-        <Metric label="Effective window">{reading?.effectiveWindowMs ? reading.effectiveWindowMs < 60_000n ? `${Number(reading.effectiveWindowMs) / 1000}s` : `${(Number(reading.effectiveWindowMs) / 60_000).toFixed(1)} min` : status === "warming" ? "Warming up" : "—"}</Metric>
+        {quoteMetric("Quote reserve depth", reading?.depth)}
+        {quoteMetric("Cost to move 5%", reading?.costToMove?.fivePercent)}
+        {quoteMetric("Cost to move 10%", reading?.costToMove?.tenPercent)}
+        <Metric label="Effective window">{duration}</Metric>
         <Metric label="Confirmations">{reading?.observations.toString() ?? "—"}</Metric>
       </section>
       <p className="feed-note">Cost estimates assume a constant-product pool and arbitrage restoring the price after a push. Fees are additional.</p>

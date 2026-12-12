@@ -1,7 +1,7 @@
 import type { UTCTimestamp } from "lightweight-charts";
 import { expect, it } from "vitest";
-import { archivePrice, nativeGrid, nativeLines, nativeSnapshot, priceExponent, relativeBps } from "./chart-data";
-import { markText } from "./market";
+import { nativeGrid, nativeLines, nativeSnapshot, relativeBps } from "./chart-data";
+import { exactPrice, markText, priceExponent, priceUnit, roundedUnits } from "./market";
 
 const nativeIdentity = { network: "preprod" as const, policyId: "a".repeat(56), feedName: "b".repeat(56) };
 const nativePoint = (confirmedAtMs: number, price: number, twap: number | null) => ({
@@ -31,19 +31,41 @@ it("pins native history to the full feed identity and validates its units and ob
   expect(() => nativeSnapshot(nativePayload([{ ...payload.points[0], effectiveWindowMs: "1800000" }]), nativeIdentity)).toThrow(/observation/);
 });
 
-it("keeps the full archived quote in the legend while scaling tiny ADA amounts on the axis", () => {
+it("keeps the full archived quote while scaling tiny prices in the chart and summary", () => {
   const price = 11_769_812_962n;
   const row = { ...nativePoint(120_000, 100, 100), price: String(price), samplePrice: String(price), twapAtConfirmation: String(price) };
   const snapshot = nativeSnapshot(nativePayload([row]), nativeIdentity);
-  const exponent = priceExponent(0.000000011769812962);
+  const exponent = priceExponent(price, 0, 6);
   expect(exponent).toBe(-8);
+  expect(priceUnit("tMIN", "ADA", exponent)).toBe("ADA per 100M tMIN");
+  expect(priceUnit("tMIN", "ADA")).toBe("ADA per tMIN");
+  expect(markText(price, 0, 6, exponent)).toBe("1.176981");
+  expect(markText(11_769_848_025n, 0, 6, exponent)).toBe("1.176985");
+  expect(markText(null, 0, 6, exponent)).toBe("—");
   const lines = nativeLines(snapshot.points, snapshot.maxStalenessMs, 0, 500_000, 6, undefined, exponent);
   expect(lines.samples[0].value).toBeCloseTo(1.1769812962, 10);
   expect(lines.twaps[0][0].value).toBe(lines.samples[0].value);
-  expect(archivePrice(price, 0, 6)).toBe("0.000000011769812962");
-  expect(archivePrice(1n, 0, 18)).toBe("0.000000000000000000000000000001");
-  expect(archivePrice(3n, 14, 0)).toBe("300");
-  expect(priceExponent(0.275)).toBe(0);
+  expect(exactPrice(price, 0, 6, exponent)).toBe("1.1769812962");
+  expect(exactPrice(price, 0, 6)).toBe("0.000000011769812962");
+  expect(exactPrice(1n, 0, 18)).toBe("0.000000000000000000000000000001");
+  expect(exactPrice(3n, 14, 0)).toBe("300");
+  expect(priceExponent(275_000_000_000n, 6)).toBe(0);
+});
+
+it("chooses display units without rounding across a power of ten", () => {
+  expect(priceExponent(10n ** 27n - 1n, 0, 18)).toBe(-4);
+  expect(priceExponent(10n ** 27n, 0, 18)).toBe(0);
+  expect(priceExponent(10n ** 18n, 6)).toBe(6);
+  expect(priceUnit("BTC", "ADA", 6)).toBe("1M ADA per BTC");
+});
+
+it("rounds the displayed reserves and estimates without hiding small amounts", () => {
+  expect(roundedUnits(403_742_012_433n, 6)).toBe("403,742.01");
+  expect(roundedUnits(908_419_527n, 6)).toBe("908.42");
+  expect(roundedUnits(-1_005_000n, 6)).toBe("−1.01");
+  expect(roundedUnits(1n, 6)).toBe("0.000001");
+  expect(roundedUnits(0n, 6)).toBe("0");
+  expect(roundedUnits(99_999n, 0)).toBe("99,999");
 });
 
 it("uses one archived sample as the relative baseline for every series in the chosen range", () => {
