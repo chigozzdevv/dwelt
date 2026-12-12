@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { HoldSim } from "./hold-sim";
 import { Brand, GitHub, Header } from "./header";
+import { prefetchPrice } from "./native-feed";
 import "./landing.css";
 
 const icons = {
@@ -224,6 +225,7 @@ function Landing() {
   useEffect(() => {
     document.title = "Dwelt: Trust-minimized TWAP Oracle for Cardano DeFi";
     document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
+    prefetchPrice();
   }, []);
 
   return <div className="landing">

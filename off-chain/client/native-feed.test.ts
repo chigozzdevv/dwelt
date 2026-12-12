@@ -1,4 +1,5 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { feedPrice } from "./feed-requests";
 import { collateralReading, type DemoConfig, type FeedSnapshot } from "./native-feed";
 
 const seed = { txHash: "a".repeat(64), outputIndex: 0 };
@@ -22,6 +23,30 @@ const snapshot: FeedSnapshot = {
       asOfMs: observed, effectiveWindowMs: 1_800_000n } },
 };
 const now = Number(observed) + 1;
+
+it("consumes an early public read once and fetches a new reading for the next poll", async () => {
+  const request = vi.fn().mockResolvedValueOnce(new Response("first")).mockResolvedValueOnce(new Response("next"));
+  vi.stubGlobal("fetch", request);
+  try {
+    const { signal } = new AbortController();
+    feedPrice.preload();
+    feedPrice.preload();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(await (await feedPrice.read(signal)).text()).toBe("first");
+    expect(await (await feedPrice.read(signal)).text()).toBe("next");
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("uses saved prices for display only while checking the pinned feed", () => {
+  const read = (saved: FeedSnapshot, time = now) => collateralReading(config, undefined, false, time, saved);
+  expect(read(snapshot)).toMatchObject({ status: "checking", reading: snapshot.reading, price: null });
+  expect(read({ ...snapshot, network: "preview" })).toMatchObject({ status: "loading", reading: undefined, price: null });
+  expect(read({ ...snapshot, identity: { ...snapshot.identity, address: "other" } })).toMatchObject({ reading: undefined, price: null });
+  expect(read(snapshot, now + deployment.maxStalenessMs)).toMatchObject({ status: "stale", price: null });
+  expect(collateralReading(config, undefined, true, now, snapshot)).toMatchObject({ status: "offline", price: null });
+  expect(collateralReading(config, snapshot, false, now, { ...snapshot, network: "preview" })).toMatchObject({ status: "live", price: 12n });
+});
 
 it("shows the pinned feed while the transaction provider is offline", () => {
   expect(collateralReading(config, undefined, false, now)).toMatchObject({ status: "loading", price: null });
