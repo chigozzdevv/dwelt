@@ -7,6 +7,7 @@ Dwelt is a Cardano oracle. The primary feeds read Minswap V2 reserves on the sam
 | Area | Entry points |
 | --- | --- |
 | Native feed | [Validator](on-chain/validators/feed.ak), [pool checks](on-chain/lib/source.ak), [datum types](on-chain/lib/schema.ak), [price history](on-chain/lib/history.ak), [reader](on-chain/lib/reader.ak) |
+| Developer integrations | [Aiken reader](lib/dwelt.ak), [SDK](off-chain/src/sdk/index.ts), [feed registry](off-chain/src/sdk/feeds.ts), [API](off-chain/src/feed-api.ts), [server](off-chain/src/api.ts) |
 | Feed transactions | [Oracle](off-chain/src/oracle.ts), [Settings](off-chain/src/settings.ts), [native CLI](off-chain/src/native-cli.ts), [keeper](off-chain/src/native-keeper.ts) |
 | Lending | [Validator](on-chain/validators/lending.ak), [transaction builder](off-chain/src/lending.ts), [quotes](off-chain/src/lending-quotes.ts), [commands](off-chain/src/lending-cli.ts) |
 | History and availability | [Archive](off-chain/src/native-history.ts), [chart](off-chain/src/native-chart.ts), [failover](off-chain/src/feed-failover.ts), [workers](off-chain/scripts) |
@@ -17,6 +18,8 @@ Dwelt is a Cardano oracle. The primary feeds read Minswap V2 reserves on the sam
 
 - Aiken produces the CIP-57 blueprint at `blueprint/plutus.json`. Generate it with `just build-on-chain`. Use the blueprint for script bytes, names and parameter shapes. Never edit the blueprint or bundled TypeScript by hand.
 - Keep each component standalone. Consumers must handle a missing blueprint gracefully. Exchange artifacts through the blueprint and standard environment keys. Avoid direct source imports between components.
+- The root Aiken package is the consumer library. Build the validator blueprint from `on-chain/`. Keep the public reader compatible with the protocol datum, asset identities and time bounds. Exercise both archived Preprod datums when changing either reader.
+- Keep the browser SDK independent of MeshJS, server credentials and signing. The API checks its registry against the parameterized feed scripts and deployment manifests at startup. Verify current reads, subscriptions, expiry, recovery and history when changing the wire format.
 - Each component exposes `build`, `test` and `clean`. Keep aggregate targets finite and any `dev` command local to its component. The root `frontend` target delegates to the web app.
 - The devnet owns connection values in the root `.env`. Never hard-code local endpoints or edit them by hand. An active `INDEXER_URL` takes precedence. Blank values let consumers use their configured public provider.
 - Keep `input-output-hk/contracts-library-aiken` and `@contracts-library/meshjs` pinned and upgrade them together. The latter provides the precompiled Settings validator. Both are pre-release and unaudited.
@@ -39,6 +42,9 @@ Run from the repository root.
 | --- | --- |
 | Build contracts, SDK and web client | `just build` |
 | Run Aiken tests | `just test-on-chain` |
+| Test the standalone reader | `just test-reader` |
+| Package the TypeScript SDK | `just -f off-chain/Justfile sdk` |
+| Start the read-only Preprod API | `just -f off-chain/Justfile api` |
 | Run TypeScript tests | `just test-off-chain` |
 | Run the local ledger suite | `CARDANO_INIT_REQUIRE_DEVNET=1 just test-integration` |
 | Run all tests with a required devnet | `CARDANO_INIT_REQUIRE_DEVNET=1 just test` |

@@ -64,17 +64,25 @@ For example, with a confirmed price of 100 and a pending sample of 100, one samp
 
 ### Contract integration
 
-Pass the feed state as a reference input. The [Aiken reader](../on-chain/lib/reader.ak) expects exactly one matching state at the script address. The consumer supplies its own asset identities, window, maximum age and minimum confirmation count.
+The [standalone Aiken package](../aiken.toml) depends only on `aiken-lang/stdlib` v4.0.0. To use a local checkout, copy [`lib/dwelt.ak`](../lib/dwelt.ak) into your app's `lib/` directory and run `aiken check`. Run `just test-reader` in Dwelt to test both Preprod feeds against archived on-chain datums.
+
+1. Choose the [feed identity](../README.md#preprod-contracts) in your validator. Keep the policy, token name and expected assets independent of user input.
+2. In the transaction builder, resolve the current output holding the feed NFT at the pinned address. Include it as a reference input and set finite validity bounds. If the keeper spends that output before submission, resolve the new output and rebuild.
+3. In the validator, call `dwelt.read`. The reader requires exactly one matching reference input, checks both assets and computes the TWAP. This example values atomic tUSDM units in lovelace.
 
 ```aiken
-use reader.{read}
+use cardano/transaction.{Transaction}
+use dwelt
 
-let reading = read(tx, feed_policy, feed_name, 1_800_000, 360_000, 5)
-expect reading.base == collateral && reading.quote == ada
-expect reading.depth >= minimum_depth
+pub fn value_in_lovelace(tx: Transaction, units: Int, minimum_depth: Int) -> Int {
+  expect units >= 0
+  let reading = dwelt.read(tx, dwelt.preprod_tusdm)
+  expect reading.depth >= minimum_depth
+  units * reading.twap / dwelt.scale
+}
 ```
 
-The [lending validator](../on-chain/validators/lending.ak) pins the pair and timing parameters. A consumer can add its own minimum depth as shown above. For a transaction with bounds `lower` and `upper`, the last observation must be at or before `lower` and still fresh at `upper`.
+Use `dwelt.preprod_tmin` for the tMIN market. Both presets require five confirmations and a 30-minute window. For a transaction with bounds `lower` and `upper`, the last observation must be at or before `lower` and at most six minutes old at `upper`. The [lending builder](../off-chain/src/lending.ts) and [validator](../on-chain/validators/lending.ak) demonstrate the full transaction using the [protocol reader](../on-chain/lib/reader.ak).
 
 The reader selects the newest checkpoint at or before `lower − window`. It rejects missing history, insufficient confirmations, nonpositive prices and durations longer than twice the requested window.
 
@@ -170,7 +178,45 @@ The feed datum holds a bounded list of cumulative checkpoints. The [archive](../
 
 The [chart](../off-chain/src/native-chart.ts) keeps up to 1,440 verified observations. It shows pool samples, confirmed prices and averages evaluated at confirmation. It preserves gaps during warm-up, expiry and recovery. Backfill can recover published observations after an outage. It cannot recover trades between observations or create missing prices.
 
-### Read API
+## Developer API
+
+The [TypeScript SDK](../off-chain/src/sdk/index.ts) uses a read-only HTTP service. Applications can use a shared host or run the same service with their own Preprod provider. Both read the same [public deployments](../deployments). Contracts verify the referenced on-chain state independently of the HTTP server.
+
+### Start a server
+
+After [local setup](../README.md#run-locally), run `just -f off-chain/Justfile api` or use the compiled entry point from `off-chain/` with `node dist/api.js`. The default bind address is `127.0.0.1:8790`. Use `HOST` and `PORT` to change it. Keep provider keys on the server and leave `MNEMONIC` blank.
+
+For Docker, run the following from the repository root after `just build`. This starts only the API and persists history in a Docker volume.
+
+```sh
+docker compose --env-file off-chain/.env.local -f off-chain/compose.yaml up --build -d --no-deps api
+```
+
+For a shared host, put the service behind HTTPS, disable proxy buffering for streams, and set the proxy read timeout above 30 seconds. Pass the server origin as `baseUrl` in the [quickstart](../README.md#developer-quickstart). No public hostname is bundled.
+
+### Endpoints
+
+Substitute `tMIN-ADA` for `tUSDM-ADA` to switch pairs. The SDK accepts slash-separated names.
+
+| GET route | Response |
+| --- | --- |
+| `/v1/feeds` | Network, pair, asset units, token decimals, policy, token name, address and timing rules |
+| `/v1/feeds/tUSDM-ADA` | Current reading, observation and expiry times, effective window and output reference |
+| `/v1/feeds/tUSDM-ADA/stream` | Server-sent events with the same JSON shape as the current reading |
+| `/v1/feeds/tUSDM-ADA/history?limit=100` | Up to 1,440 verified points, oldest first, including gaps and resets |
+| `/health` | HTTP 200 when both feeds are readable, 503 during startup or a read failure. Inspect each reading for freshness. |
+
+```sh
+curl -N http://127.0.0.1:8790/v1/feeds/tUSDM-ADA/stream
+```
+
+**Prices.** `price` is the decimal TWAP in ADA per whole token. `twap` is the [scaled integer](#units-and-status) as a string. Both are null unless the current reading is live. Times are Unix milliseconds. `asOfMs` is the chain tip used for the average, `observedAtMs` is the last sample and `expiresAtMs` is the local cutoff. Discard cached values at expiry. Use `checkExpiry(reading)` before displaying a saved snapshot.
+
+**Subscriptions.** Each feed has one shared refresh loop with a 15-second delay between reads. Clients receive the latest snapshot on connection, then updates when the output, TWAP or status changes. A new output can carry an unchanged price. Heartbeats arrive every 12 seconds. On provider failure the server closes affected streams and returns HTTP 503 for new reads. The SDK calls `onError`, retries with backoff and expires the last live reading locally even while disconnected. Call the returned function or pass an `AbortSignal` as `options.signal` to stop. Reconnection returns the latest snapshot without replaying missed events.
+
+**History.** `getHistory(pair, limit)` returns a separate archive status and `points`. Each point records the TWAP at confirmation, which can be null during warm-up or recovery. Preserve `continuityReset` and `freshnessGapBefore`. Backfill starts automatically, so a new server can report `loading` with partial history. To follow existing backfill workers in read-only mode, set `DWELT_ARCHIVES` to a directory containing `tMIN-ADA/` and `tUSDM-ADA/` with their respective archive cursors and segments. An external archive more than two freshness windows behind is marked stale.
+
+### Demo API
 
 [Start the frontend](../README.md#run-locally) to run the application server. The first three endpoints default to tMIN. Append `?pair=tusdm-ada` for tUSDM.
 

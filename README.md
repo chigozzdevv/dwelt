@@ -4,13 +4,33 @@
 
 Dwelt calculates a time-weighted average price (TWAP) from Minswap V2 reserves. Smart contracts can use that average to value a token in ADA or check a signed price. On Cardano Preprod, two lending markets use Dwelt to set borrowing limits for tMIN and tUSDM.
 
-[Protocol specification](spec/dwelt.md) · [Preprod contracts](#preprod-contracts) · [Run locally](#run-locally) · [Testing](#testing)
+[Developer quickstart](#developer-quickstart) · [Protocol specification](spec/dwelt.md) · [Preprod contracts](#preprod-contracts) · [Run locally](#run-locally) · [Testing](#testing)
 
 ## How it works
 
 1. **Observe.** Anyone can submit an observation. The validator checks the pool and calculates the price from its reserves.
 2. **Confirm.** A median filter dampens isolated spikes. After warm-up, both Preprod feeds limit price moves to 0.5% per minute.
 3. **Read.** Both lending markets request a 30-minute TWAP. They reject a price if the last observation will be over six minutes old when the transaction expires.
+
+## Developer quickstart
+
+Subscribe to **tMIN/ADA** or **tUSDM/ADA** on Preprod. Both feeds are shared. Reading them requires no wallet, keeper or new deployment.
+
+Follow [local setup](#run-locally) through `just build`, then run `just -f off-chain/Justfile api` in the Dwelt checkout. In your app, install the built SDK with `npm install /path/to/dwelt/off-chain/dist/chigozzdev-dwelt-sdk-0.1.0.tgz`.
+
+```ts
+import { Dwelt } from "@chigozzdev/dwelt-sdk";
+
+const dwelt = new Dwelt({ network: "preprod" });
+const unsubscribe = dwelt.subscribe("tUSDM/ADA", reading => {
+  if (reading.status === "live") console.log(reading.price, "ADA per tUSDM");
+  else console.log(reading.status);
+}, { onError: console.error });
+```
+
+The subscription sends the current reading first. Call `unsubscribe()` when the view closes. For a single read, use `await dwelt.getPrice("tUSDM/ADA")`. For the latest 100 confirmed points, use `await dwelt.getHistory("tUSDM/ADA")`.
+
+The SDK defaults to `http://127.0.0.1:8790`. Set `baseUrl` for a hosted server. Smart contracts can [verify the feed directly in Aiken](spec/dwelt.md#contract-integration). See the [HTTP and streaming reference](spec/dwelt.md#developer-api) for hosting, expiry and recovery.
 
 ## Preprod contracts
 
