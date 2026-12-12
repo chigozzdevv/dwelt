@@ -2,9 +2,16 @@
 
 **On-chain price feeds for Cardano native assets.**
 
-Dwelt calculates a time-weighted average price (TWAP) from the tradable balances of ADA and a token in a [Minswap V2](https://docs.minswap.org/) pool. Smart contracts can use that average to value a token in ADA or check a signed price. On Cardano Preprod, two lending markets use Dwelt to set borrowing limits for tMIN and tUSDM.
+Dwelt turns [Minswap V2](https://docs.minswap.org/) pool reserves into time-weighted average prices (TWAPs) in ADA. Smart contracts can use these prices to value assets or check signed quotes.
 
-[Developer quickstart](#developer-quickstart) · [Protocol specification](spec/dwelt.md) · [Proof of execution](#proof-of-execution) · [Preprod contracts](#preprod-contracts) · [Run locally](#run-locally) · [Testing](#testing)
+On Cardano Preprod, two lending markets use Dwelt to set borrowing limits for **tMIN** and **tUSDM**.
+
+[![Developer quickstart](https://img.shields.io/badge/Developer_quickstart-126B56)](#developer-quickstart)
+[![Protocol specification](https://img.shields.io/badge/Protocol_specification-343E4A)](spec/dwelt.md)
+[![Proof of execution](https://img.shields.io/badge/Proof_of_execution-343E4A)](#proof-of-execution)
+[![Preprod contracts](https://img.shields.io/badge/Preprod_contracts-343E4A)](#preprod-contracts)
+[![Run locally](https://img.shields.io/badge/Run_locally-343E4A)](#run-locally)
+[![Testing](https://img.shields.io/badge/Testing-343E4A)](#testing)
 
 ## How it works
 
@@ -56,10 +63,9 @@ Each Cardano Preprod pool received **500 test ADA**. One borrower opened **three
 
 The borrower placed swap orders for both tokens in [f46fe905…698bd453](https://preprod.cardanoscan.io/transaction/f46fe9056b7dfd46a81b3692735edd64077c7e4fe79a7b4c249ca0c1698bd453). The 40 ADA loan paid out 39.8 ADA after the 0.5% origination fee.
 
-<details>
-<summary>Local ledger tests for both markets</summary>
+### Local ledger tests
 
-The [Yaci suite](off-chain/src/lending.integration.test.ts#L27-L33) runs each scenario with both collateral precisions. These links open the test code. The temporary ledger has no public explorer.
+The [Yaci suite](off-chain/src/lending.integration.test.ts#L27-L33) runs each scenario twice on a temporary ledger, once for each market’s token precision.
 
 | Operation | Result |
 | --- | --- |
@@ -71,8 +77,6 @@ The [Yaci suite](off-chain/src/lending.integration.test.ts#L27-L33) runs each sc
 | [Resolve bad debt](off-chain/src/lending.integration.test.ts#L160-L181) | The pool recovered part of the debt and lenders absorbed the shortfall. |
 | [Handle a stale feed](off-chain/src/lending.integration.test.ts#L122-L130) | Borrowing, collateral withdrawals and liquidation stopped. Repayment and top-ups succeeded. |
 
-</details>
-
 ## Preprod contracts
 
 | Market | Feed manifest | Lending manifest |
@@ -80,8 +84,7 @@ The [Yaci suite](off-chain/src/lending.integration.test.ts#L27-L33) runs each sc
 | tMIN/ADA | [tMIN feed](deployments/preprod.json) | [tMIN pool](deployments/preprod-lending.json) |
 | tUSDM/ADA | [tUSDM feed](deployments/preprod-tusdm.json) | [tUSDM pool](deployments/preprod-tusdm-lending.json) |
 
-<details>
-<summary>Native feeds, lending pools and Settings</summary>
+### Native feeds, lending pools and Settings
 
 | Contract | Script address and policy ID |
 | --- | --- |
@@ -99,10 +102,7 @@ Pin the full feed identity. Each feed NFT uses its own policy ID and the `feedNa
 | tMIN/ADA | `f9e524c1f215fd93408a393a6dab77096c1ee2cd4e5758b53e79640b` |
 | tUSDM/ADA | `d1eb024fb55be98ec94c8042ee86e0a078c827bc033a9ab33a7c6280` |
 
-</details>
-
-<details>
-<summary>Signed price reports</summary>
+### Signed price reports
 
 These [publisher-signed reports](spec/dwelt.md#signed-reports) use off-chain sources. The lending pools use only the native feeds above.
 
@@ -115,8 +115,6 @@ These [publisher-signed reports](spec/dwelt.md#signed-reports) use off-chain sou
 | NIGHT/ADA | [`addr_test1wzvrnj98caxpvms3qqtgrxmq68ueg0l9rsx7q84x3f8qz6s4gzc64`](https://preprod.cardanoscan.io/address/addr_test1wzvrnj98caxpvms3qqtgrxmq68ueg0l9rsx7q84x3f8qz6s4gzc64)<br>`9839c8a7c74c166e110016819b60d1f9943fe51c0de01ea68a4e016a` |
 
 The [report catalogue](off-chain/scripts/preprod-feed.mjs) includes each token name, scale and maximum age.
-
-</details>
 
 ## Run locally
 
