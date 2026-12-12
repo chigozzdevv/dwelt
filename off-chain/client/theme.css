@@ -69,26 +69,28 @@ a, button { -webkit-tap-highlight-color: transparent; transition: color .17s, ba
 :is(.btn, .wallet-button, .primary-button, .secondary-button, .sim button):active:not(:disabled) { transform: translateY(1px); }
 html { scroll-padding-top: calc(var(--header-height) + 1px); }
 .site-header { position: sticky; top: 0; z-index: 10; border-bottom: 1px solid #ffffff13; background: #090e0ff5; backdrop-filter: blur(16px); }
-.mast { display: flex; align-items: center; justify-content: space-between; height: var(--header-height); }
+.mast { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: var(--header-height); }
+.mast .brand { justify-self: start; }
 .mast nav, .repo-link, .mast nav a, .quick-links a { display: flex; align-items: center; }
-.mast nav { flex: 1; height: 100%; gap: clamp(22px, 2.6vw, 44px); }
-.mast nav a, .quick-links a { height: 100%; color: #adbbba; font-size: 14px; font-weight: 490; letter-spacing: -.014em; }
+.mast nav { height: 100%; gap: clamp(22px, 2.6vw, 44px); }
+.mast nav a, .quick-links a, .header-action .repo-link { height: 100%; color: #adbbba; font-size: 14px; font-weight: 490; letter-spacing: -.014em; }
 .mast nav a:where(:hover), .quick-links a:where(:hover) { color: var(--text); }
-.mast a[aria-current], .mast nav .repo-link:hover { color: var(--mint); }
+.mast a[aria-current], .mast .repo-link:hover { color: var(--mint); }
 .mast a[aria-current] { font-weight: 550; }
 .repo-link { gap: 8px; }
-.mast nav .repo-link { margin-left: auto; color: var(--text); }
+.mast .repo-link { color: var(--text); }
 .repo-link svg:last-child { color: var(--muted); }
 .quick-links, .menu-dismiss { display: none; }
-.header-action { display: flex; align-items: center; }
-@media (min-width: 801px) {
-  .mast nav { margin-left: clamp(38px, 6vw, 96px); }
-  .header-action { margin-left: 22px; }
+.header-action { display: flex; align-items: center; justify-self: end; height: 100%; gap: 22px; }
+@media (min-width: 801px) and (max-width: 1160px) {
+  .has-action .repo-link { font-size: 0; gap: 0; padding: 0 4px; }
+  .has-action .repo-link svg:first-child { width: 20px; height: 20px; }
+  .has-action .repo-link svg:last-child { display: none; }
 }
-@media (min-width: 801px) and (max-width: 1040px) {
-  .has-action nav .repo-link { font-size: 0; gap: 0; padding: 0 4px; }
-  .has-action nav .repo-link svg:first-child { width: 20px; height: 20px; }
-  .has-action nav .repo-link svg:last-child { display: none; }
+@media (min-width: 801px) and (max-width: 920px) {
+  .header-action { gap: 12px; }
+  .header-action .wallet-button { padding-inline: 10px; font-size: 13px; }
+  .header-action .wallet-button svg { display: none; }
 }
 @media (max-width: 970px) {
   :root { --gutter: 32px; }
@@ -96,7 +98,8 @@ html { scroll-padding-top: calc(var(--header-height) + 1px); }
 @media (max-width: 800px) {
   :root { --header-height: 56px; }
   .brand { font-size: 20px; }
-  .mast { gap: 10px; }
+  .mast { display: flex; justify-content: space-between; gap: 10px; }
+  .header-action .repo-link, .mast:not(.has-action) .header-action { display: none; }
   .header-action { order: 1; margin-left: auto; }
   .has-action .quick-links { order: 2; margin-left: 6px; }
   .has-action .quick-links a { display: none; }
@@ -105,7 +108,6 @@ html { scroll-padding-top: calc(var(--header-height) + 1px); }
   .mast nav { display: none; max-height: calc(100dvh - var(--header-height)); overflow-y: auto; position: absolute; inset: 100% calc(-1 * var(--gutter)) auto; background: #101718; padding: 10px var(--gutter) 16px; height: auto; z-index: 1; border-block: 1px solid var(--line); }
   .mast .is-open { display: grid; gap: 0; }
   .mast nav a { min-height: 46px; font-size: 15px; }
-  .mast nav .repo-link { margin: 0; }
   .mast:not(.has-action) nav a:is([href="/feeds"], [href="/demo"]) { display: none; }
   .menu-dismiss { display: block; position: absolute; inset: 100% 0 auto; height: 100dvh; background: #03070790; }
 }

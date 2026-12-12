@@ -78,9 +78,12 @@ export function Header({ action }: { action?: ReactNode }) {
       <nav className={open ? "is-open" : ""} aria-label="Primary" id="site-links" onClick={() => setOpen(false)}>
         {links.map(([href, name]) => <a key={href} href={href === "/" ? homeLink() : href}
           aria-current={section === href ? (page === "/" ? "location" : "page") : undefined}>{name}</a>)}
-        <GitHub />
+        {open && <GitHub />}
       </nav>
-      {action && <div className="header-action" onClick={() => setOpen(false)}>{action}</div>}
+      <div className="header-action" onClick={() => setOpen(false)}>
+        <GitHub />
+        {action}
+      </div>
     </div>
     {open && <div className="menu-dismiss" aria-hidden="true" onClick={() => setOpen(false)} />}
   </header>;
