@@ -2,7 +2,7 @@ import {
   mConStr0, mConStr1, scriptAddress, serializeAddressObj, serializeData, type UTxO,
 } from "@meshsdk/core";
 import { expect, it } from "vitest";
-import { consensus, track } from "./aggregation.js";
+import { activityData, consensus, readActivity, track } from "./aggregation.js";
 import { ADA, assetData, PRICE_SCALE } from "./pool.js";
 import { readPools, reserves, type Rule, rulesFor, type Snapshot } from "./reserves.js";
 
@@ -84,4 +84,20 @@ it("disambiguates shared LP markers using authenticated pairs and refuses missin
   expect(() => reserves(actual, rules.pools[0], 300)).toThrow(/Unfunded/);
   actual.output.amount.pop();
   expect(() => reserves(actual, rules.pools[0], 300)).toThrow(/Unauthenticated/);
+});
+
+it("matches the activity NFT and price in one address snapshot across updates", () => {
+  const unit = hash + "ca";
+  const output = (txHash: string, asset: string): UTxO => ({
+    input: { txHash, outputIndex: asset === unit ? 0 : 1 },
+    output: { address: poolAddress, amount: [{ unit: "lovelace", quantity: "5000000" }, { unit: asset, quantity: "1" }],
+      plutusData: serializeData(activityData([sample(12000)], 1000), "Mesh") },
+  });
+  const price = output("11".repeat(32), unit);
+  const activity = output(price.input.txHash, unit + "01");
+  const old = output("22".repeat(32), unit + "01");
+  const read = (rows: UTxO[]) => readActivity(rows, price, unit, 1, 200n);
+  expect(read([old, price, activity]).states).toEqual([sample(12000)]);
+  expect(() => read([price, old])).toThrow(/matching/);
+  expect(() => read([price, activity, activity])).toThrow(/matching/);
 });

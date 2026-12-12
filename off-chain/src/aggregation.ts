@@ -1,4 +1,4 @@
-import { type IFetcher, mConStr0, type UTxO } from "@meshsdk/core";
+import { mConStr0, type UTxO } from "@meshsdk/core";
 import { asInt, decodeData, fieldsOf } from "./data.js";
 import { hasAsset, lovelace, type Validity } from "./ledger.js";
 import { PRICE_SCALE } from "./price-scale.js";
@@ -7,10 +7,10 @@ import type { Rules, Snapshot } from "./reserves.js";
 export const activityData = (states: Snapshot[], minDepth: number) =>
   mConStr0([minDepth, states.map(s => mConStr0([s.tokens, s.lovelace, s.changedAfter]))]);
 
-export async function readActivity(provider: IFetcher, feed: UTxO, unit: string, count: number, observed: bigint) {
+export function readActivity(snapshot: UTxO[], feed: UTxO, unit: string, count: number, observed: bigint) {
   const address = feed.output.address;
   const activity = unit + "01";
-  const outputs = (await provider.fetchAddressUTxOs(address, activity)).filter(u =>
+  const outputs = snapshot.filter(u =>
     u.output.address === address && u.input.txHash === feed.input.txHash && hasAsset(u, activity) &&
     u.output.amount.length === 2 && lovelace(u) > 0n && !u.output.scriptRef);
   const [utxo] = outputs;

@@ -161,7 +161,10 @@ type Sample = { price: bigint; depth: bigint };
 type FeedVersion = "legacy" | "native" | "tracked";
 type PoolRef = UTxO["input"];
 type Tracked = { poolRef: PoolRef; changedAfter: bigint };
-export type PoolFeedState = { utxo: UTxO; datum: FeedDatum; poolRef?: PoolRef; changedAfter?: bigint };
+export type PoolFeedState = {
+  utxo: UTxO; datum: FeedDatum; poolRef?: PoolRef; changedAfter?: bigint;
+  activity?: ReturnType<typeof readActivity>;
+};
 
 function feedData(datum: FeedDatum): Data {
   return mConStr0([
@@ -416,8 +419,9 @@ export class DweltOracle {
   }
 
   async findCurrent(): Promise<PoolFeedState | undefined> {
-    const outputs = await this.input.provider.fetchAddressUTxOs(this.address, this.unit);
-    if (outputs.length === 0) return undefined;
+    const { aggregation } = this.input.deployment;
+    const outputs = await this.input.provider.fetchAddressUTxOs(this.address, aggregation ? undefined : this.unit);
+    if (!outputs.some(u => hasAsset(u, this.unit))) return undefined;
     const candidates = outputs.filter((candidate) => candidate.output.address === this.address && !!candidate.output.plutusData &&
       candidate.output.amount.length === 2 && lovelace(candidate) > 0n && hasAsset(candidate, this.unit) &&
       (this.version !== "native" || !candidate.output.scriptRef));
@@ -429,7 +433,8 @@ export class DweltOracle {
     if (!sameAsset(state.datum.base, source.base) || !sameAsset(state.datum.quote, source.quote)) {
       throw new Error("The Dwelt feed's pair differs from its configured pool.");
     }
-    return { utxo, ...state };
+    const activity = aggregation && readActivity(outputs, utxo, this.unit, 1 + aggregation.additional.length, state.datum.lastObservationMs);
+    return { utxo, ...state, activity };
   }
 
   async current(): Promise<PoolFeedState> {
@@ -442,7 +447,7 @@ export class DweltOracle {
     const { provider, deployment } = this.input;
     const windowMs = options.windowMs ?? deployment.windowMs;
     if (!Number.isSafeInteger(windowMs) || windowMs <= 0) throw new Error("The price window must be a positive whole number of milliseconds.");
-    const [{ utxo, datum, poolRef, changedAfter }, settings, now, pool, fx] = await Promise.all([
+    const [{ utxo, datum, poolRef, changedAfter, activity }, settings, now, pool, fx] = await Promise.all([
       this.current(), readSettings(provider, this.settings), chainTime(provider),
       deployment.aggregation || options.includePoolSpot === false ? undefined
         : readPool(provider, deployment.poolAddress, deployment.source).catch(() => undefined),
@@ -464,7 +469,7 @@ export class DweltOracle {
     let sources: SourceReading[] | undefined;
     if (deployment.aggregation) {
       const rules = rulesFor(deployment);
-      const activity = await readActivity(provider, utxo, this.unit, rules.pools.length, lastObservationMs);
+      if (!activity) throw new Error("Missing Dwelt activity.");
       const result = consensus(rules, activity.states, activity.minDepth,
         { from: Number(lastObservationMs), until: Number(datum.lastObservationUpperMs) });
       if ((result.quote?.price ?? 0n) !== datum.pendingPrice || (result.quote?.depth ?? 0n) !== depth) {
@@ -584,7 +589,7 @@ export class DweltOracle {
   async observe(maxValidityMs?: number, state?: PoolFeedState, reference?: UTxO["input"]): Promise<BuiltTx> {
     const { provider, deployment, wallet } = this.input;
     if (!wallet) throw new Error("Connect a funded wallet to publish an observation.");
-    const [{ utxo, datum, poolRef, changedAfter }, settings, witness, single] = await Promise.all([
+    const [{ utxo, datum, poolRef, changedAfter, activity: previous }, settings, witness, single] = await Promise.all([
       state ?? this.current(), readSettings(provider, this.settings),
       reference === undefined ? { payer: wallet, script: this.script } : this.referenceWitness(reference),
       deployment.aggregation ? undefined : readPool(provider, deployment.poolAddress, deployment.source),
@@ -597,10 +602,8 @@ export class DweltOracle {
     if (BigInt(range.from) < nextAt) throw new Error(`The next observation is eligible at ${new Date(Number(nextAt)).toISOString()}.`);
     if (!single || !sample) {
       const rules = rulesFor(deployment);
-      const [previous, members] = await Promise.all([
-        readActivity(provider, utxo, this.unit, rules.pools.length, datum.lastObservationMs),
-        readPools(provider, rules, range.from),
-      ]);
+      if (!previous) throw new Error("Missing Dwelt activity.");
+      const members = await readPools(provider, rules, range.from);
       const states = track(rules, previous.states, members.map(m => m.snapshot), datum.lastObservationMs, settings.params.minDepth);
       const { quote } = consensus(rules, states, settings.params.minDepth, range);
       const next = !quote || !datum.depth || BigInt(range.from) - datum.lastObservationMs > BigInt(rules.maxAge)
