@@ -1,8 +1,10 @@
 # Pooled ADA lending
 
-The lending market uses the [Dwelt native pool oracle](../dwelt.md) for collateral valuation. Each market has one native collateral asset and one shared pool of ADA. Lenders supply ADA, borrowers lock the configured asset, and liquidators repay unhealthy loans in exchange for collateral. Transactions settle on Cardano. The demo uses tMIN and test ADA on Preprod.
+The lending market uses the [Dwelt native pool oracle](../dwelt.md) for collateral valuation. Each market has one native collateral asset and one shared pool of ADA. Lenders supply ADA, borrowers lock the configured asset, and liquidators repay unhealthy loans in exchange for collateral. The Preprod demo has separate pools for tMIN (whole units) and tUSDM (six decimals). Each has its own feed, liquidity, receipts, loans and liquidation wallet.
 
 ## Market identity and states
+
+Loan and receipt IDs are local to a market. The SDK checks a supplied loan or receipt output against the selected market, type and ID before retrieving its current state. Numeric IDs always resolve within the selected market. Switching collateral in the demo selects another market and resets the quote. It cannot change an existing loan's collateral asset.
 
 The lending script serves as both the minting policy and the spending validator. Its parameters pin a one-shot bootstrap input, the oracle NFT, the collateral asset, the read window, maximum age, minimum confirmations, and an optional Ed25519 reporter key. The bootstrap consumes the seed and creates an empty pool with one `POOL` NFT, zero cash, debt and shares, and the next identifier set to zero. All authenticated state uses the script's enterprise address, inline data and exact asset bundles.
 

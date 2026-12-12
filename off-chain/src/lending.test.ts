@@ -1,5 +1,5 @@
-import { type BuiltTx, core, guard, KoiosProvider, mConStr0, mConStr1, mConStr2, pubKeyAddress, serializeAddressObj, serializeData,
-  TxBuilder, type Data, type UTxO } from "@meshsdk/core";
+import { type BuiltTx, core, guard, KoiosProvider, mConStr0, mConStr1, mConStr2, networkConfig, pubKeyAddress,
+  serializeAddressObj, serializeData, slotToBeginUnixTime, TxBuilder, type Data, type UTxO } from "@meshsdk/core";
 import { describe, expect, it, vi } from "vitest";
 
 import { hasBundledBlueprint } from "./blueprint.js";
@@ -7,10 +7,10 @@ import { asBytes, asInt, decodeData, fieldsOf } from "./data.js";
 import type { MarketInput } from "./ledger.js";
 import { checkLendingDelivery } from "./lending-cli.js";
 import {
-  collateralValue, DweltLending, lendingQuotePayload, LENDING_RISK, maximumDebt,
+  collateralValue, DweltLending, type LendingDeployment, lendingQuotePayload, LENDING_RISK, maximumDebt,
   parseLendingDeployment, quoteBorrow, quoteLiquidation, quoteSupply, quoteWithdrawal,
 } from "./lending.js";
-import { ADA, PRICE_SCALE } from "./pool.js";
+import { ADA, assetData, PRICE_SCALE } from "./pool.js";
 
 const key = "ab".repeat(28);
 const seed = { txHash: "b1".repeat(32), outputIndex: 0 };
@@ -23,6 +23,11 @@ const feed = {
   windowMs: 1_800_000, maxStalenessMs: 360_000, warmup: 5,
 };
 const deployment = { kind: "lending" as const, network: "preprod", seed, feed };
+const usdm = { policyId: "11c93226aabf1e9157620857d9ac013ba111680bd837f62a7ca90214", tokenName: "0014df10745553444d" };
+const usdmDeployment = {
+  ...deployment, seed: { txHash: "b2".repeat(32), outputIndex: 0 },
+  feed: { ...feed, feedName: "ea".repeat(28), baseSymbol: "tUSDM", baseDecimals: 6, source: { ...feed.source, base: usdm } },
+};
 
 describe("lending keeper delivery", () => {
   const txHash = "42".repeat(32);
@@ -136,7 +141,7 @@ it("binds a signed quote to the applied market and original observation interval
 });
 
 describe.skipIf(!hasBundledBlueprint())("authenticated lending state", () => {
-  function stateMarket(input: Partial<MarketInput> = {}) {
+  function stateMarket(input: Partial<MarketInput> & { deployment?: LendingDeployment } = {}) {
     const outputs: UTxO[] = [];
     const fetchAddressUTxOs = vi.fn(async (_address: string, unit?: string) =>
       outputs.filter(utxo => !unit || utxo.output.amount.some(asset => asset.unit === unit)));
@@ -146,7 +151,7 @@ describe.skipIf(!hasBundledBlueprint())("authenticated lending state", () => {
     });
     function state(index: number, datum: Data, ada: bigint, tokens: Record<string, bigint>): UTxO {
       return {
-        input: { txHash: seed.txHash, outputIndex: index },
+        input: { txHash: market.deployment.seed.txHash, outputIndex: index },
         output: { address: market.address, plutusData: serializeData(datum, "Mesh"),
           amount: Object.entries({ lovelace: ada, ...tokens }).map(([unit, quantity]) => ({ unit, quantity: quantity.toString() })) },
       };
@@ -158,8 +163,75 @@ describe.skipIf(!hasBundledBlueprint())("authenticated lending state", () => {
     const loan = state(2, mConStr2([1n, key, 80n, 40n]), LENDING_RISK.loanRent, {
       [loanUnit]: 1n, [market.collateralUnit]: 80n,
     });
-    return { market, outputs, pool, receipt, loan, state };
+    return { market, outputs, pool, receipt, loan, state, fetchAddressUTxOs };
   }
+
+  it("borrows against all six tUSDM decimal places and rejects one lovelace over the limit", async () => {
+    const address = serializeAddressObj(pubKeyAddress(key), 0);
+    const wallet = { getChangeAddress: async () => address, getUtxos: async () => [] };
+    const slot = 100_000_000;
+    const time = slotToBeginUnixTime(slot, networkConfig("preprod").slotConfig);
+    const { market, outputs, state } = stateMarket({ deployment: usdmDeployment, wallet, provider: {
+      get: async () => ({ slot, time: time / 1_000 }),
+      fetchProtocolParameters: async () => ({ coinsPerUtxoSize: 4_310 }),
+    } as unknown as MarketInput["provider"] });
+    const { feed } = usdmDeployment;
+    const price = 5n * PRICE_SCALE / 2n;
+    const window = BigInt(feed.windowMs);
+    const datum = (base: typeof usdm) => mConStr0([
+      assetData(base), assetData(ADA), price, time, time + 1_000, feed.warmup, price * window,
+      price, 100_000_000_000n, [mConStr0([BigInt(time) - window, 0n])],
+    ]);
+    const mark = state(3, datum(collateral), 3_000_000n, { [market.oracle.policyId + feed.feedName]: 1n });
+    mark.output.address = market.oracle.address;
+    const cash = 20_000_000n;
+    outputs.push(mark, state(0, mConStr0([cash, 0n, cash, 1n]), cash + LENDING_RISK.poolBuffer, { [market.poolUnit]: 1n }));
+    const atoms = 12n * 10n ** BigInt(feed.baseDecimals) + 345_678n;
+    expect(collateralValue(atoms, price)).toBe(30_864_195n);
+    expect(maximumDebt(atoms, price)).toBe(18_518_517n);
+    const build = vi.spyOn(TxBuilder.prototype, "build").mockResolvedValue({} as BuiltTx);
+    try {
+      await expect(market.borrow(18_518_517n, atoms)).rejects.toThrow(/pair differs/);
+      mark.output.plutusData = serializeData(datum(usdm), "Mesh");
+      await expect(market.borrow(18_518_518n, atoms)).rejects.toThrow(/60%/);
+      await market.borrow(18_518_517n, atoms);
+      expect(build).toHaveBeenCalledTimes(1);
+      expect(build).toHaveBeenCalledWith(expect.arrayContaining([
+        expect.objectContaining({ label: "loan", output: expect.objectContaining({
+          address: market.address,
+          amount: { coin: "2000000", multiasset: {
+            [usdm.policyId]: { [usdm.tokenName]: "12345678" }, [market.policyId]: { "4c0000000000000001": "1" },
+          } },
+        }) }),
+        expect.objectContaining({ kind: "output", output: expect.objectContaining({
+          address, amount: expect.objectContaining({ coin: "18425924" }),
+        }) }),
+      ]), { payer: wallet });
+    } finally {
+      build.mockRestore();
+    }
+  });
+
+  it("keeps tMIN and tUSDM loans and receipts separate even when their IDs and owners match", async () => {
+    const min = stateMarket();
+    const stable = stateMarket({ deployment: usdmDeployment });
+    expect(stable.market.oracle.policyId).not.toBe(min.market.oracle.policyId);
+    expect(stable.market.poolUnit).not.toBe(min.market.poolUnit);
+    expect(stable.market.address).not.toBe(min.market.address);
+    min.outputs.push(min.pool, min.receipt, min.loan);
+    stable.outputs.push(...min.outputs, stable.pool, stable.receipt, stable.loan);
+    const { receipts: [receipt], loans: [loan] } = await min.market.snapshot();
+    const snapshot = await stable.market.snapshot();
+    expect(snapshot.loans.map(record => record.utxo)).toEqual([stable.loan]);
+    expect(snapshot.receipts.map(record => record.utxo)).toEqual([stable.receipt]);
+    stable.fetchAddressUTxOs.mockClear();
+    await expect(stable.market.withdraw(receipt, 1n)).rejects.toThrow(/selected lending market/);
+    await expect(stable.market.repay(loan, 1n)).rejects.toThrow(/selected lending market/);
+    await expect(stable.market.adjustCollateral(loan, 1n)).rejects.toThrow(/selected lending market/);
+    await expect(stable.market.liquidate(loan)).rejects.toThrow(/selected lending market/);
+    await expect(stable.market.repay({ ...snapshot.loans[0], id: 2n }, 1n)).rejects.toThrow(/selected lending market/);
+    expect(stable.fetchAddressUTxOs).not.toHaveBeenCalled();
+  });
 
   it("reads authenticated receipts and loans and ignores unrelated inline outputs", async () => {
     const { market, outputs, pool, receipt, loan, state } = stateMarket();
@@ -244,8 +316,9 @@ describe.skipIf(!hasBundledBlueprint())("authenticated lending state", () => {
     const build = vi.spyOn(TxBuilder.prototype, "build").mockResolvedValue({} as BuiltTx);
     try {
       expect(await market.walletBalances()).toMatchObject({ key: changeKey, keys: [changeKey, key] });
-      await market.withdraw(0n, 5n);
-      await market.repay(1n, 5n);
+      const snapshot = await market.snapshot();
+      await market.withdraw(snapshot.receipts[0], 5n);
+      await market.repay(snapshot.loans[0], 5n);
       await market.adjustCollateral(1n, 5n);
       for (const call of build.mock.calls) {
         expect(call).toEqual([expect.arrayContaining([guard.pubKey({ keyHash: key })]), { payer: wallet }]);

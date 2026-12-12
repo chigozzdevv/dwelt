@@ -193,6 +193,15 @@ export class DweltLending {
     return state;
   }
 
+  private companionId(kind: "receipt" | "loan", reference: Companion | bigint): bigint {
+    if (typeof reference === "bigint") return reference;
+    const cell = this.decode(reference.utxo);
+    if (cell?.kind !== kind || cell.state.id !== reference.id) {
+      throw new Error(`This ${kind} does not match the selected lending market and ID.`);
+    }
+    return reference.id;
+  }
+
   private async companion<K extends "receipt" | "loan">(kind: K, id: bigint): Promise<StateByKind[K]> {
     const state = await this.find(kind, sideName(kind, id));
     if (!state) throw new Error(`This lending ${kind} is closed or not yet indexed. Refresh the pool.`);
@@ -373,7 +382,7 @@ export class DweltLending {
   }
 
   async withdraw(receipt: LendingReceipt | bigint, shares: bigint): Promise<BuiltTx> {
-    const id = typeof receipt === "bigint" ? receipt : receipt.id;
+    const id = this.companionId("receipt", receipt);
     const [pool, live] = await Promise.all([this.pool(), this.companion("receipt", id)]);
     if (shares <= 0n || shares > live.shares || shares > pool.shares) throw new Error("Choose a positive number of shares held by the receipt.");
     const abandoned = pool.cash + pool.debt === 0n && shares === live.shares;
@@ -408,7 +417,7 @@ export class DweltLending {
 
   async repay(loan: LendingLoan | bigint, amount: bigint): Promise<BuiltTx> {
     if (amount <= 0n) throw new Error("Repay a positive amount of lovelace.");
-    const id = typeof loan === "bigint" ? loan : loan.id;
+    const id = this.companionId("loan", loan);
     const [pool, live] = await Promise.all([this.pool(), this.companion("loan", id)]);
     const signer = await this.signerFor(live.borrower, "Only this loan’s borrower can repay it.");
     if (amount > live.debt || amount > pool.debt) throw new Error("The repayment exceeds the outstanding debt.");
@@ -424,7 +433,7 @@ export class DweltLending {
 
   async adjustCollateral(loan: LendingLoan | bigint, change: bigint): Promise<BuiltTx> {
     if (change === 0n) throw new Error("Enter a nonzero collateral adjustment.");
-    const id = typeof loan === "bigint" ? loan : loan.id;
+    const id = this.companionId("loan", loan);
     const [pool, live] = await Promise.all([this.pool(), this.companion("loan", id)]);
     const signer = await this.signerFor(live.borrower, "Only this loan’s borrower can adjust its collateral.");
     const collateral = live.collateral + change;
@@ -443,7 +452,7 @@ export class DweltLending {
   }
 
   async liquidate(loan: LendingLoan | bigint, quote?: LendingSignedQuote): Promise<BuiltTx> {
-    const id = typeof loan === "bigint" ? loan : loan.id;
+    const id = this.companionId("loan", loan);
     const [signer, pool, live, mark] = await Promise.all([
       activeSigner(this.builder, this.input.wallet), this.pool(), this.companion("loan", id),
       this.oracle.tradingPrice({ maxUntilMs: quote?.expiresAtMs }),
