@@ -227,7 +227,7 @@ export function watchAdaPublication(built: Pick<BuiltTx, "txHash" | "validity" |
     if (confirmedHash === built.txHash) return { state: "confirmed" as const };
     // Give the address index time to expose a transaction included in the last eligible block.
     if (tipTime >= until + 30_000) return { state: "expired" as const };
-    if (!accepted && now < until && now >= retryAt) {
+    if (!accepted && tipTime < until && now < until && now >= retryAt) {
       retryAt = now + 15_000;
       try {
         await built.submit({ signal: AbortSignal.timeout(8_000) });

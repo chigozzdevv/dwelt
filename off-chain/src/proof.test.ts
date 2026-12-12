@@ -225,6 +225,15 @@ it("stops reading archive pages when a chart is abandoned", async () => {
   expect(fetchUTxOs).toHaveBeenCalledTimes(4);
 });
 
+it("does not retry signed bytes after the chain passed expiry even if the host clock is behind", async () => {
+  const submit = vi.fn<BuiltTx["submit"]>();
+  const sign = vi.fn<BuiltTx["sign"]>().mockResolvedValue({} as BuiltTx);
+  const check = await trackAdaPublication({ txHash: feedHash, validity: { until: 60_000 }, sign, submit });
+  expect(await check(60_000, undefined, 58_000)).toMatchObject({ state: "pending" });
+  expect(submit).not.toHaveBeenCalled();
+  expect(await check(63_000, feedHash, 59_000)).toEqual({ state: "confirmed" });
+});
+
 it("retries an ambiguous ADA/USD delivery with the same transaction and waits for the feed output", async () => {
   const sign = vi.fn<BuiltTx["sign"]>().mockResolvedValue({} as BuiltTx);
   const submit = vi.fn<BuiltTx["submit"]>()

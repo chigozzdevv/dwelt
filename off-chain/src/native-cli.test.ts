@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { recordAdaDelivery } from "./ada-delivery.js";
 import { checkNativeDelivery, runNativeCommand } from "./native-cli.js";
+import { keeperSources, keeperWidth } from "./native-keeper.js";
 import { type DweltEnv, resolveNetwork } from "./node.js";
 import { initialFeed, type PoolFeedState } from "./oracle.js";
 import { ADA, PRICE_SCALE } from "./pool.js";
@@ -69,6 +70,43 @@ function state(txHash: string, from: number): PoolFeedState {
 
 const reference = { txHash: consumedHash, outputIndex: 0, observedAtMs: "2000" };
 
+it("reserves more confirmation time when the chain tip is older and respects the Settings limit", () => {
+  expect(keeperWidth(100_000, 120_000, 100_000)).toBe(90_000);
+  expect(keeperWidth(100_000, 120_000, 102_400)).toBe(93_000);
+  expect(keeperWidth(100_000, 120_000, 175_000)).toBe(120_000);
+  expect(keeperWidth(100_000, 60_000, 105_000)).toBe(60_000);
+  expect(() => keeperWidth(100_000, 120_000, 175_001)).toThrow(/tip/);
+  expect(() => keeperWidth(100_000, 120_000, 97_999)).toThrow(/tip/);
+});
+
+it("retries provider failures and unusable tips but never a valid stale result or identity error", async () => {
+  type Source = Parameters<typeof keeperSources>[0];
+  const primary = {} as Source, backup = {} as Source;
+  const connect = vi.fn(async () => backup);
+  const read = keeperSources(primary, connect);
+  await expect(read(async source => source === primary ? "stale" : "live")).resolves.toBe("stale");
+  await expect(read(async () => { throw new Error("Wrong NFT"); })).rejects.toThrow("Wrong NFT");
+  expect(connect).not.toHaveBeenCalled();
+  await expect(read(async source => keeperWidth(source === primary ? 1 : 100_000, 120_000, 100_000))).resolves.toBe(90_000);
+  await expect(read(async source => {
+    if (source === primary) throw { status: 503 };
+    return "ready";
+  })).resolves.toBe("ready");
+  expect(connect).toHaveBeenCalledTimes(2);
+});
+
+it("backs off a rate-limited backup while continuing to check the primary", async () => {
+  type Source = Parameters<typeof keeperSources>[0];
+  const primary = {} as Source, backup = {} as Source;
+  const connect = vi.fn(async () => backup);
+  const read = keeperSources(primary, connect);
+  const offline = async (source: Source) => { throw { status: source === primary ? 503 : 429 }; };
+  await expect(read(offline)).rejects.toThrow(/Both Preprod/);
+  await expect(read(offline)).rejects.toEqual({ status: 503 });
+  await expect(read(async source => source)).resolves.toBe(primary);
+  expect(connect).toHaveBeenCalledOnce();
+});
+
 it("submits in the signing cycle and skips spent states returned by a lagging indexer", async () => {
   const directory = mkdtempSync(join(tmpdir(), "dwelt-keeper-"));
   const file = join(directory, "feed.json");
@@ -81,10 +119,11 @@ it("submits in the signing cycle and skips spent states returned by a lagging in
       params: { ...settings.DEFAULT_PARAMS, minGapMs: 1_000 },
     } as Awaited<ReturnType<typeof settings.readSettings>>);
     const previous = state(consumedHash, 2_000);
-    adapters.findCurrent.mockResolvedValueOnce(previous).mockResolvedValueOnce(previous)
+    vi.spyOn(Date, "now").mockReturnValue(4_000);
+    adapters.findCurrent.mockResolvedValueOnce(previous)
       .mockResolvedValueOnce(state(deliveryHash, 4_000)).mockResolvedValue(previous);
     adapters.observe.mockResolvedValue({
-      txHash: deliveryHash, validity: { until: Date.now() + 60_000 }, sign: vi.fn(), submit,
+      txHash: deliveryHash, validity: { from: 4_000, until: Date.now() + 60_000 }, sign: vi.fn(), submit,
       toJSON: () => ({ signedTx: "signed-observation" }),
     });
     vi.mocked(sleep).mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined)
@@ -94,7 +133,8 @@ it("submits in the signing cycle and skips spent states returned by a lagging in
     expect(submit).toHaveBeenCalledBefore(vi.mocked(sleep));
     expect(adapters.clear).toHaveBeenCalledOnce();
     expect(adapters.observe).toHaveBeenCalledOnce();
-    expect(adapters.findCurrent).toHaveBeenCalledTimes(4);
+    expect(adapters.findCurrent).toHaveBeenCalledTimes(3);
+    expect(adapters.observe).toHaveBeenCalledWith(90_000, previous, undefined);
   } finally {
     vi.restoreAllMocks();
     vi.resetAllMocks();

@@ -4,6 +4,7 @@ import { type BuiltTx, type NetworkInput, TxBuilder } from "@meshsdk/core";
 
 import { clearAdaDelivery, recordAdaDelivery, restoreAdaDelivery } from "./ada-delivery.js";
 import { chainTime, type MarketInput, outRef } from "./ledger.js";
+import { nativeKeeper } from "./native-keeper.js";
 import {
   createProvider, createWalletFromEnv, type DweltEnv, loadDeployment, providerError, resolveNetwork,
   submitConfirmed, topupOnDevnet, waitForTx,
@@ -293,35 +294,42 @@ export async function runNativeCommand(command: string, args: string[], env: Dwe
     return;
   }
   const file = `${path}.pending.json`;
-  const record = async (current: PoolFeedState) => {
+  const script = () => {
     if (existsSync(`${path}.reference-pending.json`)) throw new Error("Resume feed-reference before signing an observation.");
-    const reference = readReference(`${path}.reference.json`, identity.unit);
-    const built = await oracle.observe(undefined, current, reference);
-    return recordAdaDelivery(built, identity.unit, file, {
-      ...current.utxo.input, observedAtMs: current.datum.lastObservationMs.toString(),
-    });
+    return readReference(`${path}.reference.json`, identity.unit);
   };
+  const record = (current: PoolFeedState, built: BuiltTx) => recordAdaDelivery(built, identity.unit, file, {
+    ...current.utxo.input, observedAtMs: current.datum.lastObservationMs.toString(),
+  });
   let delivery = await restoreAdaDelivery(context, identity.unit, file);
   if (command === "feed-observe") {
-    delivery ??= await record(await oracle.current());
+    if (!delivery) {
+      const current = await oracle.current();
+      delivery = await record(current, await oracle.observe(undefined, current, script()));
+    }
     const state = await confirmDelivery(oracle, provider, delivery, file);
     if (state === "expired") throw new Error(`Observation ${delivery.txHash} expired before confirmation.`);
     show({ ...identity, txHash: delivery.txHash, observation: state });
     return;
   }
+  const keeper = nativeKeeper({ oracle, provider }, env, deployment);
   let consumed: { observedAt: bigint; retryAt: number } | undefined;
   for (;;) {
     try {
       delivery ??= await restoreAdaDelivery(context, identity.unit, file);
+      let signedAtTip: number | undefined;
       if (!delivery) {
-        const [current, settings, tip] = await Promise.all([oracle.current(), readSettings(provider, oracle.settings), chainTime(provider)]);
-        const replay = consumed && current.datum.lastObservationMs <= consumed.observedAt && Date.now() < consumed.retryAt;
-        if (!replay && !settings.params.paused && BigInt(tip) >= current.datum.lastObservationUpperMs + BigInt(settings.params.minGapMs)) {
-          delivery = await record(current);
+        const next = await keeper.prepare(consumed, script());
+        if (next) {
+          delivery = await record(next.current, next.built);
+          signedAtTip = next.tip;
         }
       }
       if (delivery) {
-        const result = await checkNativeDelivery(oracle, provider, delivery);
+        const pending = delivery;
+        const result = signedAtTip === undefined
+          ? await keeper.read(source => checkNativeDelivery(source.oracle, source.provider, pending))
+          : await pending.check(signedAtTip);
         if (result.state !== "pending") {
           if (result.state !== "expired" && delivery.reference) {
             // A lagging indexer can briefly return the spent input again after confirmation.
