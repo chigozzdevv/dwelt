@@ -159,10 +159,14 @@ Start `just -f off-chain/Justfile frontend` with `CARDANO_NETWORK=preprod` and a
 
 Try the [tMIN preview](http://127.0.0.1:5173/demo#preview) or [tUSDM preview](http://127.0.0.1:5173/demo?pair=tusdm-ada#preview) without a wallet. Edit collateral to see how the current Preprod TWAP and available liquidity limit borrowing. Exiting the preview discards example amounts. The **One spike** simulation at `/#how` separately illustrates how a spot price would allow an 80 ADA loan while the Dwelt average keeps the limit at 72 ADA.
 
-| Market manifest | Pool creation | Initial test ADA deposits |
-|---|---|---|
-| [tMIN](deployments/preprod-lending.json) | [Bootstrap](https://preprod.cardanoscan.io/transaction/554021850e2bb00acb23f4a3ddcecb1f3a2a04216905aee32fee2a4ed7f73296) | [60](https://preprod.cardanoscan.io/transaction/c136930266ce8eb02d2a37ca2fb976c39cf8242568e13a1066064cc3839f0781) + [60](https://preprod.cardanoscan.io/transaction/9f79f8de5cc73a0e4cc2d6c9eddaa3d8da8b4fd6f6f65f2e182ab796b804be38) |
-| [tUSDM](deployments/preprod-tusdm-lending.json) | [Bootstrap](https://preprod.cardanoscan.io/transaction/8828bbc7e10faeac498ba500c3060fd5910c170ba31fe66c65f1660abfc18cff) | [120](https://preprod.cardanoscan.io/transaction/d3fc65e819f49f1803855ef4496632864ff4fa992fe459fd7ddcce28b5723cbf) |
+Dwelt supplied 500 test ADA per pool and used one dedicated Preprod wallet to [acquire collateral](https://preprod.cardanoscan.io/transaction/f46fe9056b7dfd46a81b3692735edd64077c7e4fe79a7b4c249ca0c1698bd453) and open three demo loans. Open [Markets](http://127.0.0.1:5173/demo#markets) without connecting a wallet to inspect outstanding debt, collateral and the latest loan transactions. Loan-to-value and health factor require a fresh Dwelt price and a verified pool.
+
+| Market manifest | Pool creation | Deposits (test ADA) | Demo loans (test ADA) |
+|---|---|---|---|
+| [tMIN](deployments/preprod-lending.json) | [Bootstrap](https://preprod.cardanoscan.io/transaction/554021850e2bb00acb23f4a3ddcecb1f3a2a04216905aee32fee2a4ed7f73296) | [60](https://preprod.cardanoscan.io/transaction/c136930266ce8eb02d2a37ca2fb976c39cf8242568e13a1066064cc3839f0781) + [60](https://preprod.cardanoscan.io/transaction/9f79f8de5cc73a0e4cc2d6c9eddaa3d8da8b4fd6f6f65f2e182ab796b804be38) + [380](https://preprod.cardanoscan.io/transaction/5650a4d9ca6fae11d0a61436270c4f1d2c8a01e749abe0609cb2ce38d2e8d9c2) | [40](https://preprod.cardanoscan.io/transaction/832d6ed93c1d0fe8cab3bd80c8b58c6540720fdc23e3ce4d4633a803e84154c4) |
+| [tUSDM](deployments/preprod-tusdm-lending.json) | [Bootstrap](https://preprod.cardanoscan.io/transaction/8828bbc7e10faeac498ba500c3060fd5910c170ba31fe66c65f1660abfc18cff) | [120](https://preprod.cardanoscan.io/transaction/d3fc65e819f49f1803855ef4496632864ff4fa992fe459fd7ddcce28b5723cbf) + [380](https://preprod.cardanoscan.io/transaction/8faa6c0f79a3bc6981bdea1db82f1ff2f4eea434f354df076938eb6561b242e4) | [25](https://preprod.cardanoscan.io/transaction/5f13e2e40eb1029f1fc49adcb5a199d6d4a79e062d4f76d4225568f4549e8d4c) + [12](https://preprod.cardanoscan.io/transaction/91232427b4624da391bc99db679f490d5f46c004541b386c5a47b28b2a8168af) |
+
+The pools retained 0.385 test ADA in origination fees on these loans. Pool value includes available ADA and outstanding principal. For example, the 40 test ADA loan left 460.2 available in the tMIN pool and raised its value to 500.2.
 
 Read current pool balances without a signing wallet.
 
@@ -172,7 +176,7 @@ CARDANO_NETWORK=preprod node dist/cli.js lending-status ../deployments/preprod-l
 CARDANO_NETWORK=preprod node dist/cli.js lending-status ../deployments/preprod-tusdm-lending.json
 ```
 
-The VPS runs an observation keeper, freshness monitor, history worker and separate liquidation keeper per market. The tMIN keeper wallet [received 150 test ADA](https://preprod.cardanoscan.io/transaction/e48f4b2feb7066fe16b4afa797af675cfff70eea807e2ecd9f8d7758f2589648). The tUSDM lending wallet [received 300 test ADA](https://preprod.cardanoscan.io/transaction/d53ddb290a77f66a550b7fbdd657064a6f064a514c1fd7edd64cc461b6831adb), including its initial 120 test ADA deposit. Public deployment checks cover pool creation and supply. Borrowing, collateral changes, repayment, withdrawal, liquidation and lender-loss accounting passed the isolated Cardano ledger lifecycle. The full lifecycle remains unverified on the public pools. This is an unaudited testnet demonstration with no periodic interest or promised yield.
+The VPS runs an observation keeper, freshness monitor, history worker and separate liquidation keeper per market. The tMIN keeper wallet [received 150 test ADA](https://preprod.cardanoscan.io/transaction/e48f4b2feb7066fe16b4afa797af675cfff70eea807e2ecd9f8d7758f2589648). The tUSDM lending wallet [received 300 test ADA](https://preprod.cardanoscan.io/transaction/d53ddb290a77f66a550b7fbdd657064a6f064a514c1fd7edd64cc461b6831adb), including its initial 120 test ADA deposit. Public deployment checks cover pool creation, supply and borrowing. Collateral changes, repayment, withdrawal, liquidation and lender-loss accounting passed on an isolated Cardano ledger and remain unverified on the public pools. This is an unaudited testnet demonstration with no periodic interest or promised yield.
 
 ## Local development
 
