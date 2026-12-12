@@ -5,6 +5,8 @@ import { parse } from "dotenv";
 import { defineConfig, type Connect } from "vite";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
 import { hasBundledBlueprint } from "../src/blueprint.js";
+import { MAINNET_FEEDS, pairId } from "../src/feed-catalog.js";
+import { poolService } from "../src/pool-service.js";
 import { feedSources, providerUnavailable, shareFeedRead } from "../src/feed-failover.js";
 import { resolveDevnetNetwork } from "../src/ledger.js";
 import { parseLendingDeployment, type LendingDeployment } from "../src/lending.js";
@@ -15,6 +17,8 @@ import { DweltOracle, isDirectMarket, nativeFeedIdentity, type NativeFeedDeploym
 
 const root = new URL("./", import.meta.url);
 const chainPrefix = "/api/demo/chain/";
+const mainnetPath = "/api/feeds/mainnet";
+const pools = poolService();
 const nativeHistoryPath = "/api/demo/native-history";
 const lendingConfigPath = "/api/demo/lending-config";
 let nativeChartHistory: { identity: string; ready: Promise<ReturnType<typeof nativeChartCache>> } | undefined;
@@ -140,10 +144,26 @@ const chainWrite = /^(?:tx\/submit|utils\/txs\/evaluate(?:\/utxos)?)$/;
 
 const demoApi: Connect.NextHandleFunction = (req, res, next) => {
   const path = new URL(req.url ?? "/", "http://localhost");
-  if (path.pathname !== "/api/feeds" &&
+  const mainnet = path.pathname === mainnetPath || path.pathname.startsWith(mainnetPath + "/");
+  if (!mainnet && path.pathname !== "/api/feeds" &&
       path.pathname !== nativeHistoryPath && path.pathname !== lendingConfigPath && !path.pathname.startsWith(chainPrefix)) return next();
 
   void (async () => {
+    if (mainnet) {
+      if (req.method !== "GET") {
+        res.setHeader("Allow", "GET");
+        return json(res, 405, { message: "Pool prices are read-only." });
+      }
+      if (path.search) return json(res, 400, { message: "Use a listed pool identifier." });
+      if (path.pathname === mainnetPath) {
+        const prices = await pools.list();
+        return json(res, prices.some(price => price.sample) ? 200 : 503, prices);
+      }
+      const feed = MAINNET_FEEDS.find(item => path.pathname === mainnetPath + "/" + pairId(item));
+      if (!feed) return json(res, 404, { message: "Unknown pool." });
+      const result = await pools.detail(feed);
+      return json(res, result.sample ? 200 : 503, result);
+    }
     const active = connection();
     if (path.pathname === lendingConfigPath) {
       if (req.method !== "GET") {
