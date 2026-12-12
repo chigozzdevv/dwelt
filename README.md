@@ -30,20 +30,29 @@ const unsubscribe = dwelt.subscribe("tUSDM/ADA", reading => {
 
 The subscription sends the current reading first. Call `unsubscribe()` when the view closes. For a single read, use `await dwelt.getPrice("tUSDM/ADA")`. For the latest 100 confirmed points, use `await dwelt.getHistory("tUSDM/ADA")`.
 
-The SDK defaults to `https://dwelt.trydepth.xyz`. Set `baseUrl` to use [your own server](spec/dwelt.md#start-a-server). Smart contracts can [verify the feed directly in Aiken](spec/dwelt.md#contract-integration). See the [HTTP and streaming reference](spec/dwelt.md#developer-api) for expiry and recovery.
-
 ## Proof of execution
 
-Each Cardano Preprod pool received **500 test ADA**. One borrower opened three loans for **77 test ADA** in total. The hashes link to Cardanoscan.
+Each Cardano Preprod pool received **500 test ADA**. One borrower opened **three loans totaling 77 test ADA**.
 
 | Operation | tMIN/ADA | tUSDM/ADA |
 | --- | --- | --- |
 | Register feed | [0eb58bc3…aea215dc](https://preprod.cardanoscan.io/transaction/0eb58bc3fd8e1f816f07ef8e41404953458a230268abed16cd498451aea215dc) | [3eef5f15…8c2a94a8](https://preprod.cardanoscan.io/transaction/3eef5f15fbc5a2d4e5bb57415b1f06798f2e5e696746bc1cdbcde4ce8c2a94a8) |
 | Publish observation | [c4e1402e…778ecbbc](https://preprod.cardanoscan.io/transaction/c4e1402e2c9304d940b58b5708168149a0a80cf197e01f2303d0d870778ecbbc) | [0bb76a15…57dc148b](https://preprod.cardanoscan.io/transaction/0bb76a15fe0b0fb24beeea8752c9b3c3cedaa539d7b86b07e97228f357dc148b) |
 | Create lending pool | [55402185…d7f73296](https://preprod.cardanoscan.io/transaction/554021850e2bb00acb23f4a3ddcecb1f3a2a04216905aee32fee2a4ed7f73296) | [8828bbc7…bfc18cff](https://preprod.cardanoscan.io/transaction/8828bbc7e10faeac498ba500c3060fd5910c170ba31fe66c65f1660abfc18cff) |
-| Supply liquidity | 60 ADA [c1369302…839f0781](https://preprod.cardanoscan.io/transaction/c136930266ce8eb02d2a37ca2fb976c39cf8242568e13a1066064cc3839f0781)<br>60 ADA [9f79f8de…b804be38](https://preprod.cardanoscan.io/transaction/9f79f8de5cc73a0e4cc2d6c9eddaa3d8da8b4fd6f6f65f2e182ab796b804be38)<br>380 ADA [5650a4d9…d2e8d9c2](https://preprod.cardanoscan.io/transaction/5650a4d9ca6fae11d0a61436270c4f1d2c8a01e749abe0609cb2ce38d2e8d9c2) | 120 ADA [d3fc65e8…b5723cbf](https://preprod.cardanoscan.io/transaction/d3fc65e819f49f1803855ef4496632864ff4fa992fe459fd7ddcce28b5723cbf)<br>380 ADA [8faa6c0f…61b242e4](https://preprod.cardanoscan.io/transaction/8faa6c0f79a3bc6981bdea1db82f1ff2f4eea434f354df076938eb6561b242e4) |
-| Borrow ADA | 40 ADA [832d6ed9…e84154c4](https://preprod.cardanoscan.io/transaction/832d6ed93c1d0fe8cab3bd80c8b58c6540720fdc23e3ce4d4633a803e84154c4) | 25 ADA [5f13e2e4…549e8d4c](https://preprod.cardanoscan.io/transaction/5f13e2e40eb1029f1fc49adcb5a199d6d4a79e062d4f76d4225568f4549e8d4c)<br>12 ADA [91232427…2a8168af](https://preprod.cardanoscan.io/transaction/91232427b4624da391bc99db679f490d5f46c004541b386c5a47b28b2a8168af) |
-| Collateral locked | 8,000,000,000 tMIN | 36 tUSDM · 24 tUSDM |
+
+| Market | Supplied | Transaction hash |
+| --- | ---: | --- |
+| tMIN/ADA | 60 ADA | [c1369302…839f0781](https://preprod.cardanoscan.io/transaction/c136930266ce8eb02d2a37ca2fb976c39cf8242568e13a1066064cc3839f0781) |
+| tMIN/ADA | 60 ADA | [9f79f8de…b804be38](https://preprod.cardanoscan.io/transaction/9f79f8de5cc73a0e4cc2d6c9eddaa3d8da8b4fd6f6f65f2e182ab796b804be38) |
+| tMIN/ADA | 380 ADA | [5650a4d9…d2e8d9c2](https://preprod.cardanoscan.io/transaction/5650a4d9ca6fae11d0a61436270c4f1d2c8a01e749abe0609cb2ce38d2e8d9c2) |
+| tUSDM/ADA | 120 ADA | [d3fc65e8…b5723cbf](https://preprod.cardanoscan.io/transaction/d3fc65e819f49f1803855ef4496632864ff4fa992fe459fd7ddcce28b5723cbf) |
+| tUSDM/ADA | 380 ADA | [8faa6c0f…61b242e4](https://preprod.cardanoscan.io/transaction/8faa6c0f79a3bc6981bdea1db82f1ff2f4eea434f354df076938eb6561b242e4) |
+
+| Collateral | Borrowed | Transaction hash |
+| --- | ---: | --- |
+| 8,000,000,000 tMIN | 40 ADA | [832d6ed9…e84154c4](https://preprod.cardanoscan.io/transaction/832d6ed93c1d0fe8cab3bd80c8b58c6540720fdc23e3ce4d4633a803e84154c4) |
+| 36 tUSDM | 25 ADA | [5f13e2e4…549e8d4c](https://preprod.cardanoscan.io/transaction/5f13e2e40eb1029f1fc49adcb5a199d6d4a79e062d4f76d4225568f4549e8d4c) |
+| 24 tUSDM | 12 ADA | [91232427…2a8168af](https://preprod.cardanoscan.io/transaction/91232427b4624da391bc99db679f490d5f46c004541b386c5a47b28b2a8168af) |
 
 The borrower placed swap orders for both tokens in [f46fe905…698bd453](https://preprod.cardanoscan.io/transaction/f46fe9056b7dfd46a81b3692735edd64077c7e4fe79a7b4c249ca0c1698bd453). The 40 ADA loan paid out 39.8 ADA after the 0.5% origination fee.
 
