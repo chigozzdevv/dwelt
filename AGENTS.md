@@ -1,6 +1,6 @@
 # Working on Dwelt
 
-Dwelt is a Cardano oracle. The Preprod feeds read Minswap V2 reserves on the same network as their validators. The lending app is a consumer of those feeds. Start with the [README](README.md) for deployment identities and run commands. [spec/dwelt.md](spec/dwelt.md) is the protocol specification.
+Dwelt is a Cardano oracle. The Preprod feeds verify Minswap V2 and SundaeSwap V3 reserves on the same network as their validators. The USDCx collateral preview has no lending contract. The lending app is a consumer of those feeds. Start with the [README](README.md) for deployment identities and run commands. [spec/dwelt.md](spec/dwelt.md) is the protocol specification.
 
 ## Code map
 

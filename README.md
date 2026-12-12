@@ -16,7 +16,7 @@ On Cardano Preprod, two lending markets use Dwelt to set borrowing limits for **
 ## How it works
 
 1. **Observe.** Anyone can submit an observation. Dwelt verifies pool identities and reserves on-chain. [Composite feeds](spec/dwelt.md#composite-feeds) require sufficient liquidity, recent reserve changes and price agreement.
-2. **Confirm.** A median filter dampens isolated spikes. After warm-up, both Preprod feeds limit price moves to 0.5% per minute.
+2. **Confirm.** A median filter dampens isolated spikes. After warm-up, Preprod feeds limit price moves to 0.5% per minute.
 3. **Read.** Both lending markets request a 30-minute TWAP. They reject a price if the last observation will be over six minutes old when the transaction expires.
 
 ## Developer quickstart
@@ -36,6 +36,8 @@ const unsubscribe = dwelt.subscribe("tUSDM/ADA", reading => {
 ```
 
 The subscription sends the current reading first. Call `unsubscribe()` when the view closes. For a single read, use `await dwelt.getPrice("tUSDM/ADA")`. For the latest 100 confirmed points, use `await dwelt.getHistory("tUSDM/ADA")`.
+
+For composite feeds use `new Dwelt({ network: "preprod", version: "v2" })`. [USDCx/ADA](https://dwelt.trydepth.xyz/v2/feeds/USDCx-ADA) checks Minswap V2 and SundaeSwap V3. A suspended reading includes the pool checks and returns `null` for the price.
 
 ## Proof of execution
 
@@ -83,6 +85,16 @@ The [Yaci suite](off-chain/src/lending.integration.test.ts#L27-L33) runs each sc
 | --- | --- | --- |
 | tMIN/ADA | [tMIN feed](deployments/preprod.json) | [tMIN pool](deployments/preprod-lending.json) |
 | tUSDM/ADA | [tUSDM feed](deployments/preprod-tusdm.json) | [tUSDM pool](deployments/preprod-tusdm-lending.json) |
+
+### Composite feeds
+
+| Pair | Sources | Registration | Current reading |
+| --- | --- | --- | --- |
+| [tMIN/ADA](deployments/preprod-tmin-v2.json) | Minswap V2 | [`f9115db8`](https://preprod.cardanoscan.io/transaction/f9115db8a73b91b28208e302d8f1331f7340eaae84e6f331e7508699862e97d1) | [API](https://dwelt.trydepth.xyz/v2/feeds/tMIN-ADA) |
+| [tUSDM/ADA](deployments/preprod-tusdm-v2.json) | Minswap V2 | [`0a1489f1`](https://preprod.cardanoscan.io/transaction/0a1489f100acd9c5b8f6a169a1d59342ab3c00224b001e7b31393f14efb0a78e) | [API](https://dwelt.trydepth.xyz/v2/feeds/tUSDM-ADA) |
+| [USDCx/ADA](deployments/preprod-usdcx-v2.json) | Minswap V2 and SundaeSwap V3 | [`aaa7cb59`](https://preprod.cardanoscan.io/transaction/aaa7cb5935b30e3b9168d55c0e0c1128359e0cb89a67745eebc34ff0c333741e) | [API](https://dwelt.trydepth.xyz/v2/feeds/USDCx-ADA) |
+
+The [V2 registry](https://dwelt.trydepth.xyz/v2/feeds) provides the address, policy ID and token name for each composite feed. Both lending markets pin their original feed identities. [USDCx in Borrow](http://127.0.0.1:5173/demo?pair=usdcx-ada-v2#borrow) is a read-only collateral preview.
 
 ### Native feeds, lending pools and Settings
 
@@ -165,6 +177,6 @@ The [oracle test](off-chain/src/oracle.integration.test.ts) moves the pool price
 
 We built the oracle, price history, keepers and lending demo. We adapted the MeshJS and Yaci setup from [cardano-init](https://github.com/chigozzdevv/dwelt/tree/f30d37c74c05458fc14b065f65d0b0248246c134) and replaced the gift-card example.
 
-[ContractsLibrary](https://github.com/input-output-hk/contracts-library) provides the Settings validator and transaction builders. Dwelt reads the [Minswap V2 pool format](spec/dwelt.md#pool-authentication). The React client uses TradingView Lightweight Charts and Geist fonts.
+[ContractsLibrary](https://github.com/input-output-hk/contracts-library) provides the Settings validator and transaction builders. Dwelt checks [DEX pool formats](spec/dwelt.md#sources) for Minswap V2, SundaeSwap V3 and WingRiders Rapid. The React client uses TradingView Lightweight Charts and Geist fonts.
 
 Dwelt is unaudited. The lending demo runs on Cardano Preprod with test assets.

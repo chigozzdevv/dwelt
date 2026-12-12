@@ -24,7 +24,7 @@ The state output holds the NFT, positive ADA and an inline [feed datum](../on-ch
 
 Registration and each observation reference the pool and Settings on the same ledger. The [pool reader](../on-chain/lib/source.ak) checks the payment script, one pool authentication token, the configured liquidity token and both asset identities. It decodes [Minswap V2's pool datum](https://github.com/minswap/minswap-dex-v2/blob/main/lib/amm_dex_v2/types.ak) and checks that the output covers both positive reserves. Using the declared reserves avoids counting deposits and accumulated fees as tradable liquidity.
 
-The manifests use [Minswap V2 identifiers](https://github.com/minswap/sdk). The reader orders reserves by the configured base and quote assets, regardless of their order in the datum.
+The two lending feeds use [Minswap V2 identifiers](https://github.com/minswap/sdk). The reader orders reserves by the configured base and quote assets, regardless of their order in the datum.
 
 ```text
 scale  = 10^12
@@ -36,7 +36,7 @@ All reserves use atomic units. On these Preprod feeds, a zero sample or insuffic
 
 ### Observation rules
 
-Both Preprod feeds use these [Settings](../off-chain/src/settings.ts). An authorized key can propose a change, including a pause. Applying it requires the configured one-hour delay.
+The lending feeds use these [Settings](../off-chain/src/settings.ts). An authorized key can propose a change, including a pause. Applying it requires the configured one-hour delay.
 
 | Parameter | Preprod value |
 | --- | --- |
@@ -64,7 +64,7 @@ For example, with a confirmed price of 100 and a pending sample of 100, one samp
 
 A [composite feed](../on-chain/validators/composite.ak) prices one native asset in ADA using one to three distinct pools on the same ledger. Its policy commits to the Settings identity, ordered pool rules, required votes, maximum spread and price lifetime. A pool cannot be added or replaced by a keeper.
 
-The price output uses the native feed datum. A second NFT under the same policy appends the byte `01` to the feed token name. Its output records the Settings depth floor and each pool’s token reserve, lovelace reserve and activity time. Both outputs must come from the same transaction and move together, preserving their respective deposits. Consumers reference only the price output and enforce a maximum age no greater than the feed’s configured lifetime.
+The price output uses the native feed datum. A second NFT under the same policy appends the byte `01` to the feed token name. Its output records the Settings depth floor and each pool’s token reserve, lovelace reserve and activity time. Both outputs must come from the same transaction and move together, preserving their respective deposits. Off-chain readers locate the price and activity NFTs in one address snapshot and reject mismatched transaction IDs. Consumers reference only the price output and enforce a maximum age no greater than the feed’s configured lifetime.
 
 ### Sources
 
@@ -75,6 +75,12 @@ Every update supplies a distinct reference input for each configured pool. The [
 | [Minswap V2](https://github.com/minswap/minswap-dex-v2/blob/main/lib/amm_dex_v2/types.ak) | `MSP` marker and pool LP token | ADA and token reserves declared in the datum |
 | [SundaeSwap V3](https://github.com/SundaeSwap-finance/sundae-contracts/blob/main/lib/types/pool.ak) | Pool NFT with prefix `000de140` and the datum identifier | Token balance and ADA less protocol fees, once the market opens |
 | [WingRiders Rapid](https://github.com/WingRiders/rapid-dex/blob/main/sdk/core/src/on-chain/transaction/create-pool.ts) | `P` marker and the share token named by the datum | Balances less treasury amounts and the 2 ADA pool deposit |
+
+### Preprod sources
+
+The [USDCx/ADA feed](../deployments/preprod-usdcx-v2.json) pins one Minswap V2 pool and one SundaeSwap V3 pool for the same six-decimal Preprod token. Both must qualify. Each pool requires 50,000 test ADA and a change of at least one basis point in both reserves within an hour. The maximum spread is 1%. The displayed spread compares the two raw reserve prices even when a pool fails the depth check. This diagnostic does not authorize a price.
+
+The [tMIN](../deployments/preprod-tmin-v2.json) and [tUSDM](../deployments/preprod-tusdm-v2.json) composite feeds each monitor one Minswap V2 pool with the same depth and activity requirements. These three feeds have separate identities from the feeds used in lending.
 
 ### Activity and agreement
 
@@ -101,7 +107,7 @@ Suspension clears the price, pending sample, depth, confirmations and cumulative
 
 ### Contract integration
 
-The [standalone Aiken package](../aiken.toml) depends only on `aiken-lang/stdlib` v4.0.0. To use a local checkout, copy [`lib/dwelt.ak`](../lib/dwelt.ak) into your app's `lib/` directory and run `aiken check`. Run `just test-reader` in Dwelt to test both Preprod feeds against archived on-chain datums.
+The [standalone Aiken package](../aiken.toml) depends only on `aiken-lang/stdlib` v4.0.0. To use a local checkout, copy [`lib/dwelt.ak`](../lib/dwelt.ak) into your app's `lib/` directory and run `aiken check`. Run `just test-reader` in Dwelt to test both lending feeds and a suspended USDCx registration against archived on-chain datums.
 
 1. Choose the [feed identity](../README.md#preprod-contracts) in your validator. Keep the policy, token name and expected assets independent of user input.
 2. In the transaction builder, resolve the current output holding the feed NFT at the pinned address. Include it as a reference input and set finite validity bounds. If the keeper spends that output before submission, resolve the new output and rebuild.
@@ -119,7 +125,7 @@ pub fn value_in_lovelace(tx: Transaction, units: Int, minimum_depth: Int) -> Int
 }
 ```
 
-Use `dwelt.preprod_tmin` for the tMIN market. Both presets require five confirmations and a 30-minute window. For a transaction with bounds `lower` and `upper`, the last observation must be at or before `lower` and at most six minutes old at `upper`. The [lending builder](../off-chain/src/lending.ts) and [validator](../on-chain/validators/lending.ak) demonstrate the full transaction using the [protocol reader](../on-chain/lib/reader.ak).
+Use `dwelt.preprod_tmin` for the tMIN market. The composite presets are `dwelt.preprod_tmin_v2`, `dwelt.preprod_tusdm_v2` and `dwelt.preprod_usdcx_v2`. All presets require five confirmations and a 30-minute window. For a transaction with bounds `lower` and `upper`, the last observation must be at or before `lower` and at most six minutes old at `upper`. The [lending builder](../off-chain/src/lending.ts) and [validator](../on-chain/validators/lending.ak) demonstrate the full transaction using the [protocol reader](../on-chain/lib/reader.ak).
 
 The reader selects the newest checkpoint at or before `lower − window`. It rejects missing history, insufficient confirmations, nonpositive prices and durations longer than twice the requested window.
 
@@ -145,7 +151,7 @@ The client uses a price only when the reading is `live`. Other states include `w
 
 ### Risk and liquidity
 
-Both public Preprod feeds can repeat unchanged reserves. Composite feeds enforce a separate activity deadline. The median filters isolated moves against a stable history, while persistent moves can affect the TWAP. A slow average can lag a real crash. Keepers must continue submitting observations for price-dependent actions to remain available.
+Both lending feeds can repeat unchanged reserves. Composite feeds enforce a separate activity deadline. The median filters isolated moves against a stable history, while persistent moves can affect the TWAP. A slow average can lag a real crash. Keepers must continue submitting observations for price-dependent actions to remain available.
 
 `anchor_ok` compares an independently authenticated price with the TWAP within an inclusive basis-point tolerance. `cost_to_move` estimates one round of constant-product arbitrage loss in quote units. It excludes fees and assumes arbitrage restores the original price. Neither pool depth nor this estimate guarantees the proceeds of selling collateral.
 
@@ -233,15 +239,17 @@ For a shared host, put the service behind HTTPS, disable proxy buffering for str
 
 ### Endpoints
 
-Substitute `tMIN-ADA` for `tUSDM-ADA` to switch pairs. The SDK accepts slash-separated names.
+The SDK defaults to `v1` for the tMIN and tUSDM lending feeds. Choose `version: "v2"` for composite feeds. Both versions support the same current, history and stream routes. The SDK accepts slash-separated names.
 
 | GET route | Response |
 | --- | --- |
 | `/v1/feeds` | Network, pair, asset units, token decimals, policy, token name, address and timing rules |
+| `/v2/feeds` | Composite registry for tMIN/ADA, tUSDM/ADA and USDCx/ADA |
+| `/v2/feeds/USDCx-ADA` | Current reading with pool depths, activity and source decisions |
 | `/v1/feeds/tUSDM-ADA` | Current reading, observation and expiry times, effective window and output reference |
 | `/v1/feeds/tUSDM-ADA/stream` | Server-sent events with the same JSON shape as the current reading |
 | `/v1/feeds/tUSDM-ADA/history?limit=100` | Up to 1,440 verified points, oldest first, including gaps and resets |
-| `/health` | HTTP 200 when both feeds are readable, 503 during startup or a read failure. Inspect each reading for freshness. |
+| `/health` | HTTP 200 when all registered feeds are readable, 503 during startup or a read failure. Inspect each reading for freshness. |
 
 ```sh
 curl -N https://dwelt.trydepth.xyz/v1/feeds/tUSDM-ADA/stream
