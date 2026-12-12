@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { maximumDebt, quoteLiquidation, type LendingLoan } from "../src/lending.js";
+import type { LendingLoan } from "../src/lending.js";
+import { maximumDebt, quoteLiquidation } from "../src/lending-quotes.js";
 import { ada, amount, shorten, units } from "./market";
 import { adaText, healthFactor, loanToValue, type TicketProps } from "./lending-market";
 import { AmountField } from "./lending-ticket";

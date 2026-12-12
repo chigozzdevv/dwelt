@@ -1,17 +1,12 @@
-import { BlockfrostProvider, YaciProvider, type BuiltTx } from "@meshsdk/core";
+import type { BuiltTx } from "@meshsdk/core";
 import { useEffect, useMemo, useState } from "react";
-import { DweltLending, LENDING_RISK, maximumDebt, quoteBorrow, type LendingSnapshot } from "../src/lending.js";
-import { resolveDevnetNetwork } from "../src/ledger.js";
+import type { DweltLending, LendingSnapshot } from "../src/lending.js";
+import { LENDING_RISK, maximumDebt, quoteBorrow } from "../src/lending-quotes.js";
 import { PRICE_SCALE } from "../src/price-scale.js";
+import type { Connection } from "./lending-client";
 import { units } from "./market";
 import { sameWalletAccount, walletAccount, type Session } from "./wallet";
 import { useNativeFeed, type DemoConfig } from "./native-feed";
-
-type Connection = {
-  market?: DweltLending;
-  provider: BlockfrostProvider | YaciProvider;
-  config: DemoConfig;
-};
 
 type Scope = { config?: DemoConfig; session: Session | null; revision: number; marketKey?: string };
 type State = {
@@ -72,17 +67,6 @@ export function marketState(data: State, scope: Scope, configError?: string) {
     pool, lastPool: snapshot?.pool, loans: snapshot?.loans, receipts: snapshot?.receipts };
 }
 
-async function connection(config: DemoConfig, session: Session | null): Promise<Connection> {
-  const url = new URL("/api/demo/chain/", window.location.origin).href;
-  const provider = config.kind === "yaci" ? new YaciProvider(url) : new BlockfrostProvider(url);
-  if (!config.connected || !(config.deployment || config.feed)) return { config, provider };
-  const network = config.network === "devnet" ? await resolveDevnetNetwork(provider) : config.network;
-  const input = { provider, network, wallet: session?.wallet };
-  const deployed = config.deployment;
-  const market = deployed ? new DweltLending({ ...input, deployment: deployed }) : undefined;
-  return { provider, market, config };
-}
-
 async function walletBalances(session: Session | null, connection: Connection) {
   if (!session) return undefined;
   if (connection.market) return connection.market.walletBalances();
@@ -136,7 +120,9 @@ export function useLending(session: Session | null, revision: number) {
     async function refresh() {
       try {
         if (!cached) {
-          cached = await connection(active, session);
+          const { connectMarket } = await import("./lending-client");
+          if (abort.signal.aborted) return;
+          cached = await connectMarket(active, session);
           if (abort.signal.aborted) return;
           setData(previous => ({ ...previous, connection: cached }));
         }

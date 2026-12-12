@@ -1,0 +1,24 @@
+import { BlockfrostProvider, YaciProvider } from "@meshsdk/core";
+import { DweltLending } from "../src/lending.js";
+import { resolveDevnetNetwork } from "../src/ledger.js";
+import type { DemoConfig } from "./native-feed";
+import type { Session } from "./wallet";
+
+export { BrowserWallet, deserializeAddress } from "@meshsdk/core";
+
+export type Connection = {
+  market?: DweltLending;
+  provider: BlockfrostProvider | YaciProvider;
+  config: DemoConfig;
+};
+
+export async function connectMarket(config: DemoConfig, session: Session | null): Promise<Connection> {
+  const url = new URL("/api/demo/chain/", window.location.origin).href;
+  const provider = config.kind === "yaci" ? new YaciProvider(url) : new BlockfrostProvider(url);
+  if (!config.connected || !(config.deployment || config.feed)) return { config, provider };
+  const network = config.network === "devnet" ? await resolveDevnetNetwork(provider) : config.network;
+  const input = { provider, network, wallet: session?.wallet };
+  const deployed = config.deployment;
+  const market = deployed ? new DweltLending({ ...input, deployment: deployed }) : undefined;
+  return { provider, market, config };
+}

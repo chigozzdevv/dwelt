@@ -1,8 +1,9 @@
-import { BrowserWallet, deserializeAddress } from "@meshsdk/core";
+import type { BrowserWallet } from "@meshsdk/core";
 
 type WalletAddresses = Pick<BrowserWallet, "getChangeAddress" | "getUsedAddresses" | "getUnusedAddresses">;
 
 export async function walletAccount(wallet: WalletAddresses) {
+  const { deserializeAddress } = await import("./lending-client");
   const [address, used, unused] = await Promise.all([
     wallet.getChangeAddress(), wallet.getUsedAddresses(), wallet.getUnusedAddresses(),
   ]);
@@ -21,10 +22,14 @@ export function sameWalletAccount(connected: readonly string[], current: readonl
 }
 
 export async function enableWallet(name: string) {
+  const { BrowserWallet } = await import("./lending-client");
   const wallet = await BrowserWallet.enable(name);
   if (await wallet.getNetworkId() !== 0) throw new Error("Switch your wallet to the demo testnet.");
   return { wallet, ...await walletAccount(wallet) };
 }
 
 export type Session = Awaited<ReturnType<typeof enableWallet>>;
-export const wallets = () => BrowserWallet.getInstalledWallets();
+export async function wallets() {
+  const { BrowserWallet } = await import("./lending-client");
+  return BrowserWallet.getInstalledWallets();
+}

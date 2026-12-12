@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { LENDING_RISK, quoteWithdrawal } from "../src/lending.js";
+import { LENDING_RISK, quoteWithdrawal } from "../src/lending-quotes.js";
 import { explorer, relativeTime, shorten, units, type DemoNetwork } from "./market";
 import { enableWallet, sameWalletAccount, wallets, type Session } from "./wallet";
 import { adaText, message, ratio, useLending, type LendingView, type Submit, type TicketProps } from "./lending-market";
@@ -42,11 +42,19 @@ function WalletMenu({ session, shown, show, onConnect, onDisconnect, connecting 
   onConnect: (name: string) => void; onDisconnect: () => void; connecting: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [available, setAvailable] = useState<Awaited<ReturnType<typeof wallets>> | null>();
   useEffect(() => {
-    if (shown) dialog.current?.showModal();
-    else dialog.current?.close();
-  }, [shown]);
-  const available = shown ? wallets() : [];
+    if (!shown) {
+      dialog.current?.close();
+      setAvailable(undefined);
+      return;
+    }
+    dialog.current?.showModal();
+    if (session) return;
+    let active = true;
+    void wallets().then(list => { if (active) setAvailable(list); }, () => { if (active) setAvailable(null); });
+    return () => { active = false; };
+  }, [shown, session]);
   const label = connecting ? "Connecting…" : session ? shorten(session.address) : "Connect wallet";
   return <>
     <button className="wallet-button" title={label} aria-label={label} type="button" aria-haspopup="dialog" disabled={connecting} onClick={() => show(true)}>
@@ -63,6 +71,8 @@ function WalletMenu({ session, shown, show, onConnect, onDisconnect, connecting 
           <button type="button" className="close-wallet" aria-label="Close wallet options" onClick={() => show(false)}>×</button>
         </div>
         {session ? <button type="button" onClick={() => { onDisconnect(); show(false); }}>Disconnect wallet</button>
+          : available === undefined ? <p role="status">Checking wallets…</p>
+          : available === null ? <p role="status">Could not load wallets. Reopen to retry.</p>
           : available.length ? available.map(option => <button key={option.id} type="button" onClick={() => {
             show(false);
             onConnect(option.id);

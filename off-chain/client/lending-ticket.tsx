@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { LENDING_RISK, collateralValue, maximumDebt, quoteBorrow, quoteSupply, quoteWithdrawal } from "../src/lending.js";
+import { LENDING_RISK, collateralValue, maximumDebt, quoteBorrow, quoteSupply, quoteWithdrawal } from "../src/lending-quotes.js";
 import { Metric } from "./metric";
 import { ada, amount, units } from "./market";
 import { adaText, borrowExample, collateralForDebt, healthFactor, inputUnits, loanToValue, type TicketProps } from "./lending-market";
