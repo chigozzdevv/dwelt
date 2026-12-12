@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { DweltOracle } from "../dist/oracle.js";
 import { KoiosPreprodProvider } from "../dist/koios-provider.js";
-import { createProvider, loadEnv, providerError, resolveNetwork } from "../dist/node.js";
+import { feedSources } from "../dist/feed-failover.js";
+import { createProvider, loadEnv, providerError, providerName, resolveNetwork } from "../dist/node.js";
 
 const file = process.argv[2];
 if (!file || process.argv.length !== 3) throw new Error("Use monitor-feed.mjs <native-feed.json>.");
@@ -15,37 +16,26 @@ const oracle = new DweltOracle({ provider, network, deployment });
 const backup = deployment.network === "preprod" && env.env.provider.kind === "blockfrost"
   ? new DweltOracle({ provider: new KoiosPreprodProvider(process.env.KOIOS_API_TOKEN?.trim() || undefined), network, deployment })
   : undefined;
+const fromSource = feedSources(oracle, backup);
 const stop = new AbortController();
 process.once("SIGINT", () => stop.abort());
 process.once("SIGTERM", () => stop.abort());
 let last;
-let backupUntil = 0;
 let intervalMs = 15_000;
 
 while (!stop.signal.aborted) {
   try {
-    let usedBackup = Boolean(backup && Date.now() < backupUntil);
-    let reading;
-    try { reading = await (usedBackup ? backup : oracle).read({ includePoolSpot: false }); }
-    catch (error) {
-      if (!backup) throw error;
-      if (usedBackup) {
-        reading = await oracle.read({ includePoolSpot: false });
-        usedBackup = false;
-        backupUntil = 0;
-      } else {
-        reading = await backup.read({ includePoolSpot: false });
-        usedBackup = true;
-        backupUntil = Date.now() + 300_000;
-      }
-    }
+    const { reading, source } = await fromSource(async selected => ({
+      reading: await selected.read({ includePoolSpot: false }),
+      source: selected === oracle ? providerName(env.env.provider) : "koios",
+    }));
     intervalMs = 15_000;
     const ageMs = Date.now() - Number(reading.lastObservationMs);
     const status = ageMs > deployment.maxStalenessMs ? "stale" : reading.status;
-    const identity = `${status}:${reading.feedOutRef}:${usedBackup}`;
+    const identity = `${status}:${reading.feedOutRef}:${source}`;
     if (identity !== last) {
       console.log(JSON.stringify({ event: "native-feed-health", status, output: reading.feedOutRef,
-        provider: usedBackup ? "koios" : env.env.provider.kind,
+        provider: source,
         observationAgeMs: ageMs, confirmations: reading.observations.toString(),
         effectiveWindowMs: reading.effectiveWindowMs?.toString() ?? null }));
       last = identity;
@@ -55,7 +45,7 @@ while (!stop.signal.aborted) {
       event: "native-feed-health", status: "unavailable", message: providerError(error),
     }));
     last = "unavailable";
-    intervalMs = Math.min(300_000, Math.max(60_000, intervalMs * 2));
+    intervalMs = Math.min(backup ? 30_000 : 300_000, intervalMs * 2);
   }
   try { await delay(intervalMs, undefined, { signal: stop.signal }); }
   catch (error) { if (!stop.signal.aborted) throw error; }

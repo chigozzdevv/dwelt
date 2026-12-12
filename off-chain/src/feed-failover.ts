@@ -1,16 +1,18 @@
-export function feedSources<S>(primary: S, backup?: S, canRetry: (error: unknown) => boolean = () => true) {
-  let retryPrimaryAt = 0;
+export function feedSources<S>(primary: S, backup?: S, canRetry = providerUnavailable) {
+  let retryBackupAt = 0;
   return async <T>(read: (source: S) => Promise<T>): Promise<T> => {
     if (backup === undefined) return read(primary);
-    const cooling = Date.now() < retryPrimaryAt;
     try {
-      return await read(cooling ? backup : primary);
+      return await read(primary);
     } catch (error) {
-      if (!canRetry(error)) throw error;
-      if (!cooling) retryPrimaryAt = Date.now() + 30_000;
-      const result = await read(cooling ? primary : backup);
-      if (cooling) retryPrimaryAt = 0;
-      return result;
+      if (!canRetry(error) || Date.now() < retryBackupAt) throw error;
+      try {
+        return await read(backup);
+      } catch (second) {
+        retryBackupAt = Date.now() + 60_000;
+        if (!canRetry(second)) throw second;
+        throw new AggregateError([error, second], "Both Preprod providers failed. Retrying the primary.");
+      }
     }
   };
 }

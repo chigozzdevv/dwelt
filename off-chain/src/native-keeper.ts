@@ -1,5 +1,5 @@
 import type { BuiltTx } from "@meshsdk/core";
-import { providerUnavailable } from "./feed-failover.js";
+import { feedSources, providerUnavailable } from "./feed-failover.js";
 import { type MarketInput, chainTime } from "./ledger.js";
 import { createWalletFromEnv, type DweltEnv } from "./node.js";
 import { DweltOracle, type NativeFeedDeployment } from "./oracle.js";
@@ -29,20 +29,9 @@ function checkWindow(built: BuiltTx, width: number) {
 type Source = { oracle: DweltOracle; provider: MarketInput["provider"] };
 
 export function keeperSources(primary: Source, backup?: () => Promise<Source>) {
-  let retryBackupAt = 0;
-  return async <T>(read: (source: Source) => Promise<T>): Promise<T> => {
-    try {
-      return await read(primary);
-    } catch (error) {
-      if (!backup || Date.now() < retryBackupAt || !(error instanceof UnusableTip || providerUnavailable(error))) throw error;
-      try {
-        return await read(await backup());
-      } catch (second) {
-        retryBackupAt = Date.now() + 60_000;
-        throw new AggregateError([error, second], "Both Preprod providers failed. Retrying the primary.");
-      }
-    }
-  };
+  const fromSource = feedSources(async () => primary, backup,
+    error => error instanceof UnusableTip || providerUnavailable(error));
+  return <T>(read: (source: Source) => Promise<T>) => fromSource(async connect => read(await connect()));
 }
 
 export function nativeKeeper(primary: Source, env: DweltEnv, deployment: NativeFeedDeployment) {

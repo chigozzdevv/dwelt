@@ -7,7 +7,7 @@ import { nodePolyfills } from "vite-plugin-node-polyfills";
 import { hasBundledBlueprint } from "../src/blueprint.js";
 import { MAINNET_FEEDS, pairId } from "../src/feed-catalog.js";
 import { poolService } from "../src/pool-service.js";
-import { feedSources, providerUnavailable, shareFeedRead } from "../src/feed-failover.js";
+import { feedSources, shareFeedRead } from "../src/feed-failover.js";
 import { resolveDevnetNetwork } from "../src/ledger.js";
 import { parseLendingDeployment, type LendingDeployment } from "../src/lending.js";
 import { nativeChartCache } from "../src/native-chart.js";
@@ -235,7 +235,7 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
           const identity = nativeHistoryIdentity({ network, provider }, deployment);
           const sources = providers.map(({ provider, kind }) =>
             nativeHistoryProvider(provider, kind, identity, kind === "blockfrost" ? 100 : undefined));
-          const cache = nativeChartCache(identity, feedSources(sources[0], sources[1], providerUnavailable));
+          const cache = nativeChartCache(identity, feedSources(sources[0], sources[1]));
           await cache.restore();
           return cache;
         })();
