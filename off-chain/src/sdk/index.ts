@@ -1,5 +1,6 @@
 import { checkExpiry, decimalPrice, feeds, type Feed, type History, type Pair, type Price } from "./feeds.js";
 
+export { type Source } from "./feeds.js";
 export { feeds, checkExpiry, type Feed, type History, type Pair, type Price };
 
 export type Options = { network: "preprod"; baseUrl?: string };
@@ -28,9 +29,15 @@ function validPoint(feed: Feed, point: History["points"][number] | Price) {
 
 function checkedPrice(feed: Feed, value: Price): Price {
   checkFeed(feed, value);
+  if (value.sources !== undefined && (!Array.isArray(value.sources) || value.sources.length < 1 || value.sources.length > 3 ||
+      !value.sources.every(s => ["minswap-v2", "sundae-v3", "wingriders-rapid"].includes(s?.protocol) &&
+        ["included", "outlier", "thin", "inactive", "unpriced", "eligible", "disagreement"].includes(s.status) &&
+        typeof s.depth === "string" && /^[1-9]\d{0,77}$/.test(s.depth) &&
+        (s.changedAfterMs === null || (Number.isSafeInteger(s.changedAfterMs) && s.changedAfterMs > 0 &&
+          s.changedAfterMs < value.observedAtMs))))) throw new Error("Invalid Dwelt sources");
   if (!validPoint(feed, value) || !Number.isSafeInteger(value.asOfMs) ||
       value.expiresAtMs !== value.observedAtMs + feed.maxStalenessMs ||
-      !["live", "warming", "paused", "stale", "thin"].includes(value.status) ||
+      !["live", "warming", "paused", "stale", "thin", "suspended"].includes(value.status) ||
       (value.status === "live") !== (value.twap !== null) ||
       value.observedAtMs > value.asOfMs || value.asOfMs > Date.now() + 30_000) {
     throw new Error("Invalid Dwelt reading");
@@ -114,6 +121,7 @@ export class Dwelt {
         !["loading", "empty", "live", "stale", "unavailable"].includes(value.status) ||
         !(value.fetchedAtMs === null || Number.isSafeInteger(value.fetchedAtMs)) ||
         !value.points.every((p, i, points) => validPoint(feed, p) && typeof p.continuityReset === "boolean" &&
+          (p.reservesChanged === undefined || typeof p.reservesChanged === "boolean") &&
           (p.freshnessGapBefore === null || (Number.isSafeInteger(p.freshnessGapBefore?.fromMs) &&
             p.freshnessGapBefore.toMs === p.confirmedAtMs && p.freshnessGapBefore.fromMs < p.freshnessGapBefore.toMs)) &&
           Number.isSafeInteger(p.confirmedAtMs) && p.confirmedAtMs >= p.observedAtMs &&

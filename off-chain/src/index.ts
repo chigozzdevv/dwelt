@@ -1,4 +1,6 @@
 export * from "./blueprint.js";
+export type { Aggregation, Limits, Rule } from "./reserves.js";
+export type { SourceReading } from "./aggregation.js";
 export * from "./direct-oracle.js";
 export * from "./fx.js";
 export * from "./ledger.js";

@@ -13,7 +13,9 @@ export type FeedSource = {
 export function priceSnapshot(feed: Feed, reading: PoolPriceReading): Price {
   const observedAtMs = Number(reading.lastObservationMs);
   const asOfMs = Number(reading.asOfMs);
-  const base = { ...identity(feed), observedAtMs, asOfMs, output: reading.feedOutRef,
+  const sources = reading.sources?.map(({ protocol, status, changedAfter, lovelace }) =>
+    ({ protocol, status, changedAfterMs: Number(changedAfter) || null, depth: lovelace.toString() }));
+  const base = { ...identity(feed), observedAtMs, asOfMs, output: reading.feedOutRef, ...(sources && { sources }),
     expiresAtMs: observedAtMs + feed.maxStalenessMs };
   if (!Number.isSafeInteger(observedAtMs) || !Number.isSafeInteger(asOfMs) ||
       observedAtMs > asOfMs || asOfMs > Date.now() + 30_000) throw new Error("Invalid chain time");
@@ -37,7 +39,7 @@ function historySnapshot(feed: Feed, snapshot: NativeChartSnapshot, limit: numbe
     points: snapshot.points.slice(-limit).map(point => {
       const { output, twapAtConfirmation: twap, continuityReset, freshnessGapBefore: gap } = point;
       return {
-        output, twap, price: twap === null ? null : decimalPrice(feed, twap),
+        output, twap, reservesChanged: point.reservesChanged, price: twap === null ? null : decimalPrice(feed, twap),
         observedAtMs: Number(point.observedAtMs), confirmedAtMs: Number(point.confirmedAtMs),
         effectiveWindowMs: point.effectiveWindowMs ? Number(point.effectiveWindowMs) : null,
         continuityReset, freshnessGapBefore: gap && { fromMs: Number(gap.fromMs), toMs: Number(gap.toMs) },

@@ -27,14 +27,22 @@ export type Pair = keyof typeof feeds;
 export type Feed = typeof feeds[Pair];
 type Identity = Pick<Feed, "network" | "pair" | "policyId" | "tokenName">;
 
+export type Source = {
+  protocol: "minswap-v2" | "sundae-v3" | "wingriders-rapid";
+  status: "included" | "outlier" | "thin" | "inactive" | "unpriced" | "eligible" | "disagreement";
+  changedAfterMs: number | null;
+  depth: string;
+};
+
 export type Price = Identity & {
+  sources?: Source[];
   observedAtMs: number;
   expiresAtMs: number;
   asOfMs: number;
   output: string;
 } & (
   | { status: "live"; price: string; twap: string; effectiveWindowMs: number }
-  | { status: "warming" | "stale" | "paused" | "thin"; price: null; twap: null; effectiveWindowMs: null }
+  | { status: "warming" | "stale" | "paused" | "thin" | "suspended"; price: null; twap: null; effectiveWindowMs: null }
 );
 
 export type History = Identity & {
@@ -47,6 +55,7 @@ export type History = Identity & {
     twap: string | null;
     effectiveWindowMs: number | null;
     output: string;
+    reservesChanged?: boolean;
     continuityReset: boolean;
     freshnessGapBefore: { fromMs: number; toMs: number } | null;
   }[];

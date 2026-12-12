@@ -36,6 +36,8 @@ while (!stop.signal.aborted) {
     if (identity !== last) {
       console.log(JSON.stringify({ event: "native-feed-health", status, output: reading.feedOutRef,
         provider: source,
+        pools: reading.sources?.map(({ protocol, status, changedAfter }) =>
+          ({ protocol, status, changedAfterMs: Number(changedAfter) || null })),
         observationAgeMs: ageMs, confirmations: reading.observations.toString(),
         effectiveWindowMs: reading.effectiveWindowMs?.toString() ?? null }));
       last = identity;

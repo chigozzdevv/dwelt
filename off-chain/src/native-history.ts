@@ -62,7 +62,7 @@ export function nativeHistoryIdentity(input: FeedInput, deployment: NativeFeedDe
     throw new Error("The native feed manifest has invalid assets or read parameters.");
   }
   return { network, address: oracle.address, policyId: oracle.policyId, tokenName: feedName,
-    unit: oracle.policyId + feedName, registrationSeed, base: source.base, quote: source.quote,
+    ...(deployment.aggregation && { composite: true }), unit: oracle.policyId + feedName, registrationSeed, base: source.base, quote: source.quote,
     windowMs, maxStalenessMs, warmup, scale: PRICE_SCALE.toString() };
 }
 type Identity = ReturnType<typeof nativeHistoryIdentity>;
@@ -195,8 +195,11 @@ function verifiedState(row: HistoryTx, tx: TxInfo, outputs: UTxO[], feed: Identi
   const datum = decodeFeed(utxo.output.plutusData);
   const confirmed = BigInt(tx.confirmedAtMs);
   const latestCheckpoint = datum.checkpoints[0];
+  const suspended = feed.composite && datum.price === 0n && datum.depth === 0n && datum.pendingPrice === 0n &&
+    datum.observations === 0n && datum.cumulative === 0n && datum.checkpoints.length === 1 &&
+    latestCheckpoint.time === datum.lastObservationMs && latestCheckpoint.cumulative === 0n;
   if (!sameAsset(datum.base, feed.base) || !sameAsset(datum.quote, feed.quote) ||
-      datum.price <= 0n || datum.pendingPrice <= 0n || datum.depth <= 0n ||
+      (!suspended && (datum.price <= 0n || datum.pendingPrice <= 0n || datum.depth <= 0n)) ||
       datum.cumulative < 0n || datum.observations < 0n || datum.observations > 36n ||
       datum.lastObservationMs <= 0n || datum.lastObservationUpperMs <= datum.lastObservationMs ||
       confirmed < datum.lastObservationMs || confirmed > datum.lastObservationUpperMs ||

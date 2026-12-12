@@ -54,7 +54,7 @@ it("keeps exact decimal prices for both token precisions, including small tMIN a
 });
 
 it("withholds unusable readings even if a cached provider reports a live TWAP", () => {
-  for (const status of ["thin", "paused", "stale", "warming"] as const) {
+  for (const status of ["thin", "paused", "stale", "warming", "suspended"] as const) {
     expect(priceSnapshot(feed, { ...reading, status })).toMatchObject({ status, price: null, twap: null });
   }
   const past = BigInt(now - feed.maxStalenessMs);
@@ -157,4 +157,12 @@ it("expires the last event while disconnected, resumes after backoff and cancels
   await vi.advanceTimersByTimeAsync(400_000);
   expect(request).toHaveBeenCalledTimes(2);
   expect(events).toHaveLength(3);
+});
+
+it("reports source eligibility without exposing a price on quorum loss", async () => {
+  const { client } = await listen(async () => ({ ...reading, status: "suspended", sources: [{
+    protocol: "sundae-v3", tokens: 1000n, lovelace: 10000n, changedAfter: 0n, price: 100n, status: "inactive",
+  }] }));
+  expect(await client.getPrice(feed.pair)).toMatchObject({ status: "suspended", price: null, twap: null,
+    sources: [{ protocol: "sundae-v3", depth: "10000", status: "inactive", changedAfterMs: null }] });
 });

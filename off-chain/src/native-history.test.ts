@@ -208,3 +208,19 @@ it("resumes Yaci's paginated indexes at the archived count and caps by safe heig
   const adapter = nativeHistoryProvider(chain, "yaci", identity, 0);
   expect(await adapter.transactions(123, 127, 24)).toEqual([124, 125, 126, 127].map(row));
 });
+
+it("accepts an empty baseline only for a composite feed and never returns a suspended TWAP", () =>
+  withArchive(async (legacy, state) => {
+    const chain = ledger([100], 112);
+    const output = feedOutput(100);
+    const observed = BigInt(time(100)) * 1_000n - 1_000n;
+    output.output.plutusData = serializeData(mConStr0([
+      mConStr0([base.policyId, base.tokenName]), mConStr0(["", ""]), 0, observed, observed + 2_000n,
+      0, 0, 0, 0, [mConStr0([observed, 0])],
+    ]), "Mesh");
+    chain.source.outputs.mockResolvedValue([output]);
+    await expect(legacy.sync(chain.source)).rejects.toThrow(/inconsistent/);
+    const composite = new NativeFeedArchive(state, { ...identity, composite: true });
+    expect(await composite.sync(chain.source)).toMatchObject({ added: 1 });
+    expect((await composite.status()).latest).toMatchObject({ depth: "0", twapAtConfirmation: null });
+  }));

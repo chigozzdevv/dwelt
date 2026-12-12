@@ -22,6 +22,8 @@ import {
   validity,
 } from "@meshsdk/core";
 
+import { activityData, consensus, readActivity, type SourceReading, track } from "./aggregation.js";
+import { type Aggregation, readPools, rulesData, rulesFor } from "./reserves.js";
 import { scriptFromBlueprint } from "./blueprint.js";
 import { asBytes, asInt, decodeData, fieldsOf, type PlutusData } from "./data.js";
 import { type FxOracle, fxReportStatus, readFxOracle } from "./fx.js";
@@ -34,6 +36,8 @@ import { type DweltParams, readSettings, settingsRefFor, type SettingsDeployment
 
 export type MarketConfig = { windowMs: number; maxStalenessMs: number; warmup: number };
 export type FeedConfig = {
+  aggregation?: Aggregation;
+  maxStalenessMs?: number;
   settings: SettingsDeployment;
   source: PoolSource;
   poolAddress: string;
@@ -97,7 +101,8 @@ export type NativePriceReading = {
 };
 export type PoolPriceReading = {
   kind?: "pool";
-  status: "live" | "paused" | "warming" | "stale" | "thin";
+  status: "live" | "paused" | "warming" | "stale" | "thin" | "suspended";
+  sources?: SourceReading[];
   price: bigint;
   twap: bigint | null;
   depth: bigint;
@@ -276,6 +281,10 @@ export function readTwap(datum: FeedDatum, config: MarketConfig, lower: bigint, 
 
 function feedScript(config: FeedConfig, networkId: number, version: FeedVersion) {
   const settings = settingsRefFor(config.settings, networkId);
+  if (config.aggregation !== undefined) {
+    if (version !== "native") throw new Error("Composite pricing requires a native feed.");
+    return scriptFromBlueprint("composite.mint", [settings.policyId, settings.tokenName, rulesData(rulesFor(config))]);
+  }
   const name = version === "legacy" ? "feed" : version;
   return scriptFromBlueprint(`${name}.mint`, [settings.policyId, settings.tokenName, poolSourceData(config.source)]);
 }
@@ -333,27 +342,36 @@ export async function registerFeed(
   if (config.tracked && config.feedVersion) throw new Error("Select a native or tracked pool feed.");
   const version = config.tracked ? "tracked" : config.feedVersion ?? "legacy";
   const script = feedScript(config, networkId, version);
-  const [state, pool, payer] = await Promise.all([
-    readSettings(provider, settings), readPool(provider, config.poolAddress, config.source), builder.readPayer(wallet),
+  const [state, payer] = await Promise.all([
+    readSettings(provider, settings), builder.readPayer(wallet),
   ]);
   const chosen = config.registrationSeed;
   const seed = payer.utxos.find(({ txHash, outputIndex, script }) =>
     (version !== "native" || !script) && (!chosen || (txHash === chosen.txHash && outputIndex === chosen.outputIndex)));
   if (!seed) throw new Error(chosen ? "The recorded feed registration seed is spent or unavailable." :
     "The wallet has no seed UTxO for this feed.");
-  const sample = poolSample(pool, config.source);
-  assertObservationAllowed(state.params, sample);
   const range = await validityAtTip(input, state.params.maxWidthMs);
+  const members = config.aggregation ? await readPools(provider, rulesFor(config), range.from) : undefined;
+  const pools = members?.map(s => s.utxo) ?? [await readPool(provider, config.poolAddress, config.source)];
+  const sample = members ? { price: 0n, depth: 0n } : poolSample(pools[0], config.source);
+  assertObservationAllowed(state.params, members ? undefined : sample);
   const seedData = mConStr0([seed.txHash, seed.outputIndex]);
   const feedName = core.blake2b.hash(core.HexBlob(serializeData(seedData, "Mesh")), 28);
   const feedPolicy = resolveScriptHash(script.code, script.version);
   const initial = initialFeed(config.source, sample, range);
+  const assets: Record<string, bigint> = { [feedName]: 1n };
+  if (members) assets[feedName + "01"] = 1n;
   const built = await builder.build([
-    spend.pubKey({ utxo: seed }), referenceInput({ utxo: state.utxo }), referenceInput({ utxo: pool }), validity(range),
-    mint.plutus({ script, assets: { [feedName]: 1n },
-      redeemer: { data: (tx) => mConStr0([seedData, tx.referenceInput(pool), tx.output("feed")]) } }),
+    spend.pubKey({ utxo: seed }), referenceInput({ utxo: state.utxo }), ...pools.map(utxo => referenceInput({ utxo })), validity(range),
+    mint.plutus({ script, assets,
+      redeemer: { data: tx => members
+        ? mConStr0([seedData, pools.map(p => tx.referenceInput(p)), tx.output("feed"), tx.output("activity")])
+        : mConStr0([seedData, tx.referenceInput(pools[0]), tx.output("feed")]) } }),
     output({ label: "feed", address: builder.scriptAddress(script), value: { lovelace: 15_000_000n, [feedPolicy + feedName]: 1n },
-      datum: { type: "inline", data: config.tracked ? trackedData(initial, pool.input, 0n) : feedData(initial) } }),
+      datum: { type: "inline", data: config.tracked ? trackedData(initial, pools[0].input, 0n) : feedData(initial) } }),
+    ...(members ? [output({ label: "activity", address: builder.scriptAddress(script),
+      value: { lovelace: 5_000_000n, [feedPolicy + feedName + "01"]: 1n },
+      datum: { type: "inline", data: activityData(members.map(m => m.snapshot), state.params.minDepth) } })] : []),
   ], { payer: wallet, canSelect: (candidate) => version !== "native" || !candidate.script });
   return { built, feedName, registrationSeed: { txHash: seed.txHash, outputIndex: seed.outputIndex } };
 }
@@ -366,9 +384,9 @@ export async function registerNativeFeed(
   return { built, deployment: { ...config, feedVersion, feedName, registrationSeed, network: selectedNetwork(input.network) } };
 }
 
-function assertObservationAllowed(params: DweltParams, sample: Sample): void {
+function assertObservationAllowed(params: DweltParams, sample?: Sample): void {
   if (params.paused) throw new Error("Dwelt observations are paused in Settings.");
-  if (sample.depth < BigInt(params.minDepth)) throw new Error("The source pool's quote reserve is below Settings' minimum depth.");
+  if (sample && sample.depth < BigInt(params.minDepth)) throw new Error("The source pool's quote reserve is below Settings' minimum depth.");
 }
 
 export class DweltOracle {
@@ -426,7 +444,7 @@ export class DweltOracle {
     if (!Number.isSafeInteger(windowMs) || windowMs <= 0) throw new Error("The price window must be a positive whole number of milliseconds.");
     const [{ utxo, datum, poolRef, changedAfter }, settings, now, pool, fx] = await Promise.all([
       this.current(), readSettings(provider, this.settings), chainTime(provider),
-      options.includePoolSpot === false ? undefined
+      deployment.aggregation || options.includePoolSpot === false ? undefined
         : readPool(provider, deployment.poolAddress, deployment.source).catch(() => undefined),
       deployment.usd ? readFxOracle(provider, deployment.usd.fx).catch(() => undefined) : undefined,
     ]);
@@ -440,18 +458,30 @@ export class DweltOracle {
     let status: PoolPriceReading["status"] = "live";
     if (settings.params.paused) status = "paused";
     else if (sourceStale || time - lastObservationMs > BigInt(deployment.maxStalenessMs)) status = "stale";
+    else if (deployment.aggregation && depth === 0n) status = "suspended";
     else if (depth < BigInt(settings.params.minDepth)) status = "thin";
     else if (sourceWarming || twap === null) status = "warming";
+    let sources: SourceReading[] | undefined;
+    if (deployment.aggregation) {
+      const rules = rulesFor(deployment);
+      const activity = await readActivity(provider, utxo, this.unit, rules.pools.length, lastObservationMs);
+      const result = consensus(rules, activity.states, activity.minDepth,
+        { from: Number(lastObservationMs), until: Number(datum.lastObservationUpperMs) });
+      if ((result.quote?.price ?? 0n) !== datum.pendingPrice || (result.quote?.depth ?? 0n) !== depth) {
+        throw new Error("Pool activity does not match the confirmed feed output.");
+      }
+      sources = result.sources;
+    }
     const spot = pool ? poolSample(pool, deployment.source).price : null;
     const marketTwap = sourceStale || sourceWarming ? null : twap;
-    return { status, price, twap, depth, asOfMs: time, lastObservationMs,
+    return { status, price, twap, depth, sources, asOfMs: time, lastObservationMs,
       lastObservationUpperMs: datum.lastObservationUpperMs, feedOutRef: outRef(utxo), changedAfter,
       poolOutRef: poolRef ? `${poolRef.txHash}#${poolRef.outputIndex}` : undefined,
       nextObservationMs: datum.lastObservationUpperMs + BigInt(settings.params.minGapMs), observations, checkpoints, spot,
       latestPoolOutRef: pool ? outRef(pool) : undefined,
       windowMs: history?.effectiveWindowMs ?? BigInt(windowMs), effectiveWindowMs: history?.effectiveWindowMs ?? null,
       pendingPrice: datum.pendingPrice, nativeReading: status === "live" && this.version !== "tracked" ? history ?? undefined : undefined,
-      costToMove: { fivePercent: costToMove(depth, 500), tenPercent: costToMove(depth, 1_000) },
+      costToMove: deployment.aggregation ? undefined : { fivePercent: costToMove(depth, 500), tenPercent: costToMove(depth, 1_000) },
       usd: deployment.usd ? readUsdPrice(fx, deployment.usd.fx.maxAgeMs, time, price, marketTwap, spot) : undefined,
     };
   }
@@ -554,16 +584,39 @@ export class DweltOracle {
   async observe(maxValidityMs?: number, state?: PoolFeedState, reference?: UTxO["input"]): Promise<BuiltTx> {
     const { provider, deployment, wallet } = this.input;
     if (!wallet) throw new Error("Connect a funded wallet to publish an observation.");
-    const [{ utxo, datum, poolRef, changedAfter }, settings, pool, witness] = await Promise.all([
-      state ?? this.current(), readSettings(provider, this.settings), readPool(provider, deployment.poolAddress, deployment.source),
+    const [{ utxo, datum, poolRef, changedAfter }, settings, witness, single] = await Promise.all([
+      state ?? this.current(), readSettings(provider, this.settings),
       reference === undefined ? { payer: wallet, script: this.script } : this.referenceWitness(reference),
+      deployment.aggregation ? undefined : readPool(provider, deployment.poolAddress, deployment.source),
     ]);
-    const sample = poolSample(pool, deployment.source);
+    const sample = single && poolSample(single, deployment.source);
     assertObservationAllowed(settings.params, sample);
     const maxWidth = Math.min(maxValidityMs ?? settings.params.maxWidthMs, settings.params.maxWidthMs);
     const range = await validityAtTip(this.input, maxWidth);
     const nextAt = datum.lastObservationUpperMs + BigInt(settings.params.minGapMs);
     if (BigInt(range.from) < nextAt) throw new Error(`The next observation is eligible at ${new Date(Number(nextAt)).toISOString()}.`);
+    if (!single || !sample) {
+      const rules = rulesFor(deployment);
+      const [previous, members] = await Promise.all([
+        readActivity(provider, utxo, this.unit, rules.pools.length, datum.lastObservationMs),
+        readPools(provider, rules, range.from),
+      ]);
+      const states = track(rules, previous.states, members.map(m => m.snapshot), datum.lastObservationMs, settings.params.minDepth);
+      const { quote } = consensus(rules, states, settings.params.minDepth, range);
+      const next = !quote || !datum.depth || BigInt(range.from) - datum.lastObservationMs > BigInt(rules.maxAge)
+        ? initialFeed(deployment.source, quote ?? { price: 0n, depth: 0n }, range)
+        : applySample(datum, quote, range, settings.params, "native");
+      return this.builder.build([
+        referenceInput({ utxo: settings.utxo }), ...members.map(m => referenceInput({ utxo: m.utxo })), validity(range),
+        ...[utxo, previous.utxo].map(input => spend.plutus({ utxo: input, script: witness.script,
+          redeemer: { data: tx => mConStr0([members.map(m => tx.referenceInput(m.utxo)), tx.output("feed"), tx.output("activity")]) } })),
+        output({ label: "feed", address: this.address, value: { lovelace: lovelace(utxo), [this.unit]: 1n },
+          datum: { type: "inline", data: feedData(next) } }),
+        output({ label: "activity", address: this.address, value: { lovelace: lovelace(previous.utxo), [this.unit + "01"]: 1n },
+          datum: { type: "inline", data: activityData(states, settings.params.minDepth) } }),
+      ], { payer: witness.payer, canSelect: candidate => !candidate.script });
+    }
+    const pool = single;
     const next = applySample(datum, sample, range, settings.params, this.version === "native" ? "native" : "legacy");
     const tracked = poolRef !== undefined && changedAfter !== undefined ? { poolRef, changedAfter } : undefined;
     const nextDatum = tracked ? trackedData(next, pool.input,

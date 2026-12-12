@@ -4,6 +4,7 @@ import { type BuiltTx, type NetworkInput, TxBuilder } from "@meshsdk/core";
 
 import { clearAdaDelivery, recordAdaDelivery, restoreAdaDelivery } from "./ada-delivery.js";
 import { chainTime, type MarketInput, outRef } from "./ledger.js";
+import { readPools, rulesFor } from "./reserves.js";
 import { nativeKeeper } from "./native-keeper.js";
 import {
   createProvider, createWalletFromEnv, type DweltEnv, loadDeployment, providerError, resolveNetwork,
@@ -147,13 +148,17 @@ async function configForRegistration(context: NativeWallet, env: DweltEnv, sourc
       (quoteDecimals !== undefined && !isValidDecimals(quoteDecimals))) {
     throw new Error("Invalid pool identity, asset units, price window or feed freshness configuration.");
   }
-  const pool = await readPool(provider, poolAddress, source);
-  if (!manifest.settings && poolSample(pool, source).depth < BigInt(DEFAULT_PARAMS.minDepth)) {
-    throw new Error("The selected pool falls below the public feed's minimum depth.");
+  if (manifest.aggregation !== undefined) {
+    await readPools(provider, rulesFor(manifest), await chainTime(provider));
+  } else {
+    const pool = await readPool(provider, poolAddress, source);
+    if (!manifest.settings && poolSample(pool, source).depth < BigInt(DEFAULT_PARAMS.minDepth)) {
+      throw new Error("The selected pool falls below the public feed's minimum depth.");
+    }
   }
   const settings = manifest.settings ??
     await ensureSettings(context, stage, DEFAULT_PARAMS, manifest.applyDelay ?? (env.provider.kind === "yaci" ? 0 : 3_600_000));
-  return { settings, source, poolAddress, baseSymbol, baseDecimals, quoteSymbol: quoteSymbol ?? "ADA",
+  return { settings, source, poolAddress, aggregation: manifest.aggregation, baseSymbol, baseDecimals, quoteSymbol: quoteSymbol ?? "ADA",
     quoteDecimals: quoteDecimals ?? 6, windowMs, maxStalenessMs, warmup };
 }
 
@@ -273,7 +278,7 @@ export async function runNativeCommand(command: string, args: string[], env: Dwe
   if (readOnly) {
     const windowMs = args[1] === undefined ? undefined : Number(args[1]);
     if (windowMs !== undefined && !/^\d+$/.test(args[1])) throw new Error("The window is a whole number of milliseconds.");
-    show({ ...identity, priceScale: PRICE_SCALE, source: deployment.source,
+    show({ ...identity, priceScale: PRICE_SCALE, source: deployment.source, aggregation: deployment.aggregation,
       baseSymbol: deployment.baseSymbol, baseDecimals: deployment.baseDecimals,
       quoteSymbol: deployment.quoteSymbol, quoteDecimals: deployment.quoteDecimals, ...await oracle.read({ windowMs }) });
     return;
