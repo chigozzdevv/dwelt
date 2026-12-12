@@ -1,13 +1,12 @@
 import { deserializeAddress, type UTxO } from "@meshsdk/core";
-import { Agent } from "undici";
 
 import { asBytes, asInt, decodeData, fieldsOf, type PlutusData } from "./data.js";
+import { POOLS } from "./feed-catalog.js";
 import { hasAsset, lovelace } from "./ledger.js";
 import { ADA, PRICE_SCALE, samplePoolReserves, type AssetId, type PoolSource } from "./pool.js";
 import { DEFAULT_PARAMS } from "./settings.js";
-import { publisherDnsLookup } from "./venue-fetch.js";
+import { koios } from "./chain-reads.js";
 
-const KOIOS_URL = "https://api.koios.rest/api/v1/";
 const QUOTE_WINDOW_MS = 15 * 60_000;
 const MINUTE_MS = 60_000;
 const MAX_POOL_STATES = 48;
@@ -15,29 +14,16 @@ const MAX_READ_MS = 20_000;
 const MIN_RESERVE_CHANGES = 2;
 const SUNDAE_POOL_NFT_PREFIX = "000de140";
 
-export const NIGHT_ASSET = {
-  policyId: "0691b2fecca1ac4f53cb6dfb00b7013e561d1f34403b957cbb5af1fa",
-  tokenName: "4e49474854",
-};
-export const USDCX_ASSET = {
-  policyId: "1f3aec8bfe7ea4fe14c5f121e2a92e301afe414147860d557cac7e34",
-  tokenName: "5553444378",
-};
+export const NIGHT_ASSET = POOLS.NIGHT.source.base;
+export const USDCX_ASSET = POOLS.USDCx.source.base;
 
-const minswap = {
-  protocol: "minswap-v2",
-  address: "addr1z84q0denmyep98ph3tmzwsmw0j7zau9ljmsqx6a4rvaau66j2c79gy9l76sdg0xwhd7r0c0kna0tycz4y5s6mlenh8pq777e2a",
-  poolScriptHash: "ea07b733d932129c378af627436e7cbc2ef0bf96e0036bb51b3bde6b",
-  authPolicy: "f5808c2c990d86da54bfc97d89cee6efa20cd8461616359478d96b4c",
-  authName: "4d5350",
-} as const;
 type PoolLocator = { address: string; pair: string; maxAgeMs: number };
 type MinswapPool = PoolLocator & PoolSource & { protocol: "minswap-v2"; lpName: string };
 type SundaePool = PoolLocator & { protocol: "sundae-v3"; policyId: string; identifier: string; tokenName: string };
 type PinnedPool = MinswapPool | SundaePool;
 export const NIGHT_ADA_POOL = {
-  ...minswap, base: NIGHT_ASSET, quote: ADA, pair: "NIGHT/ADA", maxAgeMs: 10 * MINUTE_MS,
-  lpName: "e74c52975908a612d5ce68327040d449aae99f8b463bb6de046a1b23c5713169",
+  ...POOLS.NIGHT.source, protocol: "minswap-v2", address: POOLS.NIGHT.poolAddress,
+  pair: "NIGHT/ADA", maxAgeMs: 10 * MINUTE_MS,
 } satisfies MinswapPool;
 const sundaeAdaUsdcxId = "bdf5e1ccc9aea3c8d587cc6b6fb74ea531538e96ab8cb7d56238698e";
 export const SUNDAE_ADA_USDCX_POOL = {
@@ -59,7 +45,7 @@ type OutputRow = {
   inline_datum?: { bytes: string };
   asset_list: { policy_id: string; asset_name: string; quantity: string }[];
 };
-type TransactionRow = {
+export type TransactionRow = {
   tx_hash: string;
   tx_timestamp: number;
   absolute_slot: number;
@@ -78,29 +64,9 @@ export type PoolReading = {
   observations: PoolObservation[];
 };
 type ReadOptions = { now?: () => number; fetch?: typeof fetch };
-type FetchDispatcher = NonNullable<RequestInit["dispatcher"]>;
-
-let dispatcher: Agent | undefined;
 
 function queryKoios(request: typeof fetch, signal: AbortSignal) {
-  const useDoh = process.env.DWELT_CHAIN_DOH === "1";
-  if (useDoh) {
-    dispatcher ??= new Agent({ connect: { lookup: publisherDnsLookup(), rejectUnauthorized: true } });
-  }
-  return async <Row>(path: string, body: unknown): Promise<Row[]> => {
-    const result = await request(new URL(path, KOIOS_URL), {
-      method: "POST",
-      headers: { accept: "application/json", "content-type": "application/json" },
-      body: JSON.stringify(body),
-      redirect: "error",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
-      ...(useDoh ? { dispatcher: dispatcher as unknown as FetchDispatcher } : {}),
-    });
-    if (!result.ok) throw new Error(`Koios mainnet ${path.split("?")[0]} returned HTTP ${result.status}.`);
-    const rows: unknown = await result.json();
-    if (!Array.isArray(rows)) throw new Error("Koios mainnet did not return pool ledger data.");
-    return rows as Row[];
-  };
+  return <Row>(path: string, body: unknown) => koios<Row>(path, body, "mainnet", { request, signal, timeoutMs: 8_000 });
 }
 
 type PoolQuery = ReturnType<typeof queryKoios>;
@@ -133,11 +99,12 @@ function sampleSundaeReserves(utxo: UTxO, pool: SundaePool): PoolReserves {
   return { price, baseReserve, quoteReserve };
 }
 
-function reservesAt(row: OutputRow, pool: PinnedPool): ReserveOutput | undefined {
-  const address = row.address ?? row.payment_addr?.bech32;
+export function reservesAt(row: OutputRow, pool: Omit<MinswapPool, "pair" | "maxAgeMs"> | SundaePool): ReserveOutput | undefined {
+  const address = row?.address ?? row?.payment_addr?.bech32;
   if (!address || (pool.protocol === "minswap-v2" && address !== pool.address) || !row.inline_datum?.bytes ||
       !/^[0-9a-f]{64}$/.test(row.tx_hash) || !Number.isSafeInteger(row.tx_index) || row.tx_index < 0 ||
       !Array.isArray(row.asset_list)) return;
+  if (row.asset_list.some(asset => !asset || typeof asset.policy_id !== "string" || typeof asset.asset_name !== "string")) return;
   const utxo: UTxO = {
     input: { txHash: row.tx_hash, outputIndex: row.tx_index },
     output: {
@@ -148,6 +115,9 @@ function reservesAt(row: OutputRow, pool: PinnedPool): ReserveOutput | undefined
       ],
     },
   };
+  const { amount } = utxo.output;
+  if (amount.some(asset => typeof asset.quantity !== "string" || !/^[1-9]\d*$/.test(asset.quantity)) ||
+      new Set(amount.map(asset => asset.unit)).size !== amount.length) return;
   try {
     const reserves = pool.protocol === "minswap-v2" ? samplePoolReserves(utxo, pool) : sampleSundaeReserves(utxo, pool);
     return { ...utxo.input, ...reserves };
