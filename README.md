@@ -18,9 +18,9 @@ Each public manifest identifies the exact network, Settings identity, pool and s
 | Preprod oracle | Manifest | Registration | Use |
 |---|---|---|---|
 | [tMIN/ADA](http://127.0.0.1:5173/feeds) | [preprod.json](deployments/preprod.json) | [`0eb58bc3…`](https://preprod.cardanoscan.io/transaction/0eb58bc3fd8e1f816f07ef8e41404953458a230268abed16cd498451aea215dc) | Lending collateral |
-| [tUSDM/ADA](http://127.0.0.1:5173/feeds?pair=tusdm-ada) | [preprod-tusdm.json](deployments/preprod-tusdm.json) | [`3eef5f15…`](https://preprod.cardanoscan.io/transaction/3eef5f15fbc5a2d4e5bb57415b1f06798f2e5e696746bc1cdbcde4ce8c2a94a8) | Independent pool oracle |
+| [tUSDM/ADA](http://127.0.0.1:5173/feeds?pair=tusdm-ada) | [preprod-tusdm.json](deployments/preprod-tusdm.json) | [`3eef5f15…`](https://preprod.cardanoscan.io/transaction/3eef5f15fbc5a2d4e5bb57415b1f06798f2e5e696746bc1cdbcde4ce8c2a94a8) | Lending collateral |
 
-Both feeds use Preprod Minswap V2 reserves and quote test ADA per test token. tUSDM uses six decimals. The tUSDM/ADA price has no USD conversion. Each feed has its own Settings, keeper, monitor and archive. A newly registered feed requires five confirmations followed by a full 30-minute window. Only a live reading has a consumable TWAP. The lending pool remains pinned to tMIN/ADA.
+Both feeds use Preprod Minswap V2 reserves and quote test ADA per test token. tUSDM uses six decimals. The tUSDM/ADA price has no USD conversion. Each feed has its own Settings, keeper, monitor and archive. A newly registered feed requires five confirmations followed by a full 30-minute window. Only a live reading has a consumable TWAP. Each lending market pins its own feed and rejects the other market’s loans and receipts.
 
 The [first native observation](https://preprod.cardanoscan.io/transaction/8b1eb91b16d0e26ffcf68e92afbfe1f029488889d2e3ee014b7bb6a389a0f416) paid 0.452237 test ADA in transaction fees for 5,501 bytes with the script attached directly. Fees depend on the datum, execution and witness size.
 
@@ -35,7 +35,7 @@ The [catalogue](off-chain/src/feed-catalog.ts) pins NIGHT, USDM, USDA, IAG, SNEK
 | GET route | Result |
 |---|---|
 | `/api/feeds` | The existing native oracle reading for the configured lending network |
-| `/api/feeds?pair=tusdm-ada` | Native tUSDM/ADA on Preprod. The same query selects its archive at `/api/demo/native-history` and its identity at `/api/demo/lending-config` with no lending deployment |
+| `/api/feeds?pair=tusdm-ada` | Native tUSDM/ADA on Preprod. The same query selects its archive at `/api/demo/native-history` and its lending deployment at `/api/demo/lending-config` |
 | `/api/feeds/mainnet` | All 12 pinned pools with output times, spot prices, ADA depth and individual status |
 | `/api/feeds/mainnet/night-ada` | One pool plus linked reserve history and the 30-minute pool average when available |
 
@@ -101,6 +101,8 @@ The Compose `native` profile runs the keeper, independent monitor and native bac
 
 The `tusdm` profile uses `tusdm/.env`, `tusdm/native-feed.json` and `tusdm-archive/`. To operate the existing feed, copy its public manifest into that directory as `native-feed.json`, supply a separate funded testnet wallet and start `docker compose --profile tusdm up -d tusdm tusdm-monitor tusdm-backfill`. Running `feed-register` with a fresh seed creates another feed identity.
 
+With a Preprod Blockfrost or Demeter primary, the keeper can retry failed reads and transaction preparation through Koios. Set `KOIOS_API_TOKEN` in each keeper's private environment for authenticated backup access. Check the quota from the keeper host. A rate-limited backup cannot cover an outage. The [keeper timing rules](spec/README.md#native-oracle-implementation) allow earlier updates on a recent chain tip, which can increase daily transaction counts. Neither the expiry nor the average price window changes.
+
 ```bash
 docker compose --profile native up -d native native-monitor native-backfill
 ```
@@ -151,18 +153,24 @@ The reader uses public Preprod data and needs no signing wallet. Set `DEMETER_AP
 
 ## Use the lending demo
 
-The lending pool is deployed on Preprod against the native tMIN/ADA feed. Open `/demo` after starting `just frontend` with `CARDANO_NETWORK=preprod` and a standard read-provider credential in `off-chain/.env.local`. Signing takes place in the connected Preprod wallet. The interface reads [the public pool manifest](deployments/preprod-lending.json).
+Start `just -f off-chain/Justfile frontend` with `CARDANO_NETWORK=preprod` and a standard read-provider credential in `off-chain/.env.local`. Open [Borrow](http://127.0.0.1:5173/demo#borrow) and select **tMIN** or **tUSDM** inside the collateral field. Switching markets clears the amounts and loads that market's price, borrowing limit, liquidity and positions. The pool selector on Markets and Supply follows the same choice. Signing takes place in the connected Preprod wallet.
 
-For a wallet-free walkthrough, start at `/#how`. The **One spike** simulation shows why a spot price would allow an 80 ADA loan while the Dwelt average keeps the limit at 72 ADA. Select **Preview with the live feed** to open `/demo#preview`. This separate example uses the current Preprod TWAP and pool liquidity. Edit the amounts to test the borrowing limit. Exiting the preview restores the ordinary form without transferring the example values.
+Try the [tMIN preview](http://127.0.0.1:5173/demo#preview) or [tUSDM preview](http://127.0.0.1:5173/demo?pair=tusdm-ada#preview) without a wallet. Edit collateral to see how the current Preprod TWAP and available liquidity limit borrowing. Exiting the preview discards example amounts. The **One spike** simulation at `/#how` separately illustrates how a spot price would allow an 80 ADA loan while the Dwelt average keeps the limit at 72 ADA.
 
-The [pool bootstrap](https://preprod.cardanoscan.io/transaction/554021850e2bb00acb23f4a3ddcecb1f3a2a04216905aee32fee2a4ed7f73296) and two separate [60 ADA](https://preprod.cardanoscan.io/transaction/c136930266ce8eb02d2a37ca2fb976c39cf8242568e13a1066064cc3839f0781) [lender deposits](https://preprod.cardanoscan.io/transaction/9f79f8de5cc73a0e4cc2d6c9eddaa3d8da8b4fd6f6f65f2e182ab796b804be38) are confirmed. Initial liquidity is 120 test ADA, with two lender receipts and no loans. The pool policy is `c49047471ba0d0e35485cd8bdefecc85f08d441061a25f29582ac5c7`, with token name `504f4f4c` (`POOL`). Read its current state without a signing wallet:
+| Market manifest | Pool creation | Initial test ADA deposits |
+|---|---|---|
+| [tMIN](deployments/preprod-lending.json) | [Bootstrap](https://preprod.cardanoscan.io/transaction/554021850e2bb00acb23f4a3ddcecb1f3a2a04216905aee32fee2a4ed7f73296) | [60](https://preprod.cardanoscan.io/transaction/c136930266ce8eb02d2a37ca2fb976c39cf8242568e13a1066064cc3839f0781) + [60](https://preprod.cardanoscan.io/transaction/9f79f8de5cc73a0e4cc2d6c9eddaa3d8da8b4fd6f6f65f2e182ab796b804be38) |
+| [tUSDM](deployments/preprod-tusdm-lending.json) | [Bootstrap](https://preprod.cardanoscan.io/transaction/8828bbc7e10faeac498ba500c3060fd5910c170ba31fe66c65f1660abfc18cff) | [120](https://preprod.cardanoscan.io/transaction/d3fc65e819f49f1803855ef4496632864ff4fa992fe459fd7ddcce28b5723cbf) |
+
+Read current pool balances without a signing wallet.
 
 ```sh
 cd off-chain
 CARDANO_NETWORK=preprod CARDANO_PROVIDER=koios node dist/cli.js lending-status ../deployments/preprod-lending.json
+CARDANO_NETWORK=preprod CARDANO_PROVIDER=koios node dist/cli.js lending-status ../deployments/preprod-tusdm-lending.json
 ```
 
-The VPS runs the native observation keeper, independent freshness monitor, history backfill worker and a separate lending liquidation keeper. The liquidation wallet was [funded with 150 test ADA](https://preprod.cardanoscan.io/transaction/e48f4b2feb7066fe16b4afa797af675cfff70eea807e2ecd9f8d7758f2589648). Public deployment checks cover pool creation and both supplies. Borrowing, collateral changes, repayment, withdrawal, liquidation and lender-loss accounting passed the isolated Cardano ledger lifecycle; those cases have not all been executed against the public pool. This is an unaudited testnet demonstration with no periodic interest or promised yield.
+The VPS runs an observation keeper, freshness monitor, history worker and separate liquidation keeper per market. The tMIN keeper wallet [received 150 test ADA](https://preprod.cardanoscan.io/transaction/e48f4b2feb7066fe16b4afa797af675cfff70eea807e2ecd9f8d7758f2589648). The tUSDM lending wallet [received 300 test ADA](https://preprod.cardanoscan.io/transaction/d53ddb290a77f66a550b7fbdd657064a6f064a514c1fd7edd64cc461b6831adb), including its initial 120 test ADA deposit. Public deployment checks cover pool creation and supply. Borrowing, collateral changes, repayment, withdrawal, liquidation and lender-loss accounting passed the isolated Cardano ledger lifecycle. The full lifecycle remains unverified on the public pools. This is an unaudited testnet demonstration with no periodic interest or promised yield.
 
 ## Local development
 
@@ -225,7 +233,9 @@ docker compose --profile lending up -d lending-keeper
 docker compose logs -f lending-keeper
 ```
 
-Run one keeper per market. Preserve `lending/lending-keeper-pending.json` when replacing the container. It records the signed transaction so the keeper can check or retry the same submission after a restart. The keeper checks for eligible loans every 30 seconds, settles one liquidation at a time and waits while the feed is stale, paused or warming. A `low-funds` status means the wallet needs more test ADA or a usable Plutus collateral output.
+For tUSDM, use a separate wallet and the [tUSDM market manifest](deployments/preprod-tusdm-lending.json) in `off-chain/tusdm-lending/` with the same private file names. Start it with `docker compose --profile tusdm-lending up -d tusdm-lending`.
+
+Run one keeper per market. Preserve each market's `lending-keeper-pending.json` when replacing the container. It records the signed transaction so the keeper can check or retry the same submission after a restart. The keeper checks for eligible loans every 30 seconds, settles one liquidation at a time and waits while the feed is stale, paused or warming. A `low-funds` status means the wallet needs more test ADA or a usable Plutus collateral output.
 
 ## Publish Dwelt's USD reference
 
@@ -316,7 +326,7 @@ Keep one writer and one state directory per feed. The `*-publisher.json` file pi
 
 Run `just -f off-chain/Justfile cli inspect-preprod` for a read-only check of the public Minswap tADA/tUSDM pool and the historical Charli3 ADA/USD reference. It works without a wallet, deployment or provider key. The date and expiry belong to the reported observation. [Native source rules](spec/README.md#native-oracle-implementation)
 
-The pool-derived setup requires an active pool and a verified conversion report for the exact quote token. The existing Preprod tUSDM pool and the historical Charli3 report do not satisfy those requirements together.
+The pool-derived ADA/USD setup requires an active pool and a verified conversion report for the exact quote token. The existing Preprod tUSDM pool and the historical Charli3 report do not satisfy those requirements together.
 
 For a native MIN/ADA feed, stop the local devnet so its endpoint no longer takes precedence. Set `CARDANO_NETWORK=preprod` and configure `BLOCKFROST_PROJECT_ID` or `DEMETER_API_KEY` server-side. The published feed can be read without operating a keeper. Use a dedicated funded testnet wallet when registering a new feed. [Source configuration](off-chain/preprod-source.json)
 

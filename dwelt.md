@@ -12,9 +12,9 @@
 
 The pool oracle in this document defines Dwelt's core protocol. Pool reserves are authenticated and the observation transition is computed by the validator on the same Cardano network. Any funded participant may submit an observation.
 
-The application at `/demo` uses the native oracle in a pooled lending market on Cardano Preprod. Lenders supply a shared ADA pool, borrowers post tMIN as collateral, and liquidators use the confirmed TWAP. The [lending specification](spec/lending.md) defines the market and its accounting.
+The application at `/demo` has two lending markets on Cardano Preprod. Borrowers select [tMIN](deployments/preprod-lending.json) or [tUSDM](deployments/preprod-tusdm-lending.json) as collateral. Lenders supply test ADA to the selected market. Borrowing and liquidation use that market's confirmed TWAP. The [lending specification](spec/lending.md) defines the accounting.
 
-`/feeds` also exposes the independent [tUSDM/ADA Preprod oracle](deployments/preprod-tusdm.json). Each feed reads its own authenticated pool on the same ledger. The 12 mainnet pool views are read-only and have no native Dwelt deployment.
+`/feeds` exposes the [tMIN/ADA](deployments/preprod.json) and [tUSDM/ADA](deployments/preprod-tusdm.json) Preprod oracles. Each feed reads its own authenticated pool on the same ledger. The 12 mainnet pool views are read-only and have no native Dwelt deployment.
 
 The signed exchange and cross-network feeds described in [the implementation specifications](spec/README.md) have a separate publisher trust model. Their publication counts and archives do not count as permissionless pool-oracle deployments or history.
 

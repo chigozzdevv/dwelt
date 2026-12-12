@@ -24,7 +24,7 @@ x-market: &market
   mem_limit: 512m
 
 services:
-  lending-keeper:
+  lending-keeper: &lending
     <<: *runtime
     profiles: [lending]
     image: ${DWELT_NATIVE_IMAGE:-dwelt-offchain:native}
@@ -36,6 +36,11 @@ services:
     volumes: ["./lending:/state"]
     cpus: 0.5
     mem_limit: 512m
+
+  tusdm-lending:
+    <<: *lending
+    profiles: [tusdm-lending]
+    volumes: ["./tusdm-lending:/state"]
 
   native: &native
     <<: *runtime
