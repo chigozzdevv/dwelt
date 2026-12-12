@@ -1,8 +1,11 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { LENDING_RISK, collateralValue, maximumDebt, quoteBorrow, quoteSupply, quoteWithdrawal } from "../src/lending-quotes.js";
+import { LENDING_RISK, collateralValue, quoteSupply, quoteWithdrawal } from "../src/lending-quotes.js";
 import { LoadingValue, Metric } from "./metric";
 import { ada, amount, units } from "./market";
-import { adaText, borrowExample, collateralForDebt, healthFactor, inputUnits, loanToValue, type TicketProps } from "./lending-market";
+import {
+  adaText, borrowCapacity, borrowExample, borrowPortion, collateralForDebt, healthFactor,
+  inputUnits, loanToValue, type TicketProps,
+} from "./lending-market";
 
 export function AmountField({ label, unit, value, change, max, decimals = 6 }: {
   label: string; unit: string; value: string; change: (value: string) => void; max?: bigint; decimals?: number;
@@ -29,12 +32,13 @@ function Action({ props, reason, action }: { props: TicketProps; reason?: string
       Connect to {action.toLowerCase()}
     </button>
   </>;
-  const { pool, poolLoading, balances, walletError } = props.view;
-  const blocked = !pool ? (poolLoading ? "Loading lending market…" : "Lending pool unavailable")
-    : !balances ? walletError ?? "Checking wallet balance" : reason;
+  const { pool, poolLoading, balances, walletError, status } = props.view;
+  const pending = poolLoading || (pool && !balances && !walletError) ||
+    (action === "Borrow" && (status === "loading" || status === "checking"));
+  const blocked = pending ? <LoadingValue /> : !pool ? "Lending pool unavailable" : walletError ?? reason;
   return <>
     {blocked && <p className="action-note" role="status">{blocked}</p>}
-    <button className="primary-button" type="submit" disabled={props.busy || !!blocked}>{props.busy ? "Transaction pending" : `${action} ADA`}</button>
+    <button className="primary-button" type="submit" disabled={props.busy || !!blocked || !balances}>{props.busy ? "Transaction pending" : `${action} ADA`}</button>
   </>;
 }
 
@@ -67,6 +71,22 @@ function LoanTerms({ collateral, debt, price }: {
   </section>;
 }
 
+function LoanAmount({ maximum, value, change }: {
+  maximum: bigint; value: string; change: (amount: string) => void;
+}) {
+  const principal = ada(value);
+  return <div className="loan-amount">
+    <div className="loan-presets" role="group" aria-label="Share of max borrowable">
+      {([25, 50, 75, 100] as const).map(percent => {
+        const portion = borrowPortion(maximum, percent);
+        return <button key={percent} type="button" disabled={!portion} aria-pressed={!!portion && principal === portion}
+          onClick={() => portion && change(inputUnits(portion))}>{percent === 100 ? "Max" : `${percent}%`}</button>;
+      })}
+    </div>
+    <AmountField label="Borrow amount" unit="ADA" value={value} change={change} />
+  </div>;
+}
+
 const emptyBorrow = { qty: "", debtInput: "" };
 
 export function BorrowTicket(props: TicketProps & { preview: boolean; children: ReactNode }) {
@@ -94,65 +114,86 @@ export function BorrowTicket(props: TicketProps & { preview: boolean; children: 
   const qtyValue = amount(qty, view.decimals);
   const debt = ada(debtInput);
   const reference = view.price ?? view.reading?.twap ?? null;
-  const layout = (ticket: ReactNode) => <div className="lending-columns borrow-columns">
-    {ticket}
-    <div className="panel-stack">
-      {props.children}
-      <LoanTerms collateral={qtyValue} debt={debt} price={reference} />
-    </div>
-  </div>;
-  if (!inputs) {
-    const waiting = view.poolLoading || view.status === "loading" || view.status === "checking";
-    return layout(<section className="lending-ticket">
-      {heading}
-      <p className="field-note" role="status">{waiting ? "Loading price and liquidity…"
-        : !view.price ? "Waiting for a fresh collateral price."
-        : !view.pool ? "Waiting for the lending pool." : "Waiting for available ADA in the pool."}</p>
-    </section>);
-  }
   const update = preview ? setEdits : setDraft;
-  const value = qtyValue && reference ? collateralValue(qtyValue, reference) : null;
-  const limit = qtyValue && reference ? maximumDebt(qtyValue, reference) : null;
-  const available = limit == null || !view.pool || !view.price ? undefined : limit < view.pool.cash ? limit : view.pool.cash;
   const pool = view.pool ?? view.lastPool;
-  const quote = debt ? quoteBorrow(debt) : null;
-  const reason = !view.price ? reference ? "Last TWAP shown. Borrowing paused." : "Borrowing requires a fresh collateral price."
-    : qtyValue == null || debt == null ? "Enter collateral and a borrow amount."
-    : view.balances && qtyValue > view.balances.collateral ? "Insufficient collateral in your wallet."
-    : view.balances && view.balances.lovelace < LENDING_RISK.loanRent ? "Insufficient ADA for the refundable loan deposit."
-    : !quote || quote.received <= 0n ? "The borrow amount must cover the origination fee."
-    : limit !== null && debt > limit
-      ? `${adaText(debt)} requires at least ${units(collateralForDebt(debt, view.price), view.decimals, view.decimals)} ${view.token} at the current price.`
-    : view.pool && debt > view.pool.cash ? "Borrow amount exceeds available liquidity." : undefined;
-  return layout(<form className="lending-ticket" onSubmit={async event => {
+  const waiting = view.poolLoading || view.status === "loading" || view.status === "checking";
+  const current = !!view.price && !!view.pool;
+  const capacity = borrowCapacity(qtyValue ?? 0n, reference, pool?.cash, debt);
+  const maximum = current ? capacity?.maximum ?? 0n : 0n;
+  const quote = capacity?.quote;
+  const requirement = (requested: bigint, price: bigint) => {
+    const minimum = collateralForDebt(requested, price);
+    return `${adaText(requested)} requires at least ${units(minimum, view.decimals, view.decimals)} ${view.token}.`;
+  };
+
+  function borrowIssue() {
+    if (!view.price) return reference ? "Last TWAP shown. Borrowing paused." : "Borrowing requires a fresh collateral price.";
+    if (!view.pool) return "Lending pool unavailable.";
+    const cash = view.pool.cash;
+    if (!cash) return "No ADA is available in the pool.";
+    if (!inputs) return "Too little liquidity for the example.";
+    if (debt && debt > cash) return "Borrow amount exceeds available liquidity.";
+    if (!qtyValue) return "Enter your collateral.";
+    if (!maximum) {
+      if (capacity?.poolLimited) return "Too little ADA is available to cover the fee.";
+      return requirement(debt ?? (cash < 1_000_000n ? cash : 1_000_000n), view.price);
+    }
+    if (view.balances && qtyValue > view.balances.collateral) return "Insufficient collateral in your wallet.";
+    if (view.balances && view.balances.lovelace < LENDING_RISK.loanRent) return "Insufficient ADA for the refundable loan deposit.";
+    if (!debt) return "Choose how much to borrow.";
+    if (debt > maximum) return requirement(debt, view.price);
+    if (!quote) return "The borrow amount must cover the origination fee.";
+  }
+
+  const reason = borrowIssue();
+  const showReason = session || (!waiting && qtyValue && (debt || !maximum));
+  const ticket = <form className="lending-ticket" onSubmit={async event => {
     event.preventDefault();
-    if (preview || !session || busy || reason || !qtyValue || !debt || !view.price || !view.pool || !view.balances) return;
+    if (preview || !session || busy || reason || !current || !quote || !qtyValue || !debt || !view.balances) return;
     if (await submit(market => market.borrow(debt, qtyValue), "Loan opened")) setDraft(emptyBorrow);
   }}>
     {heading}
-    <AmountField label="Collateral" unit={view.feed ? view.token : view.config || view.configError ? "—" : ""} change={qty => update({ qty, debtInput })}
-      value={qty} decimals={view.decimals} max={view.balances?.collateral} />
+    {inputs ? <AmountField label="Collateral" unit={view.feed ? view.token : view.config || view.configError ? "—" : ""}
+      change={qty => update({ qty, debtInput })} value={qty} decimals={view.decimals} max={view.balances?.collateral} />
+      : <div className="amount-field"><div className="amount-label">Collateral</div>
+        <div className="amount-input">{waiting ? <LoadingValue /> : "Unavailable"}</div></div>}
     <WalletBalance view={view} collateral />
-    <AmountField label="Borrow amount" unit="ADA" change={debtInput => update({ qty, debtInput })} value={debtInput} max={available} />
-    <div className="ticket-preview" data-quoted={!!quote}>
-      <Metric label={pool && !view.pool ? "Last known liquidity" : "Available liquidity"} loading={!pool && view.poolLoading}>{pool ? adaText(pool.cash) : "Unavailable"}</Metric>
-      {qtyValue && reference && <>
-        <Metric label="Collateral value">{adaText(value)}</Metric>
-        <Metric label={view.price ? "Borrow limit" : "Last borrow limit"}>{adaText(limit)}</Metric>
-      </>}
+    <div className="borrow-quote" aria-live="polite" aria-atomic="true">
+      <span>{!current && capacity && qtyValue ? "Last borrow limit" : "Max borrowable"}</span>
+      <strong data-active={maximum > 0n}>
+        {waiting && (!capacity || !inputs) ? <LoadingValue />
+          : !capacity || !inputs ? "Unavailable" : !qtyValue && qty ? "—" : adaText(capacity.maximum)}
+      </strong>
+      {qtyValue && capacity?.poolLimited && capacity.maximum > 0n && <span>Limited by pool liquidity</span>}
+    </div>
+    {(maximum > 0n || debtInput !== "") && <LoanAmount maximum={maximum} value={debtInput}
+      change={debtInput => update({ qty, debtInput })} />}
+    <div className="ticket-preview" data-quoted={!!quote && current && !reason}>
+      {qtyValue && reference
+        ? <Metric label="Collateral value">{adaText(collateralValue(qtyValue, reference))}</Metric>
+        : <Metric label={pool && !view.pool ? "Last known liquidity" : "Available liquidity"} loading={!pool && view.poolLoading}>
+          {pool ? adaText(pool.cash) : "Unavailable"}
+        </Metric>}
       {debt && !qtyValue && view.price && <Metric label="Min. collateral">
         {units(collateralForDebt(debt, view.price), view.decimals, view.decimals)} {view.token}
       </Metric>}
       <Metric label="Refundable deposit">{adaText(LENDING_RISK.loanRent)}</Metric>
       {quote && <>
         <Metric label="Origination fee">{adaText(quote.fee)}</Metric>
-        <Metric label="You receive">{adaText(quote.received)}</Metric>
+        <Metric label={current ? "You receive" : "Est. proceeds"}>{adaText(quote.received)}</Metric>
       </>}
     </div>
-    {preview ? <p role="status" className={reason || !view.pool ? "action-note" : "preview-result"}>
-      {reason ?? (!view.pool ? "Lending pool unavailable." : "Within the current borrowing limit.")}
-    </p> : <Action props={props} reason={session || (qtyValue && (debt || !view.price)) ? reason : undefined} action="Borrow" />}
-  </form>);
+    {preview ? <p role="status" className={reason ? "action-note" : "preview-result"}>
+      {waiting ? <LoadingValue /> : reason ?? "Within the current borrowing limit."}
+    </p> : <Action props={props} reason={showReason ? reason : undefined} action="Borrow" />}
+  </form>;
+  return <div className="lending-columns borrow-columns">
+    {ticket}
+    <div className="panel-stack">
+      {props.children}
+      <LoanTerms collateral={qtyValue} debt={debt} price={reference} />
+    </div>
+  </div>;
 }
 
 export function SupplyTicket(props: TicketProps) {

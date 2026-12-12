@@ -37,6 +37,20 @@ export function collateralForDebt(debt: bigint, price: bigint, ltvBps: number = 
   return (debt * PRICE_SCALE * 10_000n + divisor - 1n) / divisor;
 }
 
+export function borrowCapacity(collateral: bigint, price: bigint | null, cash: bigint | undefined, debt: bigint | null = null) {
+  if (price == null || price <= 0n || cash == null) return null;
+  const limit = maximumDebt(collateral, price);
+  const capped = cash < limit ? cash : limit;
+  const maximum = quoteBorrow(capped).received > 0n ? capped : 0n;
+  const quote = debt && debt <= maximum ? quoteBorrow(debt) : null;
+  return { maximum, poolLimited: cash < limit, quote: quote && quote.received > 0n ? quote : null };
+}
+
+export function borrowPortion(maximum: bigint, percent: 25 | 50 | 75 | 100) {
+  const principal = maximum * BigInt(percent) / 100n;
+  return quoteBorrow(principal).received > 0n ? principal : null;
+}
+
 export function borrowExample(price: bigint | null, cash: bigint | undefined, decimals: number) {
   if (price == null || price <= 0n || cash == null || cash <= 0n) return null;
   const debt = cash >= 80_000_000n ? 80_000_000n : cash / 2n;

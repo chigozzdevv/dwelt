@@ -105,7 +105,19 @@ button.price-unit:hover { color: var(--text); }
 .loan-health .metric > span { font-size: 13px; }
 .loan-health strong { font-size: 20px; letter-spacing: -.03em; }
 .borrow-columns .lending-ticket { display: flex; flex-direction: column; }
-.borrow-columns .ticket-preview { margin-top: auto; }
+.borrow-quote { display: grid; align-content: center; gap: 4px; flex: 1; min-height: 60px; }
+.borrow-quote > span { color: var(--muted); }
+.borrow-quote > strong { color: var(--soft); font-weight: 540; font-size: clamp(22px, 2.1vw, 28px); letter-spacing: -.035em; overflow-wrap: anywhere; }
+.borrow-quote > strong[data-active="true"] { color: var(--mint); }
+.loan-amount { display: grid; gap: 12px; }
+.loan-presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.loan-presets button { min-height: 36px; border: 1px solid var(--line); border-radius: 7px; background: var(--well); color: var(--soft); font-size: 13px; font-weight: 540; }
+.loan-presets button:hover:not(:disabled), .loan-presets button[aria-pressed="true"] { color: var(--mint); border-color: #4c8977; background: #152a23; }
+.loan-amount .amount-field { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px; padding-block: 12px; }
+.loan-amount .amount-input { margin: 0; }
+.loan-amount .amount-input input { font-size: 18px; text-align: right; }
+.loan-amount .amount-input strong { font-size: 14px; }
+.loan-amount .field-note { grid-column: 1 / -1; margin: 0; }
 .borrow-columns .ticket-preview .metric > span { flex-shrink: 0; }
 .borrow-columns .ticket-preview .metric strong { min-width: 0; }
 .ticket-preview[data-quoted="true"] .metric:last-child strong { color: var(--mint); }
@@ -235,6 +247,9 @@ button.price-unit:hover { color: var(--text); }
   .market-stats .metric > span { font-size: 12px; }
   .market-stats .metric strong { font-size: clamp(16px, 4.3vw, 22px); }
   .lending-columns, .panel-stack { gap: 14px; }
+  .loan-presets button { min-height: 42px; }
+  .loan-amount .amount-field { grid-template-columns: 1fr; gap: 4px; }
+  .loan-amount .amount-input input { text-align: left; font-size: 20px; }
   .lending-columns > .panel, .panel-stack > .panel, .lending-ticket { padding: 18px; }
   .reserve-title { margin-bottom: 18px; }
   .reserve-details { gap: 8px; padding-bottom: 20px; }
