@@ -1,13 +1,12 @@
 import { koios, readOutput } from "./chain-reads.js";
 import { asInt, decodeData, fieldsOf } from "./data.js";
+import { PREPROD_MINSWAP_V2 } from "./feed-catalog.js";
 import { hasAsset, outRef } from "./ledger.js";
 import { ADA, poolSample, type PoolSource } from "./pool.js";
 
 const poolAddress = "addr_test1zrtt4xm4p84vse3g3l6swtf2rqs943t0w39ustwdszxt3l5rajt8r8wqtygrfduwgukk73m5gcnplmztc5tl5ngy0upqhns793";
 const pool = {
-  poolScriptHash: "d6ba9b7509eac866288ff5072d2a18205ac56f744bc82dcd808cb8fe",
-  authPolicy: "d6aae2059baee188f74917493cf7637e679cd219bdfbbf4dcbeb1d0b",
-  authName: "4d5350",
+  ...PREPROD_MINSWAP_V2,
   lpName: "9e31ea789e7067d3ea0b557c6b088a896d21e4d88054d7c191d8cd06a8ea8398",
   base: ADA,
   quote: { policyId: "11c93226aabf1e9157620857d9ac013ba111680bd837f62a7ca90214", tokenName: "0014df10745553444d" },

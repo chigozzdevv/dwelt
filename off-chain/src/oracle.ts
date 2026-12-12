@@ -106,6 +106,7 @@ export type PoolPriceReading = {
   price: bigint;
   twap: bigint | null;
   depth: bigint;
+  minDepth?: number;
   asOfMs: bigint;
   lastObservationMs: bigint;
   lastObservationUpperMs: bigint;
@@ -480,6 +481,7 @@ export class DweltOracle {
     const spot = pool ? poolSample(pool, deployment.source).price : null;
     const marketTwap = sourceStale || sourceWarming ? null : twap;
     return { status, price, twap, depth, sources, asOfMs: time, lastObservationMs,
+      minDepth: activity?.minDepth ?? settings.params.minDepth,
       lastObservationUpperMs: datum.lastObservationUpperMs, feedOutRef: outRef(utxo), changedAfter,
       poolOutRef: poolRef ? `${poolRef.txHash}#${poolRef.outputIndex}` : undefined,
       nextObservationMs: datum.lastObservationUpperMs + BigInt(settings.params.minGapMs), observations, checkpoints, spot,

@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
+import { PREPROD_MINSWAP_V2 } from "../src/feed-catalog.js";
 import { nativeRequests, selectedFeed } from "./feed-requests";
-import { collateralReading, loadConfig, loadSnapshot, priceRefreshDelay, type DemoConfig, type FeedSnapshot } from "./native-feed";
+import { collateralReading, loadConfig, loadSnapshot, poolLiquidity, priceRefreshDelay, type DemoConfig, type FeedSnapshot } from "./native-feed";
 
 const seed = { txHash: "a".repeat(64), outputIndex: 0 };
 const feedName = "b".repeat(56), policyId = "c".repeat(56), address = "addr_test_oracle";
@@ -191,6 +192,34 @@ it("keeps USDCx Preprod activity separate from the mainnet pool", () => {
   expect(selectedFeed("?pair=usdcx-ada")?.pool?.baseSymbol).toBe("USDCx");
   expect(selectedFeed("?pair=usdcx-ada&pair=usdcx-ada-v2")).toBeUndefined();
   expect(selectedFeed("?pair=constructor")).toBeUndefined();
+});
+
+it("uses the confirmed quote reserve and current settings for a native pool", () => {
+  const feed = { ...deployment, source: { ...deployment.source, ...PREPROD_MINSWAP_V2, lpName: "aa" } };
+  expect(poolLiquidity(feed, { ...snapshot.reading, minDepth: 10 })).toEqual([
+    { protocol: "minswap-v2", lovelace: 15n, minimum: 10 },
+  ]);
+  expect(poolLiquidity(feed, snapshot.reading)[0].minimum).toBeUndefined();
+  const unknown = { ...feed, source: { ...feed.source, authPolicy: "0".repeat(56) } };
+  expect(poolLiquidity(unknown, snapshot.reading)[0].protocol).toBeNull();
+  for (const minDepth of [0, -1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const invalid = { ...snapshot, reading: { ...snapshot.reading, minDepth } };
+    expect(collateralReading(config, invalid, false, now).reading).toBeUndefined();
+  }
+});
+
+it("keeps each suspended pool's reserves and the higher of its own and the settings minimum", () => {
+  const primary = { protocol: "minswap-v2" as const, minDepth: 10, maxIdleMs: 600_000, minChangeBps: 1 };
+  const secondary = { ...primary, protocol: "sundae-v3" as const, minDepth: 30, source: deployment.source, poolAddress: "addr_test_secondary" };
+  const feed = { ...deployment, aggregation: { primary, additional: [secondary], quorum: 2, maxSpreadBps: 100 } };
+  const pool = { status: "thin" as const, price: 13n, tokens: 20n, changedAfter: 0n };
+  const reading: FeedSnapshot["reading"] = { ...snapshot.reading, status: "suspended", depth: 0n, minDepth: 20,
+    twap: null, price: 0n, pendingPrice: 0n, observations: 0n, nativeReading: undefined, spot: null,
+    sources: [{ ...pool, protocol: primary.protocol, lovelace: 15n }, { ...pool, protocol: secondary.protocol, lovelace: 25n }] };
+  expect(poolLiquidity(feed, reading)).toEqual([
+    { protocol: "minswap-v2", lovelace: 15n, minimum: 20 },
+    { protocol: "sundae-v3", lovelace: 25n, minimum: 30 },
+  ]);
 });
 
 it("pins activity rules and withholds collateral prices during suspension", () => {

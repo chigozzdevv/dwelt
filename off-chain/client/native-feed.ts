@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { PREPROD_MINSWAP_V2 } from "../src/feed-catalog.js";
 import type { LendingDeployment, NativeFeedDeployment, PoolPriceReading } from "../src/index.js";
 import type { DemoNetwork } from "./market";
 import { nativeRequests, type NativePair } from "./feed-requests";
@@ -145,6 +146,21 @@ function sameFeed(a: NativeFeedDeployment, b: NativeFeedDeployment) {
 const labels = { live: "Live", paused: "Paused", warming: "Warming up", thin: "Low liquidity", suspended: "Suspended", stale: "Stale",
   offline: "Update delayed", unavailable: "Unavailable", loading: "Loading", checking: "Checking", future: "Clock mismatch" } as const;
 
+export function poolLiquidity(feed: NativeFeedDeployment, reading: PoolPriceReading) {
+  if (!feed.aggregation) {
+    const { poolScriptHash, authPolicy, authName } = PREPROD_MINSWAP_V2;
+    const { source } = feed;
+    const known = feed.network === "preprod" && source.poolScriptHash === poolScriptHash &&
+      source.authPolicy === authPolicy && source.authName === authName && source.lpName;
+    const protocol = known ? "minswap-v2" as const : null;
+    return [{ protocol, lovelace: reading.depth, minimum: reading.minDepth }];
+  }
+  const rules = [feed.aggregation.primary, ...feed.aggregation.additional];
+  return reading.sources?.map(({ protocol, lovelace }, i) => ({
+    protocol, lovelace, minimum: Math.max(rules[i].minDepth, reading.minDepth ?? 0),
+  })) ?? [];
+}
+
 function validReading(reading: PoolPriceReading, feed: NativeFeedDeployment) {
   if (!reading || !["live", "paused", "warming", "thin", "stale", "suspended"].includes(reading.status) ||
       typeof reading.lastObservationMs !== "bigint" || typeof reading.asOfMs !== "bigint" ||
@@ -153,6 +169,7 @@ function validReading(reading: PoolPriceReading, feed: NativeFeedDeployment) {
         reading.pendingPrice === 0n && reading.twap === null && reading.observations === 0n &&
         ["suspended", "stale", "paused"].includes(reading.status))) ||
       typeof reading.depth !== "bigint" || typeof reading.feedOutRef !== "string" || !/^[a-f\d]{64}#\d+$/.test(reading.feedOutRef) ||
+      (reading.minDepth !== undefined && (!Number.isSafeInteger(reading.minDepth) || reading.minDepth <= 0)) ||
       [reading.spot, reading.pendingPrice, reading.effectiveWindowMs].some(value => value != null && typeof value !== "bigint") ||
       (reading.twap !== null && (typeof reading.twap !== "bigint" || reading.twap <= 0n)) ||
       (reading.costToMove && (typeof reading.costToMove.fivePercent !== "bigint" || typeof reading.costToMove.tenPercent !== "bigint"))) {

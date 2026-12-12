@@ -1,6 +1,12 @@
 import type { PoolSource } from "./pool.js";
 
 export const POOL_WINDOW_MS = 30 * 60_000;
+export const PREPROD_MINSWAP_V2 = {
+  poolScriptHash: "d6ba9b7509eac866288ff5072d2a18205ac56f744bc82dcd808cb8fe",
+  authPolicy: "d6aae2059baee188f74917493cf7637e679cd219bdfbbf4dcbeb1d0b",
+  authName: "4d5350",
+};
+
 export const pairId = ({ baseSymbol }: MainnetFeed) => baseSymbol.toLowerCase() + "-ada";
 
 export type MainnetFeed = {
