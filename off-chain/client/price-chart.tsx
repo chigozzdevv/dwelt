@@ -5,8 +5,8 @@ import {
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { exactPrice, priceExponent, priceUnit } from "./market";
 import {
-  nativeGrid, nativeLines, relativeBps, useNativeHistory,
-  type NativeIdentity, type NativeObservation,
+  nativeGrid, nativeLines, relativeBps, seriesUpdate, useNativeHistory,
+  type ChartPoint, type NativeIdentity, type NativeObservation,
 } from "./chart-data";
 import "./price-chart.css";
 
@@ -16,6 +16,7 @@ const ranges = [{ label: "1h", ms: 3_600_000 }, { label: "3h", ms: 10_800_000 },
 type Channel = keyof typeof colors;
 type Track = { kind: Channel; points: readonly LineData<UTCTimestamp>[] };
 type ChartSeries = ISeriesApi<"Area"> | ISeriesApi<"Line">;
+type Plot = { series: ChartSeries; style: string; precision: number; data: readonly ChartPoint[] };
 type Inspection = { time: UTCTimestamp; left: boolean; above: boolean };
 const clock = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
 const exactTime = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric",
@@ -32,9 +33,9 @@ function axisFor(tracks: readonly Track[], relative: boolean) {
   return { precision, minMove, format: format.format };
 }
 
-function drawSeries(api: IChartApi, tracks: readonly Track[], relative: boolean) {
+function drawSeries(api: IChartApi, tracks: readonly Track[], relative: boolean, previous: readonly Plot[]) {
   const { precision, minMove, format } = axisFor(tracks, relative);
-  api.applyOptions({ localization: { priceFormatter: format } });
+  if (previous[0]?.precision !== precision) api.applyOptions({ localization: { priceFormatter: format } });
   const times = tracks.flatMap(track => track.points.map(point => point.time));
   const grid = nativeGrid(times);
   const common = {
@@ -49,10 +50,28 @@ function drawSeries(api: IChartApi, tracks: readonly Track[], relative: boolean)
       return { ...info, priceRange: { minValue: minValue - minMove * 3, maxValue: maxValue + minMove * 3 } };
     },
   } as const;
-  const plotted: ChartSeries[] = [];
+  const plotted: Plot[] = [];
+  let reuse = true;
+  function plot(style: string, data: readonly ChartPoint[], create: () => ChartSeries) {
+    const old = previous[plotted.length];
+    // Reuse the matching prefix so new series keep their intended layer order.
+    reuse &&= old?.style === style;
+    const series = reuse ? old.series : create();
+    if (reuse && old.precision !== precision) series.applyOptions(common);
+    const change = reuse ? seriesUpdate(old.data, data) : "replace";
+    if (change === "append") series.update(data.at(-1)!);
+    if (change === "replace") series.setData([...data]);
+    plotted.push({ series, style, precision, data });
+  }
   for (const { kind, points } of tracks) {
     const isolated = points.length === 1;
-    const series = kind === "twap" && !isolated
+    const radius = isolated ? 3 : kind === "pool" && points.length > 180 ? 1.5 : 2.5;
+    let data: readonly ChartPoint[] = points;
+    if (plotted.length === 0) {
+      const samples = new Map(points.map(point => [point.time, point]));
+      data = grid.map(time => samples.get(time) ?? { time });
+    }
+    plot(`${kind}/${radius}`, data, () => kind === "twap" && !isolated
       ? api.addSeries(AreaSeries, {
         ...common, lineColor: colors.twap, lineWidth: 2, topColor: "rgba(118, 231, 190, .26)",
         bottomColor: "rgba(118, 231, 190, .008)", relativeGradient: false,
@@ -60,22 +79,18 @@ function drawSeries(api: IChartApi, tracks: readonly Track[], relative: boolean)
       : api.addSeries(LineSeries, {
         ...common, color: colors[kind], lineWidth: 2, lineType: LineType.WithSteps,
         lineVisible: kind !== "pool" && !isolated, pointMarkersVisible: kind === "pool" || isolated,
-        pointMarkersRadius: isolated ? 3 : points.length > 180 ? 1.5 : 2.5,
-      });
-    if (plotted.length === 0) {
-      const samples = new Map(points.map(point => [point.time, point]));
-      series.setData(grid.map(time => samples.get(time) ?? { time }));
-    } else series.setData([...points]);
-    plotted.push(series);
+        pointMarkersRadius: radius,
+      }));
   }
   const lastAverage = tracks.findLast(track => track.kind === "twap");
   if (lastAverage && lastAverage.points.length > 1) {
-    const endpoint = api.addSeries(LineSeries, {
+    plot("endpoint", [lastAverage.points.at(-1)!], () => api.addSeries(LineSeries, {
       ...common, color: colors.twap, lineVisible: false, pointMarkersVisible: true,
       pointMarkersRadius: 3.5, crosshairMarkerVisible: false,
-    });
-    endpoint.setData([lastAverage.points.at(-1)!]);
-    plotted.push(endpoint);
+    }));
+  }
+  for (const [index, old] of previous.entries()) {
+    if (old.series !== plotted[index]?.series) api.removeSeries(old.series);
   }
   return plotted;
 }
@@ -93,7 +108,7 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
   const expandButton = useRef<HTMLButtonElement>(null);
   const element = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
-  const plotted = useRef<ChartSeries[]>([]);
+  const plotted = useRef<Plot[]>([]);
   const navigated = useRef(false);
   const identity = nativeIdentity ? `${nativeIdentity.network}/${nativeIdentity.policyId}${nativeIdentity.feedName}` : "";
   const points = history?.points;
@@ -177,13 +192,19 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
   useEffect(() => {
     const api = chart.current;
     if (!api) return;
-    const previousRange = navigated.current ? api.timeScale().getVisibleRange() : null;
-    for (const series of plotted.current) api.removeSeries(series);
-    plotted.current = drawSeries(api, active, relative);
-    if (previousRange) api.timeScale().setVisibleRange(previousRange);
-    else {
+    const scale = api.timeScale();
+    const anchor = navigated.current ? scale.getVisibleRange()?.to : undefined;
+    const range = scale.getVisibleLogicalRange();
+    const before = anchor === undefined ? null : scale.timeToIndex(anchor);
+    plotted.current = drawSeries(api, active, relative, plotted.current);
+    const after = anchor === undefined ? null : scale.timeToIndex(anchor, true);
+    if (range && before !== null && after !== null) {
+      const shift = after - before;
+      scale.setVisibleLogicalRange({ from: range.from + shift, to: range.to + shift });
+    } else {
+      navigated.current = false;
       api.priceScale("right").setAutoScale(true);
-      api.timeScale().fitContent();
+      scale.fitContent();
     }
   }, [active, relative, identity]);
 

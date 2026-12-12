@@ -1,6 +1,6 @@
 import type { UTCTimestamp } from "lightweight-charts";
 import { expect, it } from "vitest";
-import { nativeGrid, nativeLines, nativeSnapshot, relativeBps } from "./chart-data";
+import { nativeGrid, nativeLines, nativeSnapshot, relativeBps, seriesUpdate } from "./chart-data";
 import { exactPrice, markText, priceExponent, priceUnit, roundedUnits } from "./market";
 
 const nativeIdentity = { network: "preprod" as const, policyId: "a".repeat(56), feedName: "b".repeat(56) };
@@ -81,6 +81,19 @@ it("uses one archived sample as the relative baseline for every series in the ch
 
 it("adds axis whitespace only in empty intervals without rounding recorded sample timestamps", () => {
   expect(nativeGrid([120, 173, 243] as UTCTimestamp[])).toEqual([120, 173, 180, 210, 243]);
+});
+
+it("only appends a new chart sample if the existing prices and time grid still match", () => {
+  const first = { time: 120 as UTCTimestamp, value: 1.12 };
+  const gap = { time: 150 as UTCTimestamp };
+  const last = { time: 180 as UTCTimestamp, value: 1.13 };
+  expect(seriesUpdate([first, gap], [{ ...first }, { ...gap }])).toBe("unchanged");
+  expect(seriesUpdate([first, gap], [first, gap, last])).toBe("append");
+  expect(seriesUpdate([first], [first, gap, last])).toBe("replace");
+  expect(seriesUpdate([first], [{ ...first, value: 1.14 }, last])).toBe("replace");
+  expect(seriesUpdate([first, gap], [first, { ...gap, value: 1.13 }, last])).toBe("replace");
+  expect(seriesUpdate([first, gap], [gap, last])).toBe("replace");
+  expect(seriesUpdate([first, last], [])).toBe("replace");
 });
 
 it("plots actual samples at confirmation and breaks TWAP across expiry, warm-up and resets", () => {

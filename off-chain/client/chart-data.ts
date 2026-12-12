@@ -2,6 +2,7 @@ import type { UTCTimestamp } from "lightweight-charts";
 import { useEffect, useState } from "react";
 import { displayPrice, PRICE_SCALE } from "../src/price-scale.js";
 import type { NativeChartSnapshot } from "../src/native-chart.js";
+import { feedHistory } from "./feed-requests";
 
 const maxBuckets = 1440;
 const archiveScale = PRICE_SCALE.toString();
@@ -76,10 +77,7 @@ export function useNativeHistory(identity?: NativeIdentity) {
       setRequesting(true);
       let delay = 15_000;
       try {
-        const response = await fetch("/api/demo/native-history", {
-          cache: "no-store",
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]),
-        });
+        const response = await feedHistory.read(AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]));
         if (!response.ok) throw new Error("Native history unavailable.");
         const result = nativeSnapshot(await response.json(), expected);
         if (controller.signal.aborted) return;
@@ -117,6 +115,13 @@ export function useNativeHistory(identity?: NativeIdentity) {
 }
 
 type NativeLinePoint = { time: UTCTimestamp; value: number };
+export type ChartPoint = { time: UTCTimestamp; value?: number };
+
+export function seriesUpdate(previous: readonly ChartPoint[], next: readonly ChartPoint[]) {
+  if (next.length < previous.length || next.length > previous.length + 1) return "replace";
+  if (previous.some((point, index) => point.time !== next[index].time || point.value !== next[index].value)) return "replace";
+  return previous.length === next.length ? "unchanged" : "append";
+}
 
 export function relativeBps(price: bigint, baseline: bigint): number {
   return Number(price - baseline) * 10_000 / Number(baseline);
