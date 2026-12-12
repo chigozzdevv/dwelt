@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { createRoot } from "react-dom/client";
 import { LENDING_RISK, quoteWithdrawal } from "../src/lending-quotes.js";
 import { explorer, relativeTime, shorten, units } from "./market";
-import { enableWallet, sameWalletAccount, wallets, type Session } from "./wallet";
+import { enableWallet, sameWalletAccount, wallets, type Session, type WalletOption } from "./wallet";
 import {
   adaText, marketUrl, message, persistPending, ratio, restorePending, useLending,
   type LendingView, type PendingTx, type Submit, type TicketProps,
@@ -41,47 +41,101 @@ function LendingNav({ page }: { page: Page }) {
   </nav>;
 }
 
-function WalletMenu({ session, shown, show, onConnect, onDisconnect, connecting, busy }: {
+function WalletMenu({ session, shown, show, onConnect, onDisconnect, busy }: {
   session: Session | null; shown: boolean; show: (open: boolean) => void; busy: boolean;
-  onConnect: (name: string) => void; onDisconnect: () => void; connecting: boolean;
+  onConnect: (session: Session) => void; onDisconnect: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [available, setAvailable] = useState<Awaited<ReturnType<typeof wallets>> | null>();
+  const attempt = useRef<AbortController | null>(null);
+  const [available, setAvailable] = useState<WalletOption[]>();
+  const [pending, setPending] = useState<string>();
+  const [failure, setFailure] = useState<string>();
+  const [scan, setScan] = useState(0);
+
+  function close() {
+    attempt.current?.abort();
+    attempt.current = null;
+    show(false);
+  }
+
   useEffect(() => {
     if (!shown) {
       dialog.current?.close();
       setAvailable(undefined);
+      setPending(undefined);
+      setFailure(undefined);
       return;
     }
     dialog.current?.showModal();
     if (session) return;
     let active = true;
-    void wallets().then(list => { if (active) setAvailable(list); }, () => { if (active) setAvailable(null); });
-    return () => { active = false; };
-  }, [shown, session]);
-  const label = connecting ? "Connecting…" : session ? shorten(session.address) : "Connect wallet";
+    setAvailable(undefined);
+    setFailure(undefined);
+    const timeout = window.setTimeout(() => {
+      active = false;
+      setFailure("Wallet discovery timed out. Try again.");
+    }, 10_000);
+    void wallets().then(list => {
+      if (active) setAvailable(list);
+    }, () => {
+      if (active) setFailure("Could not load wallets. Try again.");
+    }).finally(() => window.clearTimeout(timeout));
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+      attempt.current?.abort();
+    };
+  }, [shown, session, scan]);
+
+  async function connect(option: WalletOption) {
+    if (attempt.current || busy) return;
+    const controller = new AbortController();
+    attempt.current = controller;
+    setFailure(undefined);
+    setPending(`Approve the connection in ${option.name}.`);
+    try {
+      const connected = await enableWallet(option, controller.signal, () => setPending("Reading wallet account…"));
+      if (controller.signal.aborted) return;
+      onConnect(connected);
+      close();
+    } catch (error) {
+      if (!controller.signal.aborted) setFailure(message(error));
+    } finally {
+      if (attempt.current === controller) {
+        attempt.current = null;
+        setPending(undefined);
+      }
+    }
+  }
+
+  const label = session ? shorten(session.address) : "Connect wallet";
   return <>
-    <button className="wallet-button" title={label} aria-label={label} type="button" aria-haspopup="dialog" disabled={connecting || busy} onClick={() => show(true)}>
+    <button className="wallet-button" title={label} aria-label={label} type="button" aria-haspopup="dialog" disabled={busy} onClick={() => show(true)}>
       <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7">
         <path d="M19 8V4L5 6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16V8H5a2 2 0 0 1-2-1" />
         <path d="M21 12h-5a2 2 0 0 0 0 4h5" />
       </svg>
       {label}
     </button>
-    <dialog ref={dialog} className="wallet-list" aria-labelledby="wallet-title" onCancel={() => show(false)}
-      onClick={event => { if (event.target === dialog.current) show(false); }}>
+    <dialog ref={dialog} className="wallet-list" aria-labelledby="wallet-title" onCancel={close}
+      onClick={event => { if (event.target === dialog.current) close(); }}>
       <div>
         <div className="section-heading"><h2 id="wallet-title">{session ? "Wallet" : "Connect wallet"}</h2>
-          <button type="button" className="close-wallet" aria-label="Close wallet options" onClick={() => show(false)}>×</button>
+          <button type="button" className="close-wallet" aria-label="Close wallet options" onClick={close}>×</button>
         </div>
-        {session ? <button type="button" onClick={() => { onDisconnect(); show(false); }}>Disconnect wallet</button>
-          : available === undefined ? <p><LoadingValue /></p>
-          : available === null ? <p role="status">Could not load wallets. Reopen to retry.</p>
-          : available.length ? available.map(option => <button key={option.id} type="button" onClick={() => {
-            show(false);
-            onConnect(option.id);
-          }}>{option.icon && <img src={option.icon} alt="" />}{option.name}</button>)
-            : <p>No Cardano wallet detected.</p>}
+        {session ? <button type="button" onClick={() => { onDisconnect(); close(); }}>Disconnect wallet</button>
+          : pending ? <>
+            <p role="status">{pending}</p>
+            <button type="button" onClick={close}>Cancel</button>
+          </> : <>
+            {failure && <p role="alert">{failure}</p>}
+            {!failure && !available && <p role="status">Finding wallets…</p>}
+            {available?.map(option => <button key={option.id} type="button" onClick={() => connect(option)}>
+              {option.icon && <img src={option.icon} alt="" />}{option.name}
+            </button>)}
+            {available?.length === 0 && <p role="status">No Cardano wallet detected. Open this page in a browser with a Cardano wallet extension enabled.</p>}
+            {(failure || available?.length === 0) && <button type="button" onClick={() => setScan(n => n + 1)}>Scan again</button>}
+          </>}
       </div>
     </dialog>
   </>;
@@ -204,7 +258,6 @@ function LendingMarket({ pair, select, session, setSession, pending, setPending,
   const [route, setRoute] = useState(currentRoute);
   const page = route === "preview" ? "borrow" : route;
   const [walletMenu, setWalletMenu] = useState(false);
-  const [connecting, setConnecting] = useState(false);
   const [revision, setRevision] = useState(0);
   const view = useLending(session, revision, pair);
   const [signing, setSigning] = useState(false);
@@ -272,14 +325,6 @@ function LendingMarket({ pair, select, session, setSession, pending, setPending,
     window.scrollTo(0, 0);
   }, [page]);
 
-  async function connect(name: string) {
-    if (connecting) return;
-    setConnecting(true);
-    try { setSession(await enableWallet(name)); if (!busy) setNotice(undefined); }
-    catch (error) { if (!busy) setNotice({ label: message(error), error: true }); }
-    finally { setConnecting(false); }
-  }
-
   const submit: Submit = async (build, done) => {
     const { connection, balances } = view;
     if (!connection?.market || !view.pool || !balances || !session || !sameWalletAccount(session.paymentKeys, balances.keys) ||
@@ -317,12 +362,12 @@ function LendingMarket({ pair, select, session, setSession, pending, setPending,
     }
   };
 
-  const props: TicketProps = { view, busy: busy || connecting, session, submit, connect: () => setWalletMenu(true) };
+  const props: TicketProps = { view, busy: busy || walletMenu, session, submit, connect: () => setWalletMenu(true) };
   const network = view.config?.network;
   const txUrl = notice?.hash ? explorer(pending?.network ?? network, notice.hash) ?? `/api/demo/chain/txs/${notice.hash}` : null;
   return <>
-    <Header nativePair={pair} action={<WalletMenu busy={busy} connecting={connecting} session={session} shown={walletMenu} show={setWalletMenu}
-      onConnect={connect} onDisconnect={() => setSession(null)} />} />
+    <Header nativePair={pair} action={<WalletMenu busy={busy} session={session} shown={walletMenu} show={setWalletMenu}
+      onConnect={connected => { setSession(connected); setNotice(undefined); }} onDisconnect={() => setSession(null)} />} />
     <div className="wrap lending-layout">
       <LendingNav page={page} />
       <main className="lending-workspace" id="content" tabIndex={-1}>

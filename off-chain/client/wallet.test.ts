@@ -1,8 +1,76 @@
 import { pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { amount, markText, units } from "./market";
-import { sameWalletAccount, walletAccount } from "./wallet";
+import { enableWallet, sameWalletAccount, walletAccount, wallets } from "./wallet";
 import { loanToValue } from "./lending-market";
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const connection = {
+  getNetworkId: async () => 0,
+  getChangeAddress: async () => "60" + "aa".repeat(28),
+  getUsedAddresses: async () => [],
+  getUnusedAddresses: async () => [],
+};
+
+async function injected(enable: () => Promise<unknown>) {
+  vi.stubGlobal("window", { cardano: {
+    get broken() { throw new Error("Unloaded extension"); },
+    other: { name: "No connector" },
+    test: { name: "Test wallet", enable },
+  } });
+  const options = await wallets();
+  expect(options.map(option => option.id)).toEqual(["test"]);
+  return options[0];
+}
+
+it("requests access during the click and decodes a testnet account through Mesh", async () => {
+  const enable = vi.fn(async () => connection);
+  const option = await injected(enable);
+  const approved = vi.fn();
+  const session = enableWallet(option, new AbortController().signal, approved);
+  expect(enable).toHaveBeenCalledOnce();
+  expect((await session).paymentKey).toBe("aa".repeat(28));
+  expect(approved).toHaveBeenCalledOnce();
+});
+
+it("expires an unresponsive extension and lets another attempt connect", async () => {
+  const option = await injected(vi.fn().mockImplementationOnce(() => new Promise(() => {})).mockResolvedValue(connection));
+  vi.useFakeTimers();
+  const signal = new AbortController().signal;
+  const first = expect(enableWallet(option, signal, vi.fn())).rejects.toThrow("No response");
+  await vi.advanceTimersByTimeAsync(45_000);
+  await first;
+  await expect(enableWallet(option, signal, vi.fn())).resolves.toMatchObject({ paymentKey: "aa".repeat(28) });
+});
+
+it("ignores late approvals after closing the picker", async () => {
+  let finish!: (value: unknown) => void;
+  const option = await injected(() => new Promise(resolve => { finish = resolve; }));
+  const abort = new AbortController();
+  const approved = vi.fn();
+  const attempt = enableWallet(option, abort.signal, approved);
+  abort.abort();
+  finish(connection);
+  await expect(attempt).rejects.toMatchObject({ name: "AbortError" });
+  expect(approved).not.toHaveBeenCalled();
+});
+
+it("distinguishes refusal, mainnet and a stalled address lookup", async () => {
+  const signal = new AbortController().signal;
+  const refusal = await injected(async () => { throw { code: -3 }; });
+  await expect(enableWallet(refusal, signal, vi.fn())).rejects.toThrow("declined");
+  const mainnet = await injected(async () => ({ ...connection, getNetworkId: async () => 1 }));
+  await expect(enableWallet(mainnet, signal, vi.fn())).rejects.toThrow("Preprod");
+  const stalled = await injected(async () => ({ ...connection, getChangeAddress: () => new Promise(() => {}) }));
+  vi.useFakeTimers();
+  const result = expect(enableWallet(stalled, signal, vi.fn())).rejects.toThrow("account details");
+  await vi.advanceTimersByTimeAsync(12_000);
+  await result;
+});
 
 it("retains positions when change rotates within an account and refuses a different account", async () => {
   const old = "aa".repeat(28), next = "bb".repeat(28), stranger = "cc".repeat(28);
