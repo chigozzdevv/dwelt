@@ -97,11 +97,12 @@ async function openChartArchive(identity: Identity): Promise<Archive> {
 
 export function nativeChartCache(
   identity: Identity,
-  provider: NativeHistoryProvider | ReadHistory,
+  provider: NativeHistoryProvider | ReadHistory | null,
   openArchive: () => Promise<Archive> = () => openChartArchive(identity),
   now = Date.now,
 ) {
-  const readHistory: ReadHistory = typeof provider === "function" ? provider : sync => sync(provider);
+  const readHistory: ReadHistory | null = !provider ? null :
+    typeof provider === "function" ? provider : sync => sync(provider);
   let snapshot: NativeChartSnapshot = {
     kind: "dwelt-native-history", network: identity.network, policyId: identity.policyId, feedName: identity.tokenName,
     scale: identity.scale, maxStalenessMs: String(identity.maxStalenessMs), status: "loading", fetchedAtMs: null, points: [],
@@ -136,7 +137,8 @@ export function nativeChartCache(
     try {
       snapshot = { ...snapshot, points: await readPoints(archive) };
       return archive;
-    } catch {
+    } catch (error) {
+      if (!readHistory) throw error;
       // Keep an inconsistent disk cache intact and re-verify from registration.
       return temporaryArchive(identity);
     }
@@ -155,10 +157,12 @@ export function nativeChartCache(
       let more: boolean;
       do {
         shutdown.signal.throwIfAborted();
-        ({ more } = await readHistory(source => archive.sync(source, shutdown.signal)));
+        more = readHistory ? (await readHistory(source => archive.sync(source, shutdown.signal))).more : false;
         const points = await readPoints(archive);
+        const last = points.at(-1);
+        const delayed = !readHistory && last && now() - Number(last.confirmedAtMs) > 2 * identity.maxStalenessMs;
         snapshot = { ...snapshot, points, fetchedAtMs: String(now()), retryAtMs: undefined,
-          status: more ? "loading" : points.length === 0 ? "empty" : "live" };
+          status: more ? "loading" : !last ? "empty" : delayed ? "stale" : "live" };
       } while (more);
       retry = RETRY_MS;
       nextRefresh = now() + (identity.network === "devnet" ? 5_000 : RETRY_MS);

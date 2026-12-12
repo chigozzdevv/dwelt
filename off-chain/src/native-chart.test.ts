@@ -160,6 +160,24 @@ it("retries the full archive sync with another source and removes points after a
   await vi.waitFor(() => expect(cache.read()).toMatchObject({ status: "loading", points: [], fetchedAtMs: null }));
 });
 
+it("follows a read-only worker archive, flags lag and never writes to it", async () => {
+  const { archive, put } = mockArchive();
+  const first = published(1);
+  let time = first.confirmedAtMs;
+  put([first]);
+  const cache = nativeChartCache(identity, null, async () => archive, () => time);
+  await vi.waitFor(() => expect(cache.read().status).toBe("live"));
+  time += 2 * identity.maxStalenessMs + 1;
+  await vi.waitFor(() => expect(cache.read().status).toBe("stale"));
+  const next = published(2);
+  time += 30_000;
+  put([first, next]);
+  await vi.waitFor(() => expect(cache.read().status).toBe("live"));
+  expect(cache.read().points.at(-1)?.output).toBe(next.output);
+  expect(archive.sync).not.toHaveBeenCalled();
+  cache.close();
+});
+
 it("caps the response to the newest 1,440 confirmed points in chronological order", async () => {
   const { archive, put } = mockArchive();
   put(Array.from({ length: 1_445 }, (_, position) => published(position + 1)));

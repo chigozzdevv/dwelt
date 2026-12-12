@@ -22,6 +22,10 @@ frontend: _install
     @npm run --silent bundle-blueprint
     @npm exec -- vite --config client/vite.config.ts --host 127.0.0.1
 
+api: _install
+    @npm run --silent bundle-blueprint
+    @node --import tsx src/api.ts
+
 sdk: _install
     @npm exec -- tsc src/sdk/index.ts --outDir dist/sdk --declaration --module NodeNext --target ES2022 --skipLibCheck --strict
     @cp src/sdk/package.json dist/sdk/

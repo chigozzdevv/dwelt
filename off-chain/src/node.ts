@@ -113,7 +113,7 @@ export function loadEnv(
   };
 }
 
-export function createProvider(config: ProviderConfig): ChainProvider {
+export function createProvider(config: ProviderConfig, signal?: AbortSignal): ChainProvider {
   if (config.kind === "koios") return new KoiosPreprodProvider(config.token);
   if (config.kind === "yaci") {
     return config.adminUrl
@@ -121,14 +121,14 @@ export function createProvider(config: ProviderConfig): ChainProvider {
       : new YaciProvider(config.url);
   }
   const provider = new BlockfrostProvider(config.projectId ?? config.url);
-  if (!config.projectId) {
+  if (!config.projectId || signal) {
     const transport = Object.getOwnPropertyDescriptor(provider, "_axiosInstance")?.value;
     if (!transport?.defaults || !transport.interceptors?.request) {
-      throw new Error("This Mesh version cannot configure Demeter request deadlines.");
+      throw new Error("This Mesh version cannot configure provider request deadlines.");
     }
     transport.defaults.timeout = 8_000;
     transport.interceptors.request.use((request: { signal?: AbortSignal }) => {
-      request.signal ??= AbortSignal.timeout(8_000);
+      request.signal ??= signal ?? AbortSignal.timeout(8_000);
       return request;
     });
   }

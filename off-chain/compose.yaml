@@ -24,6 +24,25 @@ x-market: &market
   mem_limit: 512m
 
 services:
+  api:
+    <<: *runtime
+    profiles: [api]
+    image: dwelt-api:preprod
+    build: .
+    command: [node, /app/dist/api.js]
+    environment:
+      HOST: 0.0.0.0
+      CARDANO_NETWORK: preprod
+      DEMETER_API_KEY: ${DEMETER_API_KEY:-}
+      BLOCKFROST_PROJECT_ID: ${BLOCKFROST_PROJECT_ID:-}
+      KOIOS_API_TOKEN: ${KOIOS_API_TOKEN:-}
+    ports: ["127.0.0.1:8790:8790"]
+    volumes:
+      - ../deployments:/deployments:ro
+      - api-history:/tmp
+    cpus: 0.5
+    mem_limit: 512m
+
   lending-keeper: &lending
     <<: *runtime
     profiles: [lending]
@@ -165,3 +184,6 @@ services:
     <<: *market
     command: [node, /app/dist/cli.js, night-keeper]
     volumes: ["./markets/night:/state"]
+
+volumes:
+  api-history:

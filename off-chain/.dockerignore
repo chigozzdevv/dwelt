@@ -4,5 +4,7 @@
 !package-lock.json
 !dist/
 !dist/*.js
+!dist/sdk/
+!dist/sdk/*.js
 !scripts/
 !scripts/*.mjs
