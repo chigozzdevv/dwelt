@@ -215,11 +215,9 @@ function NativeFeed({ id, onSelect }: { id: NativePair; onSelect: SelectPair }) 
       </div>
     </div>
     <div className="feed-layout">
-      <section className="panel history-card" aria-label="Price history">
-        {deployment && reading?.sources?.length === 2 && !reading.price ? <>
-          <div className="section-heading withheld-price"><h2>Oracle price</h2><strong>Unavailable</strong></div>
-          <PoolChecks feed={deployment} reading={reading} />
-        </> : <>
+      {deployment && reading?.sources?.length === 2 && !reading.price
+        ? <PoolChecks feed={deployment} reading={reading} />
+        : <section className="panel history-card" aria-label="Price history">
           <div className="feed-prices" data-exact={price.exact} aria-busy={loading}>
             <Metric label={reading?.twap && status !== "live" ? "Last TWAP" : "TWAP"} loading={loading}>
               {warming && !reading?.twap ? <span className="pool-note">Warming up</span> : price.format(reading?.twap)}
@@ -233,8 +231,7 @@ function NativeFeed({ id, onSelect }: { id: NativePair; onSelect: SelectPair }) 
           <div className="feed-chart">{configuring ? <LoadingValue /> : <PriceChart pair={pair} nativePair={id} composite={!!deployment?.aggregation} displayExponent={reading ? price.exponent : undefined}
             nativeIdentity={identity && config ? { ...identity, network: config.network } : undefined}
             baseDecimals={deployment?.baseDecimals ?? 6} quoteDecimals={quoteDecimals} windowMs={deployment?.windowMs ?? 1_800_000} />}</div>
-        </>}
-      </section>
+        </section>}
       <aside className="feed-aside">
         <section className="panel feed-metrics">
           <h2>Feed details</h2>

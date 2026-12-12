@@ -125,8 +125,7 @@ export function CollateralPreview({ view, onSelect, children }: Pick<TicketProps
         <div className="amount-label">Collateral</div>
         <div className="amount-input">—<CollateralPicker view={view} onSelect={onSelect} disabled={false} /></div>
       </div>
-      <div className="borrow-quote"><span>Max borrowable</span><strong>Unavailable</strong></div>
-      <p className="field-note">Borrow ADA with tMIN or tUSDM. USDCx is available for price checks only.</p>
+      <p className="field-note">USDCx is for price checks only. Select tMIN or tUSDM to borrow ADA.</p>
       <button className="primary-button" disabled>Borrow ADA</button>
     </section>
     {children}

@@ -150,6 +150,7 @@ button.price-unit:hover { color: var(--text); }
 .feed-summary .feed-quote { gap: 10px; font-size: 13px; margin-block: auto; padding-block: 20px; }
 .feed-summary .feed-quote[data-exact="true"] strong { font-size: clamp(16px, 1.6vw, 22px); }
 .quote-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; font-size: 13px; color: var(--muted); }
+.section-heading + .quote-footer { margin-top: 12px; }
 .quote-footer .inline-link { margin-block: -9px; }
 .inline-link { align-self: flex-start; display: inline-flex; align-items: center; min-height: 44px; margin-top: auto; font-weight: 540; }
 .detail-rows, .ticket-preview { display: grid; gap: 14px; }
@@ -326,16 +327,19 @@ button.price-unit:hover { color: var(--text); }
 .feed-prices[data-exact="true"] .metric strong { font-size: clamp(12px, 1.18vw, 16px); }
 .feed-prices .pool-note { font-size: clamp(12px, 1.12vw, 15px); font-weight: 500; letter-spacing: 0; color: var(--muted); }
 .history-card .feed-chart { min-height: clamp(426px, 52vh, 555px); }
-.withheld-price { padding: 22px 24px; border-bottom: 1px solid var(--line); }
-.pool-checks { display: grid; gap: 16px; align-content: center; }
-.pool-checks h2 { font-size: 16px; }
-.history-card .pool-checks { padding: clamp(20px, 3vw, 36px); gap: 24px; }
-.feed-summary .pool-checks { margin-bottom: 18px; }
+.pool-checks { display: grid; gap: 14px; min-width: 0; }
+.panel.pool-checks { padding: 22px; gap: 18px; align-content: space-between; }
+.feed-summary .pool-checks { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+.pool-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.pool-heading h3 { font-size: 14px; font-weight: 540; color: var(--soft); letter-spacing: -.01em; }
+.pool-heading span, .spread-limit { font-size: 13px; font-weight: 400; color: var(--muted); }
 .pool-checks .detail-rows { padding-top: 16px; border-top: 1px solid var(--line); }
-.pool-depth meter { display: block; width: 100%; margin-top: 8px; height: 6px; border: none; border-radius: 4px; background: var(--line); appearance: none; }
+.pool-checks .metric strong { font-size: 14px; text-align: right; }
+.pool-depth meter { display: block; width: 100%; margin-top: 8px; height: 4px; border: none; border-radius: 4px; background: var(--line); appearance: none; --fill: var(--mint); }
+.pool-depth meter[data-below="true"] { --fill: var(--coral); }
 .pool-depth meter::-webkit-meter-bar { background: var(--line); border: none; }
-.pool-depth meter::-webkit-meter-optimum-value { background: var(--mint); border-radius: 4px; }
-.pool-depth meter::-moz-meter-bar { background: var(--mint); border-radius: 4px; }
+.pool-depth meter::-webkit-meter-optimum-value { background: var(--fill); border-radius: 4px; }
+.pool-depth meter::-moz-meter-bar { background: var(--fill); border-radius: 4px; }
 .feed-aside { display: grid; gap: 16px; min-width: 0; }
 .feed-aside .panel { display: flex; flex-direction: column; justify-content: center; padding: 20px 22px; }
 .feed-aside h2 { font-size: 17px; }
@@ -343,9 +347,6 @@ button.price-unit:hover { color: var(--text); }
 .feed-aside .detail-rows strong { font-size: 14px; }
 .feed-metrics h2 { margin-bottom: 18px; }
 .feed-metrics .detail-rows + .detail-rows { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
-.collateral-preview .feed-summary { height: 100%; }
-.collateral-preview .pool-checks { margin-block: 12px 22px; }
-.collateral-preview .borrow-quote { flex: none; }
 .collateral-preview .field-note { color: var(--muted); }
 .collateral-preview .primary-button { margin-top: auto; }
 .feed-method { border-top: 1px solid var(--line); margin: 18px 0 10px; }
@@ -369,6 +370,13 @@ button.price-unit:hover { color: var(--text); }
 .feed-identity .inline-link { margin: 6px 0 -9px; }
 .feed-warning { color: var(--coral); margin-top: 14px; }
 
+@media (min-width: 981px) {
+  .pool-checks + .feed-aside { display: contents; }
+  .pool-checks + .feed-aside .feed-identity { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto; align-items: center; }
+  .pool-checks + .feed-aside .feed-identity dl { grid-column: 1 / -1; display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 20px; margin-top: 18px; }
+  .pool-checks + .feed-aside .feed-identity dl > div { display: block; }
+  .pool-checks + .feed-aside .feed-identity .inline-link { grid-area: 1 / 2; margin: -9px 0; }
+}
 @media (min-width: 981px) and (max-width: 1190px) {
   .feed-prices[data-exact="true"] { grid-template-columns: 1fr; gap: 9px; }
   .feed-prices[data-exact="true"] .metric { display: flex; justify-content: space-between; align-items: center; }

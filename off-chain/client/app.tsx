@@ -153,16 +153,16 @@ function FeedDetails({ view }: { view: LendingView }) {
     <div className="section-heading"><h2>Collateral price</h2>
       {status === "loading" ? <LoadingValue /> : <span className={status === "live" ? "feed-state live-state" : "feed-state"}>{view.statusLabel}</span>}
     </div>
-    <div className="feed-quote" data-exact={price.exact} aria-busy={status === "loading"}>
-      <strong>{status === "loading" ? <LoadingValue /> : !amount && status === "suspended" ? "Unavailable" : price.format(amount)}</strong>
+    {(amount != null || !reading?.sources) && <div className="feed-quote" data-exact={price.exact} aria-busy={status === "loading"}>
+      <strong>{status === "loading" ? <LoadingValue /> : price.format(amount)}</strong>
       {view.feed && amount != null && price.unit}
-    </div>
-    {view.feed && reading?.sources?.length === 2 && <PoolChecks feed={view.feed} reading={reading} />}
+    </div>}
     <div className="quote-footer">
       <span>{status === "loading" ? <LoadingValue /> : <>{basis}{reading && ` · ${relativeTime(reading.lastObservationMs, view.now)}`}</>}</span>
       <a className="inline-link" href={view.pair ? `/feeds?pair=${view.pair}` : "/feeds"}>View feed ↗</a>
     </div>
     {view.feedError && <p className="field-note" role="status">{view.feedError}</p>}
+    {view.feed && reading && <PoolChecks feed={view.feed} reading={reading} nested />}
   </section>;
 }
 
