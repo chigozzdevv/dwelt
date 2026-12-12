@@ -137,6 +137,9 @@ button.price-unit:hover { color: var(--text); }
 [aria-expanded="true"] .caret { transform: rotate(225deg); }
 .history-panel .feed-chart { height: clamp(420px, 51vh, 560px); }
 .lending-ticket { display: grid; gap: 18px; }
+.ticket-heading .text-button { display: inline-flex; align-items: center; min-height: 44px; margin-block: -10px; font-size: 14px; }
+.ticket-heading .text-button:hover { text-decoration: underline; text-underline-offset: 4px; }
+.preview-result { color: var(--mint); line-height: 1.5; }
 .amount-field { min-width: 0; background: var(--well); border: 1px solid #303c3e; border-radius: 9px; padding: 14px 16px; }
 .amount-field:focus-within, .select-field select:focus-visible { border-color: var(--mint); }
 .amount-field:has(input[aria-invalid="true"]) { border-color: #a65b5b; }
@@ -182,6 +185,17 @@ button.price-unit:hover { color: var(--text); }
 .toast a { color: var(--mint); white-space: nowrap; }
 .toast button { color: var(--muted); border: none; background: transparent; font-size: 22px; }
 
+@media (min-width: 801px) and (max-height: 800px) {
+  .lending-workspace, .lending-nav { padding-top: 24px; }
+  .lending-title { margin-bottom: 18px; }
+  .panel-stack > .panel, .lending-ticket { padding-block: 20px; }
+  .lending-ticket { gap: 14px; }
+  .amount-field { padding-block: 10px; }
+  .detail-rows, .ticket-preview { gap: 10px; }
+  .ticket-preview { padding-top: 14px; }
+  .feed-summary .feed-quote { margin-block: 18px; }
+  .feed-summary .detail-rows { margin-bottom: 8px; }
+}
 @media (max-width: 1050px) {
   .market-header .metrics { grid-template-columns: repeat(2, 1fr); }
   .feed-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }

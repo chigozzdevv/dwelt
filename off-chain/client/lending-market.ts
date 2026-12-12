@@ -1,6 +1,6 @@
 import { BlockfrostProvider, YaciProvider, type BuiltTx } from "@meshsdk/core";
 import { useEffect, useMemo, useState } from "react";
-import { DweltLending, LENDING_RISK, type LendingLoan, type LendingPool, type LendingReceipt } from "../src/lending.js";
+import { DweltLending, LENDING_RISK, maximumDebt, quoteBorrow, type LendingLoan, type LendingPool, type LendingReceipt } from "../src/lending.js";
 import { resolveDevnetNetwork } from "../src/ledger.js";
 import { PRICE_SCALE } from "../src/price-scale.js";
 import { units } from "./market";
@@ -34,6 +34,24 @@ export function healthFactor(collateral: bigint, price: bigint, debt: bigint) {
   if (!debt) return "—";
   const hundredths = collateral * price * BigInt(LENDING_RISK.liquidationLtvBps) / (debt * PRICE_SCALE * 100n);
   return `${units(hundredths, 2)}×`;
+}
+
+export function collateralForDebt(debt: bigint, price: bigint, ltvBps: number = LENDING_RISK.maxLtvBps) {
+  const divisor = price * BigInt(ltvBps);
+  return (debt * PRICE_SCALE * 10_000n + divisor - 1n) / divisor;
+}
+
+export function borrowExample(price: bigint | null, cash: bigint | undefined, decimals: number) {
+  if (price == null || price <= 0n || cash == null || cash <= 0n) return null;
+  const debt = cash >= 80_000_000n ? 80_000_000n : cash / 2n;
+  if (quoteBorrow(debt).received <= 0n) return null;
+
+  // Target 50% LTV and round collateral up to two significant digits for readable inputs.
+  const minimum = collateralForDebt(debt, price, 5_000);
+  const step = 10n ** BigInt(Math.max(0, minimum.toString().length - 2));
+  const collateral = (minimum + step - 1n) / step * step;
+  if (debt > maximumDebt(collateral, price)) return null;
+  return { qty: units(collateral, decimals, decimals), debtInput: inputUnits(debt) };
 }
 
 async function connection(config: DemoConfig, session: Session | null): Promise<Connection> {

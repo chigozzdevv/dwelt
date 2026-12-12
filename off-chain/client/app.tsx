@@ -13,9 +13,10 @@ import "./styles.css";
 
 const pages = { markets: "Markets", borrow: "Borrow", supply: "Supply" } as const;
 type Page = keyof typeof pages;
-function currentPage(): Page {
+function currentRoute(): Page | "preview" {
   const hash = window.location.hash.slice(1);
-  return hash === "borrow" ? "borrow" : hash === "supply" || hash === "lp" ? "supply" : "markets";
+  if (hash === "borrow" || hash === "preview") return hash;
+  return hash === "supply" || hash === "lp" ? "supply" : "markets";
 }
 
 const destinations = {
@@ -164,7 +165,8 @@ function persistPending(tx: PendingTx | null) {
 }
 
 function App() {
-  const [page, setPage] = useState<Page>(currentPage);
+  const [route, setRoute] = useState(currentRoute);
+  const page = route === "preview" ? "borrow" : route;
   const [session, setSession] = useState<Session | null>(null);
   const [walletMenu, setWalletMenu] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -178,13 +180,14 @@ function App() {
   const [notice, setNotice] = useState<{ label: string; hash?: string; error?: boolean } | undefined>(() => pending
     ? { label: `Checking ${pending.network} transaction confirmation`, hash: pending.hash } : undefined);
   useEffect(() => {
-    const navigate = () => {
-      setPage(currentPage());
-      window.scrollTo(0, 0);
-    };
+    const navigate = () => setRoute(currentRoute());
     window.addEventListener("hashchange", navigate);
     return () => window.removeEventListener("hashchange", navigate);
   }, []);
+
+  useEffect(() => {
+    if (session && route === "preview") window.location.replace("#borrow");
+  }, [route, session]);
 
   useEffect(() => {
     const connection = view.connection;
@@ -233,6 +236,7 @@ function App() {
 
   useEffect(() => {
     document.title = `${page === "markets" ? "Lending markets" : pages[page]} · Dwelt`;
+    window.scrollTo(0, 0);
   }, [page]);
 
   async function connect(name: string) {
@@ -299,7 +303,7 @@ function App() {
           : !view.config.connected ? <p className="lending-notice" role="status">The chain provider is unavailable.</p>
           : !view.config.deployment && <p className="lending-notice" role="status">The lending pool has not been deployed on this network.</p>}
         {page === "markets" ? <Markets view={view} /> : page === "borrow" ? <>
-          <div className="lending-columns"><BorrowTicket {...props} /><div className="panel-stack"><FeedDetails view={view} /><Terms /></div></div>
+          <div className="lending-columns"><BorrowTicket {...props} preview={route === "preview" && !session} /><div className="panel-stack"><FeedDetails view={view} /><Terms /></div></div>
           <LoanList {...props} />
         </> : <div className="lending-columns"><SupplyTicket {...props} /><Supplied {...props} /></div>}
       </main>

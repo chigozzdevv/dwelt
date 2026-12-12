@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { LENDING_RISK, collateralValue, maximumDebt, quoteBorrow, quoteSupply, quoteWithdrawal } from "../src/lending.js";
 import { Metric } from "./metric";
 import { ada, amount, units } from "./market";
-import { adaText, healthFactor, inputUnits, loanToValue, type TicketProps } from "./lending-market";
+import { adaText, borrowExample, collateralForDebt, healthFactor, inputUnits, loanToValue, type TicketProps } from "./lending-market";
 
 export function AmountField({ label, unit, value, change, max, decimals = 6 }: {
   label: string; unit: string; value: string; change: (value: string) => void; max?: bigint; decimals?: number;
@@ -50,10 +50,31 @@ function WalletBalance({ view, collateral = false }: Pick<TicketProps, "view"> &
   </p>;
 }
 
-export function BorrowTicket(props: TicketProps) {
-  const { view, submit, busy, session } = props;
-  const [qty, setQty] = useState("");
-  const [debtInput, setDebt] = useState("");
+const emptyBorrow = { qty: "", debtInput: "" };
+
+export function BorrowTicket(props: TicketProps & { preview: boolean }) {
+  const { view, submit, busy, session, preview } = props;
+  const [draft, setDraft] = useState(emptyBorrow);
+  const [edits, setEdits] = useState<typeof emptyBorrow | null>(null);
+  useEffect(() => { if (!preview) setEdits(null); }, [preview]);
+  const inputs = preview ? edits ?? borrowExample(view.price, view.pool?.cash, view.decimals) : draft;
+  const heading = <div className="ticket-heading">
+    <h2>{preview ? "Loan preview" : "Borrow ADA"}</h2>
+    {!session && <a className="text-button" href={preview ? "#borrow" : "#preview"}>
+      {preview ? "Exit example" : "Try example"}
+    </a>}
+  </div>;
+  if (!inputs) {
+    const waiting = view.poolLoading || view.status === "loading";
+    return <section className="lending-ticket">
+      {heading}
+      <p className="field-note" role="status">{waiting ? "Loading price and liquidity…"
+        : !view.price ? "Waiting for a fresh collateral price."
+        : !view.pool ? "Waiting for the lending pool." : "Waiting for available ADA in the pool."}</p>
+    </section>;
+  }
+  const { qty, debtInput } = inputs;
+  const update = preview ? setEdits : setDraft;
   const qtyValue = amount(qty, view.decimals);
   const debt = ada(debtInput);
   const value = qtyValue && view.price ? collateralValue(qtyValue, view.price) : null;
@@ -65,27 +86,31 @@ export function BorrowTicket(props: TicketProps) {
     : view.balances && qtyValue > view.balances.collateral ? "Insufficient collateral in your wallet."
     : view.balances && view.balances.lovelace < LENDING_RISK.loanRent ? "Insufficient ADA for the refundable loan deposit."
     : !quote || quote.received <= 0n ? "The borrow amount must cover the origination fee."
-    : limit !== null && debt > limit ? "Borrow amount exceeds the collateral limit."
+    : limit !== null && debt > limit
+      ? `${adaText(debt)} requires at least ${units(collateralForDebt(debt, view.price), view.decimals, view.decimals)} ${view.token} at the current price.`
     : view.pool && debt > view.pool.cash ? "Borrow amount exceeds available liquidity." : undefined;
   return <form className="lending-ticket" onSubmit={async event => {
     event.preventDefault();
-    if (!session || busy || reason || !qtyValue || !debt || !view.pool || !view.balances) return;
-    if (await submit(market => market.borrow(debt, qtyValue), "Loan opened")) { setQty(""); setDebt(""); }
+    if (preview || !session || busy || reason || !qtyValue || !debt || !view.pool || !view.balances) return;
+    if (await submit(market => market.borrow(debt, qtyValue), "Loan opened")) setDraft(emptyBorrow);
   }}>
-    <div className="ticket-heading"><h2>Borrow ADA</h2></div>
-    <AmountField label="Deposit collateral" unit={view.token} change={setQty} value={qty} decimals={view.decimals} max={view.balances?.collateral} />
+    {heading}
+    <AmountField label="Deposit collateral" unit={view.token} change={qty => update({ qty, debtInput })}
+      value={qty} decimals={view.decimals} max={view.balances?.collateral} />
     <WalletBalance view={view} collateral />
-    <AmountField label="Borrow amount" unit="ADA" change={setDebt} value={debtInput} max={available} />
+    <AmountField label="Borrow amount" unit="ADA" change={debtInput => update({ qty, debtInput })} value={debtInput} max={available} />
     <div className="ticket-preview">
       <Metric label="Collateral value">{adaText(value)}</Metric>
       <Metric label="Borrow limit">{adaText(limit)}</Metric>
-      <Metric label="Loan to value">{debt && qtyValue && view.price ? loanToValue(qtyValue, view.price, debt) : "—"}</Metric>
-      <Metric label="Health factor">{qtyValue && view.price && debt ? healthFactor(qtyValue, view.price, debt) : "—"}</Metric>
+      <Metric label="Loan to value">{limit && debt && qtyValue && view.price ? loanToValue(qtyValue, view.price, debt) : "—"}</Metric>
+      <Metric label="Health factor">{limit && debt && qtyValue && view.price ? healthFactor(qtyValue, view.price, debt) : "—"}</Metric>
       <Metric label="Origination fee">{adaText(quote?.fee)}</Metric>
       <Metric label="Refundable loan deposit">{adaText(LENDING_RISK.loanRent)}</Metric>
       <Metric label="You receive">{adaText(quote?.received)}</Metric>
     </div>
-    <Action props={props} reason={session || (qtyValue && debt) ? reason : undefined} action="Borrow" />
+    {preview ? <p role="status" className={reason || !view.pool ? "action-note" : "preview-result"}>
+      {reason ?? (!view.pool ? "Lending pool unavailable." : "Within the current borrowing limit.")}
+    </p> : <Action props={props} reason={session || (qtyValue && debt) ? reason : undefined} action="Borrow" />}
   </form>;
 }
 
