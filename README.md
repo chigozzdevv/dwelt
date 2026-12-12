@@ -9,11 +9,13 @@ Dwelt builds time-weighted price feeds from Cardano DEX pools. The validator aut
 ```bash
 just build
 cd off-chain
-CARDANO_NETWORK=preprod CARDANO_PROVIDER=koios node dist/cli.js feed-read ../deployments/preprod.json
-CARDANO_NETWORK=preprod CARDANO_PROVIDER=koios node dist/cli.js feed-read ../deployments/preprod-tusdm.json
+CARDANO_NETWORK=preprod node dist/cli.js feed-read ../deployments/preprod.json
+CARDANO_NETWORK=preprod node dist/cli.js feed-read ../deployments/preprod-tusdm.json
 ```
 
-Each public manifest identifies the exact network, Settings identity, pool and singleton. The reader derives the feed address and policy from the blueprint and prints both. It works without a signing wallet. A Demeter or Blockfrost credential can be supplied through the standard environment keys when operating a keeper.
+Each public manifest identifies the exact network, Settings identity, pool and singleton. The reader derives the feed address and policy from the blueprint and prints both. It works without a signing wallet. Set `DEMETER_API_KEY` in `off-chain/.env.local` for the demo and CLI. On Preprod, Demeter is the default even if a direct Blockfrost project is also configured. The SDK uses Demeter's Blockfrost-compatible API. For direct Blockfrost access use `BLOCKFROST_PROJECT_ID` and select `CARDANO_PROVIDER=blockfrost` when both keys are present.
+
+With no credentials, read-only Preprod commands can use public Koios. Set `CARDANO_PROVIDER=koios` to explicitly select it in the CLI. A local `INDEXER_URL` still takes precedence. The native keeper, monitor, demo and price history try their primary first on every request. A failed backup gets a 60-second cooldown. A stale price does not trigger a switch.
 
 | Preprod oracle | Manifest | Registration | Use |
 |---|---|---|---|
@@ -90,9 +92,9 @@ The chart API uses the same verification rules as the backfill worker and waits 
 ### Archive published native observations
 
 ```bash
-CARDANO_NETWORK=preprod CARDANO_PROVIDER=koios node off-chain/scripts/backfill-feed.mjs --manifest deployments/preprod.json --state "$HOME/.local/share/dwelt/native"
-CARDANO_NETWORK=preprod CARDANO_PROVIDER=koios node off-chain/scripts/backfill-feed.mjs --manifest deployments/preprod.json --state "$HOME/.local/share/dwelt/native" --status
-CARDANO_NETWORK=preprod CARDANO_PROVIDER=koios node off-chain/scripts/backfill-feed.mjs --manifest deployments/preprod.json --state "$HOME/.local/share/dwelt/native" --export
+CARDANO_NETWORK=preprod node --env-file-if-exists=off-chain/.env.local off-chain/scripts/backfill-feed.mjs --manifest deployments/preprod.json --state "$HOME/.local/share/dwelt/native"
+CARDANO_NETWORK=preprod node --env-file-if-exists=off-chain/.env.local off-chain/scripts/backfill-feed.mjs --manifest deployments/preprod.json --state "$HOME/.local/share/dwelt/native" --status
+CARDANO_NETWORK=preprod node --env-file-if-exists=off-chain/.env.local off-chain/scripts/backfill-feed.mjs --manifest deployments/preprod.json --state "$HOME/.local/share/dwelt/native" --export
 ```
 
 The worker waits for 12 additional blocks, verifies that registration consumes the declared seed and each subsequent update consumes the previous exact feed output. It checks the feed assets, datum, block confirmation and recorded validity interval. It writes bounded history segments and an atomic cursor, then resumes after a restart. A changed checkpoint stops advancement and preserves the saved history. Export includes actual prices, pending samples, depth, usable averages and explicit reset or freshness gaps.
@@ -125,18 +127,18 @@ The publisher checks timestamped ADA/USD trades from Coinbase, Bitstamp and Krak
 | Token name | `4144` (`AD`) |
 | Maximum report age | 120 seconds |
 
-The read-only example uses public Koios and needs no wallet or publisher credentials. It prints the latest confirmed report, its freshness, source trades and recent confirmed history. Prices are in microdollars and timestamps are in Unix milliseconds.
+The read-only example uses Demeter when `DEMETER_API_KEY` is available and public Koios otherwise. It needs no wallet or publisher credentials. It prints the latest confirmed report, its freshness, source trades and recent confirmed history. Prices are in microdollars and timestamps are in Unix milliseconds.
 
 ```sh
 just build-on-chain
 just build-off-chain
-node off-chain/scripts/read-ada.mjs
+node --env-file-if-exists=off-chain/.env.local off-chain/scripts/read-ada.mjs
 ```
 
 Export the full published history from the first Preprod report through the latest confirmed report. Use `--through <transaction-hash>` with `--history` to repeat an export at an exact endpoint. The export includes transaction IDs, source evidence, confirmation times and intervals when no report was fresh.
 
 ```sh
-node off-chain/scripts/read-ada.mjs --history > dwelt-ada-preprod.json
+node --env-file-if-exists=off-chain/.env.local off-chain/scripts/read-ada.mjs --history > dwelt-ada-preprod.json
 ```
 
 ## Read the Preprod feed catalog
@@ -144,9 +146,9 @@ node off-chain/scripts/read-ada.mjs --history > dwelt-ada-preprod.json
 The catalog lists the public oracle identities and source types for ADA/USD, BTC/USD, ETH/USD, USDCx/USD and NIGHT/ADA. Pass one pair to read its latest confirmed report, evidence and expiry. A funded publisher can be listed with `missing` status while it waits for its first eligible observation. An expired report retains its original price and timestamp.
 
 ```sh
-node off-chain/scripts/read-feed.mjs
-node off-chain/scripts/read-feed.mjs BTC/USD
-node off-chain/scripts/read-feed.mjs NIGHT/ADA
+node --env-file-if-exists=off-chain/.env.local off-chain/scripts/read-feed.mjs
+node --env-file-if-exists=off-chain/.env.local off-chain/scripts/read-feed.mjs BTC/USD
+node --env-file-if-exists=off-chain/.env.local off-chain/scripts/read-feed.mjs NIGHT/ADA
 ```
 
 The reader uses public Preprod data and needs no signing wallet. Set `DEMETER_API_KEY` to use a Preprod Demeter port for reads. Integer `price` values use the `decimals` from the catalog. BTC/USD and ETH/USD read fiat spot trades. NIGHT/ADA and USDCx/USD use signed mainnet pool observations, and the latter uses Dwelt ADA/USD to convert the pool ratio into dollars. [Publication and freshness rules](spec/README.md#additional-preprod-feeds)
@@ -166,8 +168,8 @@ Read current pool balances without a signing wallet.
 
 ```sh
 cd off-chain
-CARDANO_NETWORK=preprod CARDANO_PROVIDER=koios node dist/cli.js lending-status ../deployments/preprod-lending.json
-CARDANO_NETWORK=preprod CARDANO_PROVIDER=koios node dist/cli.js lending-status ../deployments/preprod-tusdm-lending.json
+CARDANO_NETWORK=preprod node dist/cli.js lending-status ../deployments/preprod-lending.json
+CARDANO_NETWORK=preprod node dist/cli.js lending-status ../deployments/preprod-tusdm-lending.json
 ```
 
 The VPS runs an observation keeper, freshness monitor, history worker and separate liquidation keeper per market. The tMIN keeper wallet [received 150 test ADA](https://preprod.cardanoscan.io/transaction/e48f4b2feb7066fe16b4afa797af675cfff70eea807e2ecd9f8d7758f2589648). The tUSDM lending wallet [received 300 test ADA](https://preprod.cardanoscan.io/transaction/d53ddb290a77f66a550b7fbdd657064a6f064a514c1fd7edd64cc461b6831adb), including its initial 120 test ADA deposit. Public deployment checks cover pool creation and supply. Borrowing, collateral changes, repayment, withdrawal, liquidation and lender-loss accounting passed the isolated Cardano ledger lifecycle. The full lifecycle remains unverified on the public pools. This is an unaudited testnet demonstration with no periodic interest or promised yield.
@@ -263,7 +265,7 @@ mkdir -m 700 -p .env.dwelt-preprod
 cd .env.dwelt-preprod
 ```
 
-Create a private `.env` in that directory with `CARDANO_NETWORK=preprod` and the operator wallet's `MNEMONIC`. Set `CARDANO_PROVIDER=koios` to use public Preprod Koios for the initial deployment check, or use a Preprod Demeter Blockfrost-compatible port with its `DEMETER_API_KEY`. Verify the chain connection and exchanges from the keeper host. [Cardano test ADA faucet](https://docs.cardano.org/cardano-testnet/tools/faucet/) · [Demeter provider](https://demeter.run/docs/blockfrost)
+Create a private `.env` in that directory with `CARDANO_NETWORK=preprod` and the operator wallet's `MNEMONIC`. Set `DEMETER_API_KEY` for the Preprod Demeter port. Leave `CARDANO_PROVIDER` unset for automatic selection. Verify the chain connection and exchanges from the keeper host. [Cardano test ADA faucet](https://docs.cardano.org/cardano-testnet/tools/faucet/) · [Demeter provider](https://demeter.run/docs/blockfrost)
 
 ```sh
 node ../off-chain/dist/cli.js ada-quote
