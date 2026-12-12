@@ -2,8 +2,12 @@ import { useState, type ReactNode } from "react";
 import type { NativeFeedDeployment } from "../src/index.js";
 import { exactPrice, markText, priceExponent, priceUnit } from "./market";
 
-export function Metric({ label, title, children }: { label: string; title?: string; children: ReactNode }) {
-  return <div className="metric"><span>{label}</span><strong title={title}>{children}</strong></div>;
+export function LoadingValue() {
+  return <span className="loading-value" aria-busy="true"><span className="visually-hidden">Loading</span></span>;
+}
+
+export function Metric({ label, title, children, loading }: { label: string; title?: string; children: ReactNode; loading?: boolean }) {
+  return <div className="metric"><span>{label}</span><strong title={title}>{loading ? <LoadingValue /> : children}</strong></div>;
 }
 
 export function usePriceDisplay(reference: bigint | undefined, feed?: NativeFeedDeployment | null) {

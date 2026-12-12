@@ -4,6 +4,7 @@ import {
 } from "lightweight-charts";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { exactPrice, priceExponent, priceUnit } from "./market";
+import { LoadingValue } from "./metric";
 import {
   nativeGrid, nativeLines, relativeBps, seriesUpdate, useNativeHistory,
   type ChartPoint, type NativeIdentity, type NativeObservation,
@@ -287,7 +288,7 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
     <div className="chart-plot">
       {latest && (expanded || relative || displayExponent === undefined) &&
         <span className="chart-unit">{relative ? "bps" : priceUnit(base, quote, unitExponent)}</span>}
-      {!latest && <div className="chart-empty" role="status">{loading ? "Loading history…" :
+      {!latest && <div className="chart-empty" role="status">{loading ? <LoadingValue /> :
         !nativeIdentity ? "Waiting for feed" : failed ? "History unavailable" :
           "Waiting for confirmation"}</div>}
       <div className="chart-canvas" ref={element} tabIndex={latest ? 0 : -1} role="group"

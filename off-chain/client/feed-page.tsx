@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useNativeFeed } from "./native-feed";
 import { explorer, relativeTime, roundedUnits, shorten, units } from "./market";
-import { Metric, usePriceDisplay } from "./metric";
+import { LoadingValue, Metric, usePriceDisplay } from "./metric";
 import { PriceChart } from "./price-chart";
 import { Header } from "./header";
 import "./styles.css";
@@ -47,6 +47,8 @@ function Feeds() {
   const { config, configError, reading, status, statusLabel, feedError, now } = useNativeFeed();
   const deployment = config?.feed;
   const identity = config?.nativeIdentity;
+  const configuring = !config && !configError;
+  const loading = status === "loading";
   const error = configError ?? feedError;
   const warming = reading?.status === "warming" && deployment
     ? reading.observations < BigInt(deployment.warmup)
@@ -57,6 +59,10 @@ function Feeds() {
   const quoteDecimals = deployment?.quoteDecimals ?? 6;
   const price = usePriceDisplay(reading?.twap ?? reading?.price, deployment);
   const pair = deployment ? `${deployment.baseSymbol}/${quote}` : "Price feed";
+  const identifiers = [
+    ["Address", identity?.address], ["Policy ID", identity?.policyId],
+    ["Token name", identity?.feedName], ["Pool", deployment?.poolAddress],
+  ] as const;
   const transaction = reading?.feedOutRef.split("#")[0];
   const link = transaction ? explorer(config?.network, transaction) : null;
   const windowMs = reading?.effectiveWindowMs;
@@ -66,62 +72,60 @@ function Feeds() {
 
   function quoteMetric(label: string, value?: bigint) {
     const title = value == null ? undefined : `${units(value, quoteDecimals, quoteDecimals)} ${quote}`;
-    return <Metric label={label} title={title}>{value == null ? "—" : `${roundedUnits(value, quoteDecimals)} ${quote}`}</Metric>;
+    return <Metric label={label} title={title} loading={loading}>{value == null ? "—" : `${roundedUnits(value, quoteDecimals)} ${quote}`}</Metric>;
   }
 
   return <>
     <Header />
     <main className="feed-workspace wrap" id="content" tabIndex={-1}>
       <div className="market-identity">
-        <h1>{pair}</h1>
-        <span role="status" className={status === "live" ? "feed-state live-state" : "feed-state"}>
+        <h1>{configuring ? <LoadingValue /> : pair}</h1>
+        {loading ? <LoadingValue /> : <span role="status" className={status === "live" ? "feed-state live-state" : "feed-state"}>
           <span className="visually-hidden">Status </span>{status === "warming" ? warming ?? statusLabel : statusLabel}
-        </span>
+        </span>}
         {reading && <span className="observation-age" title={new Date(Number(reading.lastObservationMs)).toUTCString()}>
           <span className="visually-hidden">Last observation </span>{relativeTime(reading.lastObservationMs, now)}
         </span>}
         <div className="feed-units">
-          {deployment && price.unit}
-          <span className="network-label">{config?.network === "devnet" ? "Local devnet" : config?.network}</span>
+          {loading ? <LoadingValue /> : deployment && price.unit}
+          <span className="network-label">{configuring ? <LoadingValue /> : config?.network === "devnet" ? "Local devnet" : config?.network}</span>
         </div>
       </div>
       <div className="feed-layout">
         <section className="panel history-card" aria-label="Price history">
-          <div className="feed-prices" data-exact={price.exact} aria-busy={status === "loading"}>
-            <Metric label={reading?.twap && status !== "live" ? "Last TWAP" : "TWAP"}>{price.format(reading?.twap)}</Metric>
-            <Metric label="Confirmed">{price.format(reading?.price)}</Metric>
-            <Metric label={reading?.spot == null && reading?.pendingPrice != null ? "Last sample" : "Pool spot"}>{price.format(reading?.spot ?? reading?.pendingPrice)}</Metric>
+          <div className="feed-prices" data-exact={price.exact} aria-busy={loading}>
+            <Metric label={reading?.twap && status !== "live" ? "Last TWAP" : "TWAP"} loading={loading}>{price.format(reading?.twap)}</Metric>
+            <Metric label="Confirmed" loading={loading}>{price.format(reading?.price)}</Metric>
+            <Metric label={reading?.spot == null && reading?.pendingPrice != null ? "Last sample" : "Pool spot"} loading={loading}>{price.format(reading?.spot ?? reading?.pendingPrice)}</Metric>
           </div>
-          <div className="feed-chart"><PriceChart pair={pair} displayExponent={reading ? price.exponent : undefined}
+          <div className="feed-chart">{configuring ? <LoadingValue /> : <PriceChart pair={pair} displayExponent={reading ? price.exponent : undefined}
             nativeIdentity={identity && config ? { ...identity, network: config.network } : undefined}
-            baseDecimals={deployment?.baseDecimals ?? 6} quoteDecimals={quoteDecimals} windowMs={deployment?.windowMs ?? 1_800_000} /></div>
+            baseDecimals={deployment?.baseDecimals ?? 6} quoteDecimals={quoteDecimals} windowMs={deployment?.windowMs ?? 1_800_000} />}</div>
         </section>
         <aside className="feed-aside">
           <section className="panel feed-metrics">
             <h2>Feed details</h2>
-            <div className="detail-rows" aria-busy={status === "loading"}>
+            <div className="detail-rows">
               {quoteMetric("Pool depth", reading?.depth)}
-              <Metric label="Effective window">{duration}</Metric>
-              <Metric label="Confirmations">{reading?.observations.toString() ?? "—"}</Metric>
+              <Metric label="Effective window" loading={loading}>{duration}</Metric>
+              <Metric label="Confirmations" loading={loading}>{reading?.observations.toString() ?? "—"}</Metric>
             </div>
             <details className="feed-method">
               <summary>Est. cost to move price <span aria-hidden="true">i</span></summary>
               <p>Assumes a constant-product pool and arbitrage restoring the price. Excludes fees.</p>
             </details>
-            <div className="detail-rows" aria-busy={status === "loading"}>
+            <div className="detail-rows">
               {quoteMetric("5% move", reading?.costToMove?.fivePercent)}
               {quoteMetric("10% move", reading?.costToMove?.tenPercent)}
             </div>
           </section>
-          {identity && <section className="panel feed-identity">
+          {(identity || configuring) && <section className="panel feed-identity">
             <h2>Feed identity</h2>
-            <dl>
-              <IdentityRow name="Address" value={identity.address} />
-              <IdentityRow name="Policy ID" value={identity.policyId} />
-              <IdentityRow name="Token name" value={identity.feedName} />
-              {deployment && <IdentityRow name="Pool" value={deployment.poolAddress} />}
+            <dl>{identifiers.map(([name, value]) =>
+              value != null ? <IdentityRow key={name} name={name} value={value} />
+                : configuring && <div key={name}><dt>{name}</dt><dd><LoadingValue /></dd></div>)}
             </dl>
-            {link && <a className="inline-link" href={link} target="_blank" rel="noreferrer">Latest transaction ↗</a>}
+            {loading ? <LoadingValue /> : link && <a className="inline-link" href={link} target="_blank" rel="noreferrer">Latest transaction ↗</a>}
           </section>}
         </aside>
       </div>

@@ -7,7 +7,7 @@ import { adaText, message, ratio, useLending, type LendingView, type Submit, typ
 import { BorrowTicket, SupplyTicket } from "./lending-ticket";
 import { LoanList } from "./loan-list";
 import { PriceChart } from "./price-chart";
-import { Metric, usePriceDisplay } from "./metric";
+import { LoadingValue, Metric, usePriceDisplay } from "./metric";
 import { Header } from "./header";
 import "./styles.css";
 
@@ -71,7 +71,7 @@ function WalletMenu({ session, shown, show, onConnect, onDisconnect, connecting 
           <button type="button" className="close-wallet" aria-label="Close wallet options" onClick={() => show(false)}>×</button>
         </div>
         {session ? <button type="button" onClick={() => { onDisconnect(); show(false); }}>Disconnect wallet</button>
-          : available === undefined ? <p role="status">Checking wallets…</p>
+          : available === undefined ? <p><LoadingValue /></p>
           : available === null ? <p role="status">Could not load wallets. Reopen to retry.</p>
           : available.length ? available.map(option => <button key={option.id} type="button" onClick={() => {
             show(false);
@@ -90,13 +90,15 @@ function FeedDetails({ view }: { view: LendingView }) {
   const windowLabel = view.feed ? `${view.feed.windowMs / 60_000}m TWAP` : "TWAP";
   const basis = !reading || status === "live" ? windowLabel : reading.twap != null ? `Last ${windowLabel}` : "Last confirmed";
   return <section className="panel feed-summary">
-    <div className="section-heading"><h2>Collateral price</h2><span className={status === "live" ? "feed-state live-state" : "feed-state"}>{view.statusLabel}</span></div>
+    <div className="section-heading"><h2>Collateral price</h2>
+      {status === "loading" ? <LoadingValue /> : <span className={status === "live" ? "feed-state live-state" : "feed-state"}>{view.statusLabel}</span>}
+    </div>
     <div className="feed-quote" data-exact={price.exact} aria-busy={status === "loading"}>
-      <strong>{price.format(amount)}</strong>
-      {view.feed && price.unit}
+      <strong>{status === "loading" ? <LoadingValue /> : price.format(amount)}</strong>
+      {view.feed && amount != null && price.unit}
     </div>
     <div className="quote-footer">
-      <span>{basis}{reading && ` · ${relativeTime(reading.lastObservationMs, view.now)}`}</span>
+      <span>{status === "loading" ? <LoadingValue /> : <>{basis}{reading && ` · ${relativeTime(reading.lastObservationMs, view.now)}`}</>}</span>
       <a className="inline-link" href="/feeds">View feed ↗</a>
     </div>
     {view.feedError && <p className="field-note" role="status">{view.feedError}</p>}
@@ -107,18 +109,20 @@ function Markets({ view }: { view: LendingView }) {
   const [history, setHistory] = useState(true);
   const { feed, token } = view;
   const pool = view.pool ?? view.lastPool;
+  const loading = !pool && view.poolLoading;
+  const configuring = !view.config && !view.configError;
   const utilization = pool ? pool.cash + pool.debt === 0n ? "0%" : ratio(pool.debt, pool.cash + pool.debt) : "—";
   return <>
-    <div className="market-stats" aria-busy={view.poolLoading}>
-      <Metric label="Available liquidity">{adaText(pool?.cash)}</Metric>
-      <Metric label="Total borrowed">{adaText(pool?.debt)}</Metric>
-      <Metric label="Pool utilization">{utilization}</Metric>
+    <div className="market-stats" aria-busy={loading}>
+      <Metric label={pool && !view.pool ? "Last known liquidity" : "Available liquidity"} loading={loading}>{adaText(pool?.cash)}</Metric>
+      <Metric label="Total borrowed" loading={loading}>{adaText(pool?.debt)}</Metric>
+      <Metric label="Pool utilization" loading={loading}>{utilization}</Metric>
     </div>
     <div className="lending-columns">
       <section className="panel reserve-panel" aria-label="Lending market">
         <div className="reserve-title"><span className="ada-icon" aria-hidden="true">₳</span><div><h2>Cardano</h2><span>ADA</span></div></div>
         <div className="reserve-details">
-          <Metric label="Collateral">{feed ? token : "—"}</Metric>
+          <Metric label="Collateral" loading={configuring}>{feed ? token : "—"}</Metric>
           <Metric label="Borrow limit">{LENDING_RISK.maxLtvBps / 100}% LTV</Metric>
           <Metric label="Origination fee">{LENDING_RISK.originationFeeBps / 100}%</Metric>
         </div>
@@ -126,23 +130,27 @@ function Markets({ view }: { view: LendingView }) {
       </section>
       <FeedDetails view={view} />
     </div>
-    {feed && view.nativeIdentity && <section className="panel history-panel">
+    {(configuring || feed && view.nativeIdentity) && <section className="panel history-panel">
       <button className="disclosure" type="button" aria-expanded={history} onClick={() => setHistory(!history)}>
-        <span>{token}/ADA price history</span><span aria-hidden="true" className="caret" /></button>
-      {history && <div className="feed-chart"><PriceChart pair={`${token}/ADA`} nativeIdentity={view.nativeIdentity}
-        baseDecimals={view.decimals} quoteDecimals={feed.quoteDecimals} windowMs={feed.windowMs} /></div>}
+        <span>{feed && `${token}/ADA `}Price history</span><span aria-hidden="true" className="caret" /></button>
+      {history && <div className="feed-chart">{feed ? <PriceChart pair={`${token}/ADA`} nativeIdentity={view.nativeIdentity}
+        baseDecimals={view.decimals} quoteDecimals={feed.quoteDecimals} windowMs={feed.windowMs} /> : <LoadingValue />}</div>}
     </section>}
   </>;
 }
 
 function Supplied({ view, session }: TicketProps) {
   const mine = view.balances && view.receipts?.filter(item => view.ownerKeys.has(item.lender));
-  const pool = view.pool;
+  const pool = view.pool ?? view.lastPool;
+  const loading = !pool && view.poolLoading;
+  const waiting = !!session && !view.walletError && (loading || !!pool && !mine);
   const claim = pool && mine && session ? mine.reduce((total, receipt) => total + quoteWithdrawal(pool, receipt.shares), 0n) : null;
-  return <section className="panel"><div className="section-heading"><h2>Your supply</h2></div>
-    <div className="feed-quote"><strong>{claim == null ? "—" : units(claim)}</strong><span>ADA</span></div>
-    <div className="detail-rows"><Metric label="Supply receipts">{session && mine ? mine.length : "—"}</Metric>
-      <Metric label="Share value">{pool && pool.shares > 0n ? adaText(quoteWithdrawal(pool, 1_000_000n)) : "—"}</Metric>
+  return <section className="panel"><div className="section-heading"><h2>{session ? "Your supply" : "Pool details"}</h2></div>
+    {session && <div className="feed-quote"><strong>{waiting ? <LoadingValue /> : claim == null ? "—" : units(claim)}</strong><span>ADA</span></div>}
+    <div className="detail-rows">
+      {session ? <Metric label="Supply receipts" loading={waiting}>{mine ? mine.length : "—"}</Metric>
+        : <Metric label="Total supplied" loading={loading}>{pool ? adaText(pool.cash + pool.debt) : "—"}</Metric>}
+      <Metric label={pool && !view.pool ? "Last share value" : "Share value"} loading={loading}>{pool && pool.shares > 0n ? adaText(quoteWithdrawal(pool, 1_000_000n)) : "—"}</Metric>
     </div>
     <p className="field-note">Borrow fees accrue to the pool. Bad debt can reduce your supply. Withdrawals use available ADA.</p>
   </section>;
@@ -296,7 +304,7 @@ function App() {
         <div className="lending-title">
           <h1>{page === "markets" ? "Lending markets" : page === "borrow" ? "Borrow ADA" : pages[page]}</h1>
           <span className="network-label" role="status">
-            {network === "devnet" ? "Local devnet" : network ?? (view.error ? "" : "Loading…")}
+            {network === "devnet" ? "Local devnet" : network ?? (view.error ? null : <LoadingValue />)}
           </span>
         </div>
         {view.error ? <p className="lending-notice" role="status">{view.error}</p>

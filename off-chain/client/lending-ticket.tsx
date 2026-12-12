@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { LENDING_RISK, collateralValue, maximumDebt, quoteBorrow, quoteSupply, quoteWithdrawal } from "../src/lending-quotes.js";
-import { Metric } from "./metric";
+import { LoadingValue, Metric } from "./metric";
 import { ada, amount, units } from "./market";
 import { adaText, borrowExample, collateralForDebt, healthFactor, inputUnits, loanToValue, type TicketProps } from "./lending-market";
 
@@ -15,7 +15,7 @@ export function AmountField({ label, unit, value, change, max, decimals = 6 }: {
         onClick={() => change(inputUnits(max, decimals))}>Max</button>}</div>
     <div className="amount-input"><input id={id} value={value} onChange={event => change(event.target.value)}
       aria-invalid={invalid} aria-describedby={invalid ? `${id}-error` : undefined}
-      inputMode={decimals ? "decimal" : "numeric"} autoComplete="off" placeholder="0" /><strong>{unit}</strong></div>
+      inputMode={decimals ? "decimal" : "numeric"} autoComplete="off" placeholder="0" /><strong>{unit || <LoadingValue />}</strong></div>
     {invalid && <p id={`${id}-error`} className="field-note risk-text" role="status">
       {decimals ? `Enter a positive amount with up to ${decimals} decimal places.` : `Enter a positive whole number of ${unit}.`}
     </p>}
@@ -130,12 +130,12 @@ export function BorrowTicket(props: TicketProps & { preview: boolean; children: 
     if (await submit(market => market.borrow(debt, qtyValue), "Loan opened")) setDraft(emptyBorrow);
   }}>
     {heading}
-    <AmountField label="Collateral" unit={view.token} change={qty => update({ qty, debtInput })}
+    <AmountField label="Collateral" unit={view.feed ? view.token : view.config || view.configError ? "—" : ""} change={qty => update({ qty, debtInput })}
       value={qty} decimals={view.decimals} max={view.balances?.collateral} />
     <WalletBalance view={view} collateral />
     <AmountField label="Borrow amount" unit="ADA" change={debtInput => update({ qty, debtInput })} value={debtInput} max={available} />
     <div className="ticket-preview" data-quoted={!!quote}>
-      <Metric label={pool && !view.pool ? "Last known liquidity" : "Available liquidity"}>{pool ? adaText(pool.cash) : view.poolLoading ? "Loading…" : "Unavailable"}</Metric>
+      <Metric label={pool && !view.pool ? "Last known liquidity" : "Available liquidity"} loading={!pool && view.poolLoading}>{pool ? adaText(pool.cash) : "Unavailable"}</Metric>
       {qtyValue && reference && <>
         <Metric label="Collateral value">{adaText(value)}</Metric>
         <Metric label={view.price ? "Borrow limit" : "Last borrow limit"}>{adaText(limit)}</Metric>
@@ -170,6 +170,7 @@ export function SupplyTicket(props: TicketProps) {
   useEffect(() => { if (!selected && firstId !== undefined) setSelected(firstId); }, [selected, firstId]);
   const receipt = mine.find(item => item.id.toString() === selected);
   const pool = view.pool;
+  const displayPool = pool ?? view.lastPool;
   const quantity = ada(input);
   const assets = pool ? pool.cash + pool.debt : 0n;
   const cashShares = pool && assets > 0n ? ((pool.cash + 1n) * pool.shares - 1n) / assets : receipt?.shares;
@@ -204,13 +205,15 @@ export function SupplyTicket(props: TicketProps) {
       value={input} change={setInput} max={withdrawing ? max : undefined} />
     <WalletBalance view={view} />
     <div className="ticket-preview">
-      <Metric label="Available liquidity">{adaText(pool?.cash)}</Metric>
+      <Metric label={displayPool && !pool ? "Last known liquidity" : "Available liquidity"} loading={!displayPool && view.poolLoading}>
+        {adaText(displayPool?.cash)}
+      </Metric>
       {withdrawing ? <>
-        <Metric label="Receipt shares">{receipt ? units(receipt.shares) : "—"}</Metric>
-        <Metric label="Withdrawal value">{adaText(redemption)}</Metric>
+        {receipt && <Metric label="Receipt shares">{units(receipt.shares)}</Metric>}
+        {receipt && quantity && <Metric label="Withdrawal value" loading={view.poolLoading}>{adaText(redemption)}</Metric>}
         {receipt && quantity === receipt.shares && <Metric label="Receipt deposit returned">{adaText(LENDING_RISK.receiptRent)}</Metric>}
       </> : <>
-        <Metric label="Shares received">{minted == null ? "—" : units(minted)}</Metric>
+        {quantity && <Metric label="Shares received" loading={view.poolLoading}>{minted == null ? "—" : units(minted)}</Metric>}
         <Metric label="Refundable receipt deposit">{adaText(LENDING_RISK.receiptRent)}</Metric>
       </>}
     </div>

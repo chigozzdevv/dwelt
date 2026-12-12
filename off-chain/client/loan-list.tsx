@@ -4,6 +4,7 @@ import { maximumDebt, quoteLiquidation } from "../src/lending-quotes.js";
 import { ada, amount, shorten, units } from "./market";
 import { adaText, healthFactor, loanToValue, type TicketProps } from "./lending-market";
 import { AmountField } from "./lending-ticket";
+import { LoadingValue } from "./metric";
 
 type LoanAction = "repay" | "add" | "withdraw";
 const actions: Record<LoanAction, string> = { repay: "Repay", add: "Add collateral", withdraw: "Withdraw collateral" };
@@ -63,8 +64,9 @@ export function LoanList(props: TicketProps) {
     </div>
     {!rows?.length ? <p className="empty-panel">
       {!publicView && !session ? "Connect your wallet to view your loans."
-        : !view.pool ? (view.poolLoading ? "Loading lending market…" : "Loan data unavailable.")
-        : !publicView && !view.balances ? view.walletError ?? "Checking wallet balance"
+        : !view.pool ? (view.poolLoading ? <LoadingValue /> : "Loan data unavailable.")
+        : !publicView && !view.balances ? view.walletError ?? <LoadingValue />
+        : publicView && (view.status === "loading" || view.status === "checking") ? <LoadingValue />
         : publicView && !view.price ? "Liquidations require a fresh collateral price." : publicView ? "No loans eligible for liquidation." : "No open loans."}
     </p> : rows.map(loan => {
       const liquidation = view.price ? quoteLiquidation(loan, view.price) : null;
