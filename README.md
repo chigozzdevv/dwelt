@@ -20,6 +20,24 @@ The [first native observation](https://preprod.cardanoscan.io/transaction/8b1eb9
 
 The Preprod source is a Minswap V2 **tMIN/ADA testnet pool**. Its reserve ratio prices test tokens in test ADA. The token has no published decimal metadata, so the configuration uses raw token units with `baseDecimals: 0`. The interface groups tiny prices for readability. Select the unit label (for example, **ADA per 100M tMIN**) to see the exact price per token. Collateral inputs always use individual tokens. Production token prices require a deployment against a verified mainnet pool. The default consumer demo at `/demo` selects a native feed for its configured network. `/feeds` shows its state, depth, cost estimates and confirmed feed history without connecting a wallet.
 
+### Explore mainnet pools
+
+Run `just -f off-chain/Justfile frontend` and open [the feed selector](http://127.0.0.1:5173/feeds). The default view follows the native feed used by lending. Select a mainnet pair to inspect its Minswap V2 pool without connecting a wallet. For example, [NIGHT/ADA](http://127.0.0.1:5173/feeds?pair=night-ada) opens directly.
+
+The [catalogue](off-chain/src/feed-catalog.ts) pins NIGHT, USDM, USDA, IAG, SNEK, MIN, DJED, STRIKE, iUSD, LQ, USDCx and WMTX against ADA. These views use read-only Cardano queries. They have no mainnet Dwelt feed NFT and cannot authorise transactions in the Preprod lending demo. See [pool research and publication costs](spec/feed-research.md).
+
+| GET route | Result |
+|---|---|
+| `/api/feeds` | The existing native oracle reading for the configured lending network |
+| `/api/feeds/mainnet` | All 12 pinned pools with output times, spot prices, ADA depth and individual status |
+| `/api/feeds/mainnet/night-ada` | One pool plus linked reserve history and the 30-minute pool average when available |
+
+Use the Vite dev or preview server for the API. A static file host alone cannot answer these requests. Replace `night-ada` with any `id` from the list. Spot and average prices are integer strings in quote atomic units per base atomic unit scaled by `priceScale`. Multiply by `10^(baseDecimals - quoteDecimals)` and divide by `priceScale` to get ADA per whole token. Depth is in lovelace.
+
+The server batches and caches current reads for 30 seconds on demand. It checks the chain tip, pool script, authentication token, LP identity, exact assets, datum balances and minimum depth. A pool output aged 30 minutes or more is marked `inactive`. A failed refresh marks cached prices `delayed` for up to ten minutes from the last successful check. An absent or invalid pool is `unavailable`. The time of the last check is separate from the pool output time.
+
+History loads independently. Poll the detail route while `history.status` is `loading`. The server examines up to 64 recent LP transactions and follows linked pool states backwards from the current output. The pool TWAP uses elapsed time between states, ending at the latest output. It requires a complete 30-minute window, two distinct reserve changes and no interval longer than the window. Missing averages are `null`. This series is for market observation and omits the native oracle's confirmation and movement filters.
+
 ### Register and operate a feed
 
 Use a dedicated funded testnet wallet in a private working directory. `INDEXER_URL` selects an existing local devnet when populated. On Preprod, supply `CARDANO_NETWORK=preprod`, `MNEMONIC`, and the standard provider credential in the private environment.

@@ -1,6 +1,6 @@
 # Native feed candidates
 
-Research snapshot for 12 December 2026. Each pair gives the ADA value of one whole token. The [deployed native feed](../deployments/preprod.json) is **tMIN/ADA on Preprod**. The mainnet pairs below are candidates.
+Research snapshot for 12 December 2026. Each pair gives the ADA value of one whole token. The [deployed native feed](../deployments/preprod.json) is **tMIN/ADA on Preprod**. The [read-only mainnet catalogue](../README.md#explore-mainnet-pools) covers 12 pools. The order below is for evaluating future on-chain publication.
 
 ## Recommended order
 
@@ -66,6 +66,19 @@ The [default Settings](../off-chain/src/settings.ts) require 50,000,000,000 love
 | [USDCx](https://preprod.cardanoscan.io/transaction/76c336432bc43976bd380132f4061224952c15b7f02509d26032109bafbc661c "Pool output 1") | 25,985 | 24,015 | 1 Dec |
 
 Keep [tMIN/ADA](https://preprod.cardanoscan.io/transaction/8b1307bcbe8706e727ab0f2506acc258e43c0ca89f5055753330b13f8685c942) for the lending demo. The [tUSDM pool](https://preprod.cardanoscan.io/transaction/0c72ff610689ec3ebb6bcb78711ec06d21039aecd49970750aeaf7ba9f99ace8) held 382,999 test ADA and recorded only six reserve changes in seven days. It could test a second independent feed after verifying token decimals and setting ADA as the quote. Keep the depth threshold intact.
+
+## Cost of native publication
+
+The read-only mainnet catalogue submits no transactions. Hosting and data providers can still incur costs. To estimate on-chain publication, we measured 100 consecutive tMIN/ADA updates on Preprod between [00:32:18](https://preprod.cardanoscan.io/transaction/d95a9eac37f12a6ee4ee13043894ba8e2a0932d520bfcb982786d0fbd8e2e46e) and [07:41:41 UTC](https://preprod.cardanoscan.io/transaction/7e2ffc3b10da502d0f2b7d61984479b513a94c475161051ca33d540092ead71a) on 12 December 2026. Mean fee was 0.50029485 test ADA. The 99 intervals averaged 260.23 seconds. [Mainnet epoch 673](https://api.koios.rest/api/v1/epoch_params?_epoch_no=673) and [Preprod epoch 331](https://preprod.koios.rest/api/v1/epoch_params?_epoch_no=331) had matching byte, fixed, memory and step fee parameters.
+
+| Separate updates at the observed cadence | One pair | Twelve pairs |
+|---|---:|---:|
+| Estimated fees per day | 166 ADA | 1,993 ADA |
+| Estimated fees per 30 days | 4,983 ADA | 59,797 ADA |
+| One-time fees for separate Settings and registration | 0.757 ADA | 9.081 ADA |
+| ADA held in separate Settings and feed outputs | 18 ADA | 216 ADA |
+
+Recurring fees equal seconds in the period divided by mean interval, multiplied by mean fee and pair count. The initial amounts come from [Settings creation](https://preprod.cardanoscan.io/transaction/726ceea16e51e6bd4d872a8d164eb5ba42d27bc45ac89d07d90b40ed6281454e) and [registration](https://preprod.cardanoscan.io/transaction/0eb58bc3fd8e1f816f07ef8e41404953458a230268abed16cd498451aea215dc). Each pair holds 15 ADA in its feed output and a standalone Settings output holds 3 ADA. Treat these balances as committed capital. The estimate excludes hosting, provider charges, failed attempts and wallet operating reserves. Actual [Cardano transaction fees](https://developers.cardano.org/docs/learn/core-concepts/fees/) vary with transaction size and execution. Measure batched updates and reference scripts on Preprod before budgeting for a paid launch.
 
 ## Before an application relies on a pair
 
