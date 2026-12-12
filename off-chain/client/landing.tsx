@@ -193,11 +193,11 @@ function Landing() {
                 <p>Two consecutive samples must support a move. Dwelt then limits how fast the price can change.</p>
               </li>
               <li>
-                <h3>Value the collateral</h3>
-                <p>The lending contract sets a borrowing limit using the time-weighted average price (TWAP). A stale feed blocks new loans.</p>
+                <h3>Read the price</h3>
+                <p>Contracts can use Dwelt’s time-weighted average price (TWAP) to check a signed quote, value collateral or settle a price prediction.</p>
               </li>
             </ol>
-            <a className="preview-link" href="/demo#preview">Preview with the live feed <span aria-hidden="true">→</span></a>
+            <a className="preview-link" href="/demo#preview">Preview a loan with the live feed <span aria-hidden="true">→</span></a>
           </div>
         </div>
       </section>
