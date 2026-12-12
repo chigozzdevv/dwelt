@@ -309,22 +309,29 @@ export async function runNativeCommand(command: string, args: string[], env: Dwe
     show({ ...identity, txHash: delivery.txHash, observation: state });
     return;
   }
+  let consumed: { observedAt: bigint; retryAt: number } | undefined;
   for (;;) {
     try {
       delivery ??= await restoreAdaDelivery(context, identity.unit, file);
+      if (!delivery) {
+        const [current, settings, tip] = await Promise.all([oracle.current(), readSettings(provider, oracle.settings), chainTime(provider)]);
+        const replay = consumed && current.datum.lastObservationMs <= consumed.observedAt && Date.now() < consumed.retryAt;
+        if (!replay && !settings.params.paused && BigInt(tip) >= current.datum.lastObservationUpperMs + BigInt(settings.params.minGapMs)) {
+          delivery = await record(current);
+        }
+      }
       if (delivery) {
         const result = await checkNativeDelivery(oracle, provider, delivery);
         if (result.state !== "pending") {
+          if (result.state !== "expired" && delivery.reference) {
+            // A lagging indexer can briefly return the spent input again after confirmation.
+            consumed = { observedAt: BigInt(delivery.reference.observedAtMs), retryAt: Date.now() + 30_000 };
+          }
           show({ ...identity, txHash: delivery.txHash, observation: result.state }, false);
           clearAdaDelivery(file);
           delivery = undefined;
         } else if (result.deliveryError) {
           console.error(`Observation ${delivery.txHash}: ${result.deliveryError}`);
-        }
-      } else {
-        const [current, settings, tip] = await Promise.all([oracle.current(), readSettings(provider, oracle.settings), chainTime(provider)]);
-        if (!settings.params.paused && BigInt(tip) >= current.datum.lastObservationUpperMs + BigInt(settings.params.minGapMs)) {
-          delivery = await record(current);
         }
       }
     } catch (error) {

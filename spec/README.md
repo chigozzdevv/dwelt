@@ -31,6 +31,8 @@ A keeper may attach the native validator directly or publish it once in a separa
 
 `feed-reference` requires the registered feed and a dedicated keeper wallet. The CLI stages the signed publication before submission, checks the keeper address and script identity, and binds its receipt to the full feed unit. A pending publication blocks new observations from this wallet and vice versa. Registration, observation and Settings transactions exclude reference scripts from automatic input selection. A missing or mismatched configured script stops the keeper from signing that update. Other wallets can still submit observations with the validator attached directly.
 
+The keeper checks and submits a newly signed observation before sleeping. After confirmation or replacement, it ignores indexer results at or before the consumed observation for 30 seconds. Expired submissions remain eligible for a fresh attempt. This local retry rule leaves the on-chain timing and consumer freshness limits unchanged.
+
 The native feed and signed publisher validators retain their existing interfaces. Lending has its own one-shot pool identity and deployment manifest. Build `blueprint/plutus.json` with `just build-on-chain`. Consumers use that blueprint and the standard `.env` connection keys.
 
 ## Lending consumer

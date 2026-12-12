@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { type BuiltTx, TxBuilder } from "@meshsdk/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -9,6 +10,11 @@ import { checkNativeDelivery, runNativeCommand } from "./native-cli.js";
 import { type DweltEnv, resolveNetwork } from "./node.js";
 import { initialFeed, type PoolFeedState } from "./oracle.js";
 import { ADA, PRICE_SCALE } from "./pool.js";
+import * as settings from "./settings.js";
+
+vi.mock("node:timers/promises", async (original) => ({
+  ...await original<typeof import("node:timers/promises")>(), setTimeout: vi.fn(),
+}));
 
 const adapters = vi.hoisted(() => ({
   findCurrent: vi.fn(),
@@ -62,6 +68,39 @@ function state(txHash: string, from: number): PoolFeedState {
 }
 
 const reference = { txHash: consumedHash, outputIndex: 0, observedAtMs: "2000" };
+
+it("submits in the signing cycle and skips spent states returned by a lagging indexer", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "dwelt-keeper-"));
+  const file = join(directory, "feed.json");
+  const env = { network: "preprod", provider: { kind: "koios" } } as DweltEnv;
+  const submit = vi.fn();
+  try {
+    writeFileSync(file, JSON.stringify({ feedVersion: "native", network: "preprod", feedName: "01" }));
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(settings, "readSettings").mockResolvedValue({
+      params: { ...settings.DEFAULT_PARAMS, minGapMs: 1_000 },
+    } as Awaited<ReturnType<typeof settings.readSettings>>);
+    const previous = state(consumedHash, 2_000);
+    adapters.findCurrent.mockResolvedValueOnce(previous).mockResolvedValueOnce(previous)
+      .mockResolvedValueOnce(state(deliveryHash, 4_000)).mockResolvedValue(previous);
+    adapters.observe.mockResolvedValue({
+      txHash: deliveryHash, validity: { until: Date.now() + 60_000 }, sign: vi.fn(), submit,
+      toJSON: () => ({ signedTx: "signed-observation" }),
+    });
+    vi.mocked(sleep).mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("stop keeper"));
+    await expect(runNativeCommand("feed-keeper", [file], env)).rejects.toThrow("stop keeper");
+    expect(submit).toHaveBeenCalledExactlyOnceWith({ signal: expect.any(AbortSignal) });
+    expect(submit).toHaveBeenCalledBefore(vi.mocked(sleep));
+    expect(adapters.clear).toHaveBeenCalledOnce();
+    expect(adapters.observe).toHaveBeenCalledOnce();
+    expect(adapters.findCurrent).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.restoreAllMocks();
+    vi.resetAllMocks();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 describe("feed-reference", () => {
   const env = { network: "preprod", provider: { kind: "koios" } } as DweltEnv;
