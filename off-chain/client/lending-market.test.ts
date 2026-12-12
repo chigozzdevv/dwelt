@@ -7,6 +7,7 @@ import {
   borrowCapacity, borrowExample, borrowPortion, collateralForDebt, marketScope, marketState, marketUrl, persistPending, restorePending,
 } from "./lending-market";
 import { AmountField, CollateralPicker } from "./lending-ticket";
+import { MarketLoans } from "./loan-list";
 import { selectedFeed } from "./feed-requests";
 import { ada, amount } from "./market";
 import type { DemoConfig } from "./native-feed";
@@ -30,6 +31,23 @@ const pool = { cash: 80n, shares: 100n, debt: 20n, nextId: 2n, utxo };
 const loans = [{ id: 0n, borrower: policyId, debt: 20n, collateral: 60n, utxo }];
 const receipts = [{ id: 1n, lender: policyId, shares: 100n, utxo }];
 const loaded = { scope, snapshot: { pool, loans, receipts }, verified: true };
+
+it("shows public loan evidence without a wallet and only reports health for a verified pool and price", () => {
+  const view = { config, loans, pool, price: PRICE_SCALE, decimals: 0, token: "tMIN" };
+  const live = renderToStaticMarkup(createElement(MarketLoans, { view }));
+  expect(live).toContain(`https://preprod.cardanoscan.io/transaction/${seed.txHash}`);
+  expect(live).toContain("33.33%");
+  expect(live).toContain("2.25×");
+  expect(live).not.toContain(loans[0].borrower);
+  for (const unavailable of [{ price: null }, { pool: undefined }]) {
+    const html = renderToStaticMarkup(createElement(MarketLoans, { view: { ...view, ...unavailable } }));
+    expect(html).toContain("0.00002 ADA");
+    expect(html).toContain("60 tMIN");
+    expect(html).not.toMatch(/%|×/);
+    expect(html.match(/<dd>—<\/dd>/g)).toHaveLength(2);
+  }
+  expect(renderToStaticMarkup(createElement(MarketLoans, { view: { ...view, loans: [] } }))).toBe("");
+});
 
 it("keeps the current section when changing collateral and restores the default market without a query", () => {
   for (const page of ["#borrow", "#preview", "#supply", "#markets"]) {

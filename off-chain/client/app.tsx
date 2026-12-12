@@ -9,7 +9,7 @@ import {
 } from "./lending-market";
 import { BorrowTicket, CollateralPicker, SupplyTicket } from "./lending-ticket";
 import { selectedFeed, type NativePair } from "./feed-requests";
-import { LoanList } from "./loan-list";
+import { LoanList, MarketLoans } from "./loan-list";
 import { PriceChart } from "./price-chart";
 import { LoadingValue, Metric, usePriceDisplay } from "./metric";
 import { Header } from "./header";
@@ -134,6 +134,7 @@ function Markets({ view }: { view: LendingView }) {
       </section>
       <FeedDetails view={view} />
     </div>
+    <MarketLoans view={view} />
     {(configuring || feed && view.nativeIdentity) && <section className="panel history-panel">
       <button className="disclosure" type="button" aria-expanded={history} onClick={() => setHistory(!history)}>
         <span>{feed && `${token}/ADA `}Price history</span><span aria-hidden="true" className="caret" /></button>
@@ -153,7 +154,7 @@ function Supplied({ view, session }: TicketProps) {
     {session && <div className="feed-quote"><strong>{waiting ? <LoadingValue /> : claim == null ? "—" : units(claim)}</strong><span>ADA</span></div>}
     <div className="detail-rows">
       {session ? <Metric label="Supply receipts" loading={waiting}>{mine ? mine.length : "—"}</Metric>
-        : <Metric label="Total supplied" loading={loading}>{pool ? adaText(pool.cash + pool.debt) : "—"}</Metric>}
+        : <Metric label="Pool value" loading={loading}>{pool ? adaText(pool.cash + pool.debt) : "—"}</Metric>}
       <Metric label={pool && !view.pool ? "Last share value" : "Share value"} loading={loading}>{pool && pool.shares > 0n ? adaText(quoteWithdrawal(pool, 1_000_000n)) : "—"}</Metric>
     </div>
     <p className="field-note">Borrow fees accrue to the pool. Bad debt can reduce your supply. Withdrawals use available ADA.</p>

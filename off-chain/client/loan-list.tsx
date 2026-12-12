@@ -1,8 +1,8 @@
 import { useState } from "react";
 import type { LendingLoan } from "../src/lending.js";
 import { maximumDebt, quoteLiquidation } from "../src/lending-quotes.js";
-import { ada, amount, shorten, units } from "./market";
-import { adaText, healthFactor, loanToValue, type TicketProps } from "./lending-market";
+import { ada, amount, explorer, shorten, units } from "./market";
+import { adaText, healthFactor, loanToValue, type LendingView, type TicketProps } from "./lending-market";
 import { AmountField } from "./lending-ticket";
 import { LoadingValue } from "./metric";
 
@@ -50,6 +50,33 @@ function ManageLoan({ loan, view, busy, submit }: TicketProps & { loan: LendingL
   </form>;
 }
 
+type LoanView = Pick<LendingView, "config" | "loans" | "pool" | "price" | "decimals" | "token">;
+
+function LoanMetrics({ loan, view }: { loan: LendingLoan; view: LoanView }) {
+  const price = view.pool && view.price;
+  return <>
+    <div><dt>Debt</dt><dd>{adaText(loan.debt)}</dd></div>
+    <div><dt>Collateral</dt><dd>{units(loan.collateral, view.decimals)} {view.token}</dd></div>
+    <div><dt>Loan to value</dt><dd>{price ? loanToValue(loan.collateral, price, loan.debt) : "—"}</dd></div>
+    <div><dt>Health factor</dt><dd>{price ? healthFactor(loan.collateral, price, loan.debt) : "—"}</dd></div>
+  </>;
+}
+
+export function MarketLoans({ view }: { view: LoanView }) {
+  if (!view.loans?.length) return null;
+  return <section className="panel loan-list market-loans" aria-labelledby="market-loans">
+    <h2 id="market-loans">{view.pool ? "Open loans" : "Last known loans"}</h2>
+    {view.loans.map(loan => {
+      const url = explorer(view.config?.network, loan.utxo.input.txHash);
+      const label = `Loan #${loan.id}`;
+      return <article className="loan-entry" key={loan.id.toString()}>
+        {url ? <a href={url} target="_blank" rel="noreferrer" aria-label={`${label} on Cardanoscan`}>{label} ↗</a> : <strong>{label}</strong>}
+        <dl className="loan-metrics"><LoanMetrics loan={loan} view={view} /></dl>
+      </article>;
+    })}
+  </section>;
+}
+
 export function LoanList(props: TicketProps) {
   const { view, session, submit, connect, busy } = props;
   const [publicView, setPublic] = useState(false);
@@ -75,10 +102,7 @@ export function LoanList(props: TicketProps) {
         <div className="loan-line"><strong>Loan #{loan.id.toString()}</strong>{publicView && <span>{shorten(loan.borrower)}</span>}
           <span className={liquidation?.eligible ? "risk-text" : "muted"}>{!view.price ? "Price unavailable" : liquidation?.eligible ? "Liquidatable" : "Active"}</span></div>
         <dl className="loan-metrics">
-          <div><dt>Debt</dt><dd>{adaText(loan.debt)}</dd></div>
-          <div><dt>Collateral</dt><dd>{units(loan.collateral, view.decimals)} {view.token}</dd></div>
-          <div><dt>Loan to value</dt><dd>{view.price ? loanToValue(loan.collateral, view.price, loan.debt) : "—"}</dd></div>
-          <div><dt>Health factor</dt><dd>{view.price ? healthFactor(loan.collateral, view.price, loan.debt) : "—"}</dd></div>
+          <LoanMetrics loan={loan} view={view} />
           {publicView && liquidation && <>
             <div><dt>Repay to liquidate</dt><dd>{adaText(liquidation.recovery)}</dd></div>
             <div><dt>Collateral received</dt><dd>{units(liquidation.seized, view.decimals)} {view.token}</dd></div>
