@@ -249,7 +249,7 @@ function App() {
 
   const submit: Submit = async (build, done) => {
     const { connection, balances } = view;
-    if (!connection?.market || !balances || !session || !sameWalletAccount(session.paymentKeys, balances.keys) || pending || submitting.current) return false;
+    if (!connection?.market || !view.pool || !balances || !session || !sameWalletAccount(session.paymentKeys, balances.keys) || pending || submitting.current) return false;
     submitting.current = true;
     setSigning(true);
     let hash: string | undefined;

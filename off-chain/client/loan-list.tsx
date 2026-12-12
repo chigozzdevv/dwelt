@@ -81,7 +81,7 @@ export function LoanList(props: TicketProps) {
             <div><dt>Collateral received</dt><dd>{units(liquidation.seized, view.decimals)} {view.token}</dd></div>
           </>}
         </dl>
-        {publicView ? <button type="button" className="secondary-button" disabled={busy || !liquidation?.eligible || !!session && (!view.balances || view.balances.lovelace < liquidation.recovery)}
+        {publicView ? <button type="button" className="secondary-button" disabled={busy || !view.pool || !liquidation?.eligible || !!session && (!view.balances || view.balances.lovelace < liquidation.recovery)}
           onClick={() => session ? submit(market => market.liquidate(loan), "Liquidation confirmed") : connect()}>
           {session ? "Liquidate" : "Connect wallet to liquidate"}</button> : <>
           <button type="button" className="secondary-button" aria-expanded={open} onClick={() => setExpanded(open ? undefined : loan.id)}>{open ? "Done" : "Manage loan"}</button>

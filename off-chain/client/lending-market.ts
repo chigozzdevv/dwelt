@@ -1,6 +1,6 @@
 import { BlockfrostProvider, YaciProvider, type BuiltTx } from "@meshsdk/core";
 import { useEffect, useMemo, useState } from "react";
-import { DweltLending, LENDING_RISK, maximumDebt, quoteBorrow, type LendingLoan, type LendingPool, type LendingReceipt } from "../src/lending.js";
+import { DweltLending, LENDING_RISK, maximumDebt, quoteBorrow, type LendingSnapshot } from "../src/lending.js";
 import { resolveDevnetNetwork } from "../src/ledger.js";
 import { PRICE_SCALE } from "../src/price-scale.js";
 import { units } from "./market";
@@ -13,8 +13,9 @@ type Connection = {
   config: DemoConfig;
 };
 
+type Scope = { config?: DemoConfig; session: Session | null; revision: number; marketKey?: string };
 type State = {
-  session?: Session | null; connection?: Connection; pool?: LendingPool; loans?: LendingLoan[]; receipts?: LendingReceipt[];
+  scope?: Scope; connection?: Connection; snapshot?: LendingSnapshot; verified?: boolean;
   balances?: Awaited<ReturnType<DweltLending["walletBalances"]>>; poolError?: string; walletError?: string;
 };
 
@@ -54,6 +55,23 @@ export function borrowExample(price: bigint | null, cash: bigint | undefined, de
   return { qty: units(collateral, decimals, decimals), debtInput: inputUnits(debt) };
 }
 
+export function marketScope(config: DemoConfig | undefined, session: Session | null, revision: number): Scope {
+  const marketKey = config?.deployment ? JSON.stringify([config.network, config.nativeIdentity, config.deployment]) : undefined;
+  return { config, session, revision, marketKey };
+}
+
+function matchingSnapshot(data: State, scope: Scope) {
+  return scope.marketKey && data.scope?.marketKey === scope.marketKey ? data.snapshot : undefined;
+}
+
+export function marketState(data: State, scope: Scope, configError?: string) {
+  const active = data.scope === scope ? data : {};
+  const snapshot = matchingSnapshot(data, scope);
+  const pool = active.verified && scope.config?.connected && !active.poolError && !configError ? snapshot?.pool : undefined;
+  return { connection: active.connection, balances: active.balances, walletError: active.walletError, poolError: active.poolError,
+    pool, lastPool: snapshot?.pool, loans: snapshot?.loans, receipts: snapshot?.receipts };
+}
+
 async function connection(config: DemoConfig, session: Session | null): Promise<Connection> {
   const url = new URL("/api/demo/chain/", window.location.origin).href;
   const provider = config.kind === "yaci" ? new YaciProvider(url) : new BlockfrostProvider(url);
@@ -80,13 +98,15 @@ export function useLending(session: Session | null, revision: number) {
   const [data, setData] = useState<State>({});
   const native = useNativeFeed();
   const { config } = native;
+  const scope = useMemo(() => marketScope(config, session, revision), [config, session, revision]);
   useEffect(() => {
+    const { config, session } = scope;
     const abort = new AbortController();
     let timer: number;
     let walletTimeout: number;
     let checkingWallet = false;
     let cached: Connection | undefined;
-    setData({});
+    setData(previous => ({ scope, snapshot: matchingSnapshot(previous, scope) }));
     if (!config) return;
     const active = config;
     function walletFailed() {
@@ -97,9 +117,11 @@ export function useLending(session: Session | null, revision: number) {
     async function refreshWallet(current: Connection) {
       if (!session || checkingWallet) return;
       checkingWallet = true;
-      walletTimeout = window.setTimeout(walletFailed, 15_000);
       try {
-        const balances = await walletBalances(session, current);
+        const timeout = new Promise<never>((_, reject) => {
+          walletTimeout = window.setTimeout(() => reject(new Error("Wallet refresh timed out.")), 15_000);
+        });
+        const balances = await Promise.race([walletBalances(session, current), timeout]);
         if (abort.signal.aborted) return;
         const wrongAccount = balances && !sameWalletAccount(session.paymentKeys, balances.keys);
         setData(previous => ({ ...previous, balances: wrongAccount ? undefined : balances,
@@ -116,16 +138,16 @@ export function useLending(session: Session | null, revision: number) {
         if (!cached) {
           cached = await connection(active, session);
           if (abort.signal.aborted) return;
-          setData({ session, connection: cached });
+          setData(previous => ({ ...previous, connection: cached }));
         }
         void refreshWallet(cached);
         const snapshot = await cached.market?.snapshot();
-        if (abort.signal.aborted) return;
-        setData(previous => ({ ...previous, ...snapshot, poolError: undefined }));
+        if (abort.signal.aborted || !snapshot) return;
+        setData(previous => ({ ...previous, snapshot, verified: true, poolError: undefined }));
       } catch {
-        if (!abort.signal.aborted) setData(previous => ({ ...previous, loans: undefined, receipts: undefined,
+        if (!abort.signal.aborted) setData(previous => ({ ...previous, verified: false,
           poolError: !previous.connection ? "Could not connect to the lending pool."
-            : previous.pool ? "Could not refresh the lending pool. Showing the last verified balances."
+            : previous.snapshot ? "Could not refresh the lending pool. Showing the last verified balances."
             : "Could not refresh the lending pool." }));
       } finally {
         if (!abort.signal.aborted) timer = window.setTimeout(refresh, 6_000);
@@ -133,14 +155,14 @@ export function useLending(session: Session | null, revision: number) {
     }
     void refresh();
     return () => { abort.abort(); window.clearTimeout(timer); window.clearTimeout(walletTimeout); };
-  }, [config, session, revision]);
+  }, [scope]);
 
   const feed = config?.deployment?.feed ?? config?.feed;
   const nativeIdentity = config?.nativeIdentity ? { ...config.nativeIdentity, network: config.network } : undefined;
-  const active = data.connection && (data.connection.config !== config || data.session !== session) ? {} : data;
+  const active = marketState(data, scope, native.configError);
   const ownerKeys = useMemo(() => new Set(active.balances?.keys), [active.balances]);
   const poolLoading = !active.pool && !active.poolError && !native.configError && (!config || config.connected && !!config.deployment);
-  return { ...active, ...native, poolLoading, pool: active.poolError ? undefined : active.pool, lastPool: active.pool,
+  return { ...active, ...native, poolLoading, marketKey: scope.marketKey,
     error: active.poolError ?? active.walletError ?? native.configError, feed, nativeIdentity, ownerKeys,
     token: feed?.baseSymbol ?? "Collateral", decimals: feed?.baseDecimals ?? 6 };
 }

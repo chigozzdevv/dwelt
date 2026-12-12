@@ -56,8 +56,17 @@ export function BorrowTicket(props: TicketProps & { preview: boolean }) {
   const { view, submit, busy, session, preview } = props;
   const [draft, setDraft] = useState(emptyBorrow);
   const [edits, setEdits] = useState<typeof emptyBorrow | null>(null);
-  useEffect(() => { if (!preview) setEdits(null); }, [preview]);
-  const inputs = preview ? edits ?? borrowExample(view.price, view.pool?.cash, view.decimals) : draft;
+  const [market, setMarket] = useState(view.marketKey);
+  if (market !== view.marketKey) {
+    setMarket(view.marketKey);
+    if (market) {
+      setDraft(emptyBorrow);
+      setEdits(null);
+    }
+  }
+  const example = preview ? edits ?? borrowExample(view.price, view.pool?.cash, view.decimals) : null;
+  useEffect(() => { if (example !== edits) setEdits(example); }, [example, edits]);
+  const inputs = preview ? example : draft;
   const heading = <div className="ticket-heading">
     <h2>{preview ? "Loan preview" : "Borrow ADA"}</h2>
     {!session && <a className="text-button" href={preview ? "#borrow" : "#preview"}>
