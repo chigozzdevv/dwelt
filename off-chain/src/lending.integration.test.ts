@@ -24,7 +24,13 @@ if (process.env.CARDANO_INIT_REQUIRE_DEVNET && !canRun) {
   });
 }
 
-it.runIf(canRun)("settles shared lending, safe stale actions, liquidations and lender losses on the ledger", async () => {
+it.runIf(canRun).each([
+  { baseSymbol: "tMIN", baseDecimals: 0, multiplier: 20n, anchored: false },
+  { baseSymbol: "tUSDM", baseDecimals: 6, multiplier: 1n, anchored: true },
+])("settles $baseSymbol-style shared loans, repayments and liquidations on the ledger", async ({
+  baseSymbol, baseDecimals, multiplier, anchored,
+}) => {
+  const collateral = (amount: bigint) => amount * multiplier;
   const provider = new YaciProvider(indexer!, admin!);
   const network = await resolveDevnetNetwork(provider);
   async function funded(ada: string) {
@@ -44,23 +50,23 @@ it.runIf(canRun)("settles shared lending, safe stale actions, liquidations and l
   const input = { provider, network, wallet: owner };
   async function confirm(built: BuiltTx, action: string) {
     const hash = await submitConfirmed(provider, built);
-    console.log(JSON.stringify({ action, transaction: hash }));
+    console.log(JSON.stringify({ baseSymbol, action, transaction: hash }));
     return hash;
   }
 
   const params = { ...FIXTURE_PARAMS, maxMoveBpsPerMin: 10_000 };
   const settings = await launchSettings({ ...input, params, applyDelay: 0 });
   await confirm(settings.built, "settings");
-  const fixture = await bootstrapTestPool(input, { ada: 1_000_000_000n, token: 1_000_000_000n });
+  const fixture = await bootstrapTestPool(input, { ada: 1_000_000_000n, token: collateral(1_000_000_000n) });
   await confirm(fixture.built, "source-pool");
   const native = await registerNativeFeed(input, { settings: settings.deployment, source: fixture.source,
-    poolAddress: fixture.poolAddress, baseSymbol: "tDWLT", baseDecimals: 6, quoteSymbol: "ADA", quoteDecimals: 6,
+    poolAddress: fixture.poolAddress, baseSymbol, baseDecimals, quoteSymbol: "ADA", quoteDecimals: 6,
     windowMs: 28_000, maxStalenessMs: 90_000, warmup: 2 });
   await confirm(native.built, "native-feed");
   const oracle = new DweltOracle({ ...input, deployment: native.deployment });
   const reporter = generateKeyPairSync("ed25519");
   const reporterKey = reporter.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
-  const launched = await bootstrapLending(input, native.deployment, { reporterKey });
+  const launched = await bootstrapLending(input, native.deployment, anchored ? { reporterKey } : {});
   await confirm(launched.built, "lending-pool");
   const pool = new DweltLending({ ...input, deployment: launched.deployment });
   const lenderA = new DweltLending({ ...input, wallet: firstLender, deployment: launched.deployment });
@@ -69,11 +75,11 @@ it.runIf(canRun)("settles shared lending, safe stale actions, liquidations and l
   const liquidation = new DweltLending({ ...input, wallet: liquidator, deployment: launched.deployment });
   const collateralUnit = fixture.source.base.policyId + fixture.source.base.tokenName;
   await confirm(await new TxBuilder(input).build([output({ address: await borrower.getChangeAddress(),
-    value: { lovelace: 3_000_000n, [collateralUnit]: 500_000_000n } })], { payer: owner }), "borrower-collateral");
+    value: { lovelace: 3_000_000n, [collateralUnit]: collateral(500_000_000n) } })], { payer: owner }), "borrower-collateral");
   await confirm(await lenderA.supply(60_000_000n), "first-lender-supply");
   await confirm(await lenderB.supply(60_000_000n), "second-lender-supply");
   expect((await pool.snapshot()).pool).toMatchObject({ cash: 120_000_000n, debt: 0n, shares: 120_000_000n });
-  await expect(loans.borrow(100_000_000n, 200_000_000n)).rejects.toThrow();
+  await expect(loans.borrow(100_000_000n, collateral(200_000_000n))).rejects.toThrow();
 
   async function observe() {
     const { datum } = await oracle.current();
@@ -85,7 +91,7 @@ it.runIf(canRun)("settles shared lending, safe stale actions, liquidations and l
     expect((await oracle.read()).status).toBe("live");
   }
   await warm();
-  await confirm(await loans.borrow(100_000_000n, 200_000_000n), "borrow-across-lenders");
+  await confirm(await loans.borrow(100_000_000n, collateral(200_000_000n)), "borrow-across-lenders");
   let snapshot = await pool.snapshot();
   expect(snapshot.pool).toMatchObject({ cash: 20_500_000n, debt: 100_000_000n, shares: 120_000_000n });
   expect(snapshot.loans).toHaveLength(1);
@@ -94,10 +100,10 @@ it.runIf(canRun)("settles shared lending, safe stale actions, liquidations and l
   await expect(lenderA.withdraw(snapshot.receipts[0], snapshot.receipts[0].shares)).rejects.toThrow();
   await confirm(await loans.repay(loan, 20_000_000n), "partial-repayment");
   loan = (await pool.snapshot()).loans[0];
-  await confirm(await loans.adjustCollateral(loan, -50_000_000n), "withdraw-excess-collateral");
+  await confirm(await loans.adjustCollateral(loan, collateral(-50_000_000n)), "withdraw-excess-collateral");
   loan = (await pool.snapshot()).loans[0];
-  await expect(loans.adjustCollateral(loan, -60_000_000n)).rejects.toThrow();
-  await confirm(await loans.adjustCollateral(loan, 20_000_000n), "top-up-collateral");
+  await expect(loans.adjustCollateral(loan, collateral(-60_000_000n))).rejects.toThrow();
+  await confirm(await loans.adjustCollateral(loan, collateral(20_000_000n)), "top-up-collateral");
   loan = (await pool.snapshot()).loans[0];
   await confirm(await loans.repay(loan, loan.debt), "full-repayment");
   snapshot = await pool.snapshot();
@@ -110,21 +116,21 @@ it.runIf(canRun)("settles shared lending, safe stale actions, liquidations and l
   const remainingA = snapshot.receipts.find(receipt => receipt.id === receiptA.id)!;
   expect(remainingA.shares).toBe(30_000_000n);
   await confirm(await lenderA.withdraw(remainingA, remainingA.shares), "full-lender-withdrawal");
-  await confirm(await loans.borrow(35_000_000n, 60_000_000n), "second-loan");
+  await confirm(await loans.borrow(35_000_000n, collateral(60_000_000n)), "second-loan");
   loan = (await pool.snapshot()).loans[0];
 
   const lastObservation = (await oracle.current()).datum.lastObservationMs;
   await waitUntil(provider, Number(lastObservation) + native.deployment.maxStalenessMs + 1_000);
   expect((await oracle.read()).status).toBe("stale");
-  await expect(loans.borrow(5_000_000n, 60_000_000n)).rejects.toThrow();
-  await expect(loans.adjustCollateral(loan, -1_000_000n)).rejects.toThrow();
+  await expect(loans.borrow(5_000_000n, collateral(60_000_000n))).rejects.toThrow();
+  await expect(loans.adjustCollateral(loan, collateral(-1_000_000n))).rejects.toThrow();
   await expect(liquidation.liquidate(loan)).rejects.toThrow();
-  await confirm(await loans.adjustCollateral(loan, 10_000_000n), "top-up-while-stale");
+  await confirm(await loans.adjustCollateral(loan, collateral(10_000_000n)), "top-up-while-stale");
   loan = (await pool.snapshot()).loans[0];
   await confirm(await loans.repay(loan, 5_000_000n), "repay-while-stale");
   await warm();
 
-  const move = await swapTestPool(input, fixture.deployment, "token", 400_000_000n);
+  const move = await swapTestPool(input, fixture.deployment, "token", collateral(400_000_000n));
   await confirm(move.built, "sustained-price-decrease");
   loan = (await pool.snapshot()).loans[0];
   const eligible = async () => {
@@ -144,15 +150,15 @@ it.runIf(canRun)("settles shared lending, safe stale actions, liquidations and l
   await expect(liquidation.liquidate(loan, quote(price * 6n / 10n))).rejects.toThrow();
   await expect(liquidation.liquidate(loan, { ...quote(price), signature: "00".repeat(64) })).rejects.toThrow();
   const collateralBefore = (await loans.walletBalances()).collateral;
-  const liquidated = await liquidation.liquidate(loan, quote(price));
+  const liquidated = await liquidation.liquidate(loan, anchored ? quote(price) : undefined);
   const borrowerAddress = await borrower.getChangeAddress();
   expect(liquidated.outputs.some(output => output.address === borrowerAddress)).toBe(true);
-  await confirm(liquidated, "anchored-liquidation");
+  await confirm(liquidated, anchored ? "anchored-liquidation" : "native-liquidation");
   expect((await loans.walletBalances()).collateral).toBeGreaterThan(collateralBefore);
   expect((await pool.snapshot()).loans).toHaveLength(0);
 
-  await confirm(await loans.borrow(20_000_000n, 100_000_000n), "third-loan");
-  const crash = await swapTestPool(input, fixture.deployment, "token", 2_000_000_000n);
+  await confirm(await loans.borrow(20_000_000n, collateral(100_000_000n)), "third-loan");
+  const crash = await swapTestPool(input, fixture.deployment, "token", collateral(2_000_000_000n));
   await confirm(crash.built, "underwater-price-decrease");
   loan = (await pool.snapshot()).loans[0];
   for (let attempt = 0; attempt < 10; attempt++) {
