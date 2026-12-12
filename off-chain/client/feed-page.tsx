@@ -262,7 +262,7 @@ function Feeds() {
   }
 
   return <>
-    <Header />
+    <Header nativePair={feed?.native} />
     <main className="feed-workspace wrap" id="content" tabIndex={-1}>
       {feed?.native !== undefined ? <NativeFeed key={feed.native} id={feed.native} onSelect={select} /> :
         feed?.pool ? <PoolFeed key={pairId(feed.pool)} feed={feed.pool} onSelect={select} /> :

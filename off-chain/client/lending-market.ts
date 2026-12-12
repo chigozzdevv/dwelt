@@ -4,9 +4,10 @@ import type { DweltLending, LendingSnapshot } from "../src/lending.js";
 import { LENDING_RISK, maximumDebt, quoteBorrow } from "../src/lending-quotes.js";
 import { PRICE_SCALE } from "../src/price-scale.js";
 import type { Connection } from "./lending-client";
-import { units } from "./market";
+import { units, type DemoNetwork } from "./market";
 import { sameWalletAccount, walletAccount, type Session } from "./wallet";
 import { useNativeFeed, type DemoConfig } from "./native-feed";
+import type { NativePair } from "./feed-requests";
 
 type Scope = { config?: DemoConfig; session: Session | null; revision: number; marketKey?: string };
 type State = {
@@ -21,6 +22,35 @@ export const message = (error: unknown) => error instanceof Error ? error.messag
 export const adaText = (value?: bigint | null) => value == null ? "—" : `${units(value)} ADA`;
 export const inputUnits = (value: bigint, decimals = 6) => units(value, decimals, decimals).replaceAll(",", "");
 export const ratio = (numerator: bigint, denominator: bigint) => denominator === 0n ? "—" : `${units(numerator * 10_000n / denominator, 2)}%`;
+
+export function marketUrl(href: string, pair: NativePair) {
+  const url = new URL(href);
+  if (pair) url.searchParams.set("pair", pair);
+  else url.searchParams.delete("pair");
+  return url;
+}
+
+export type PendingTx = { hash: string; until: number; network: DemoNetwork; poolUnit: string; done: string; pair: NativePair };
+const pendingKey = "dwelt-lending-pending";
+
+export function restorePending(): PendingTx | null {
+  try {
+    const tx = JSON.parse(sessionStorage.getItem(pendingKey) ?? "null");
+    if (!tx || !/^[0-9a-f]{64}$/.test(tx.hash) || !/^[0-9a-f]{64}$/.test(tx.poolUnit) ||
+        !Number.isSafeInteger(tx.until) || !["devnet", "preprod", "preview"].includes(tx.network) ||
+        typeof tx.done !== "string") return null;
+    const pair = tx.pair ?? "";
+    if (pair !== "" && !(pair === "tusdm-ada" && tx.network === "preprod")) return null;
+    return { ...tx, pair };
+  } catch { return null; }
+}
+
+export function persistPending(tx: PendingTx | null) {
+  try {
+    if (tx) sessionStorage.setItem(pendingKey, JSON.stringify(tx));
+    else sessionStorage.removeItem(pendingKey);
+  } catch { /* Monitoring continues in memory when storage is unavailable. */ }
+}
 
 export function loanToValue(collateral: bigint, price: bigint, debt: bigint) {
   return ratio(debt * PRICE_SCALE, collateral * price);
@@ -92,9 +122,9 @@ async function walletBalances(session: Session | null, connection: Connection) {
   return { key: account.paymentKey, keys: account.paymentKeys, lovelace: quantity("lovelace"), collateral: quantity(unit) };
 }
 
-export function useLending(session: Session | null, revision: number) {
+export function useLending(session: Session | null, revision: number, pair: NativePair) {
   const [data, setData] = useState<State>({});
-  const native = useNativeFeed();
+  const native = useNativeFeed(pair);
   const { config } = native;
   const scope = useMemo(() => marketScope(config, session, revision), [config, session, revision]);
   useEffect(() => {
@@ -162,7 +192,7 @@ export function useLending(session: Session | null, revision: number) {
   const active = marketState(data, scope, native.configError);
   const ownerKeys = useMemo(() => new Set(active.balances?.keys), [active.balances]);
   const poolLoading = !active.pool && !active.poolError && !native.configError && (!config || config.connected && !!config.deployment);
-  return { ...active, ...native, poolLoading, marketKey: scope.marketKey,
+  return { ...active, ...native, pair, poolLoading, marketKey: scope.marketKey,
     error: active.poolError ?? active.walletError ?? native.configError, feed, nativeIdentity, ownerKeys,
-    token: feed?.baseSymbol ?? "Collateral", decimals: feed?.baseDecimals ?? 6 };
+    token: feed?.baseSymbol ?? (pair ? "tUSDM" : "tMIN"), decimals: feed?.baseDecimals ?? (pair ? 6 : 0) };
 }

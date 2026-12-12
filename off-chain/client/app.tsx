@@ -1,10 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { createRoot } from "react-dom/client";
 import { LENDING_RISK, quoteWithdrawal } from "../src/lending-quotes.js";
-import { explorer, relativeTime, shorten, units, type DemoNetwork } from "./market";
+import { explorer, relativeTime, shorten, units } from "./market";
 import { enableWallet, sameWalletAccount, wallets, type Session } from "./wallet";
-import { adaText, message, ratio, useLending, type LendingView, type Submit, type TicketProps } from "./lending-market";
-import { BorrowTicket, SupplyTicket } from "./lending-ticket";
+import {
+  adaText, marketUrl, message, persistPending, ratio, restorePending, useLending,
+  type LendingView, type PendingTx, type Submit, type TicketProps,
+} from "./lending-market";
+import { BorrowTicket, CollateralPicker, SupplyTicket } from "./lending-ticket";
+import { selectedFeed, type NativePair } from "./feed-requests";
 import { LoanList } from "./loan-list";
 import { PriceChart } from "./price-chart";
 import { LoadingValue, Metric, usePriceDisplay } from "./metric";
@@ -37,8 +41,8 @@ function LendingNav({ page }: { page: Page }) {
   </nav>;
 }
 
-function WalletMenu({ session, shown, show, onConnect, onDisconnect, connecting }: {
-  session: Session | null; shown: boolean; show: (open: boolean) => void;
+function WalletMenu({ session, shown, show, onConnect, onDisconnect, connecting, busy }: {
+  session: Session | null; shown: boolean; show: (open: boolean) => void; busy: boolean;
   onConnect: (name: string) => void; onDisconnect: () => void; connecting: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -57,7 +61,7 @@ function WalletMenu({ session, shown, show, onConnect, onDisconnect, connecting 
   }, [shown, session]);
   const label = connecting ? "Connecting…" : session ? shorten(session.address) : "Connect wallet";
   return <>
-    <button className="wallet-button" title={label} aria-label={label} type="button" aria-haspopup="dialog" disabled={connecting} onClick={() => show(true)}>
+    <button className="wallet-button" title={label} aria-label={label} type="button" aria-haspopup="dialog" disabled={connecting || busy} onClick={() => show(true)}>
       <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7">
         <path d="M19 8V4L5 6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16V8H5a2 2 0 0 1-2-1" />
         <path d="M21 12h-5a2 2 0 0 0 0 4h5" />
@@ -99,7 +103,7 @@ function FeedDetails({ view }: { view: LendingView }) {
     </div>
     <div className="quote-footer">
       <span>{status === "loading" ? <LoadingValue /> : <>{basis}{reading && ` · ${relativeTime(reading.lastObservationMs, view.now)}`}</>}</span>
-      <a className="inline-link" href="/feeds">View feed ↗</a>
+      <a className="inline-link" href={view.pair ? `/feeds?pair=${view.pair}` : "/feeds"}>View feed ↗</a>
     </div>
     {view.feedError && <p className="field-note" role="status">{view.feedError}</p>}
   </section>;
@@ -133,7 +137,7 @@ function Markets({ view }: { view: LendingView }) {
     {(configuring || feed && view.nativeIdentity) && <section className="panel history-panel">
       <button className="disclosure" type="button" aria-expanded={history} onClick={() => setHistory(!history)}>
         <span>{feed && `${token}/ADA `}Price history</span><span aria-hidden="true" className="caret" /></button>
-      {history && <div className="feed-chart">{feed ? <PriceChart pair={`${token}/ADA`} nativeIdentity={view.nativeIdentity}
+      {history && <div className="feed-chart">{feed ? <PriceChart pair={`${token}/ADA`} nativePair={view.pair} nativeIdentity={view.nativeIdentity}
         baseDecimals={view.decimals} quoteDecimals={feed.quoteDecimals} windowMs={feed.windowMs} /> : <LoadingValue />}</div>}
     </section>}
   </>;
@@ -156,36 +160,55 @@ function Supplied({ view, session }: TicketProps) {
   </section>;
 }
 
-type PendingTx = { hash: string; until: number; network: DemoNetwork; poolUnit: string; done: string };
-const pendingKey = "dwelt-lending-pending";
-function restorePending(): PendingTx | null {
-  try {
-    const tx = JSON.parse(sessionStorage.getItem(pendingKey) ?? "null");
-    return tx && /^[0-9a-f]{64}$/.test(tx.hash) && /^[0-9a-f]{64}$/.test(tx.poolUnit) &&
-      Number.isSafeInteger(tx.until) && ["devnet", "preprod", "preview"].includes(tx.network) && typeof tx.done === "string" ? tx : null;
-  } catch { return null; }
-}
-
-function persistPending(tx: PendingTx | null) {
-  try {
-    if (tx) sessionStorage.setItem(pendingKey, JSON.stringify(tx));
-    else sessionStorage.removeItem(pendingKey);
-  } catch { /* Monitoring continues in memory when storage is unavailable. */ }
-}
-
 function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [pending, setPending] = useState(restorePending);
+  const [pair, setPair] = useState(() => pending?.pair ?? selectedFeed(location.search)?.native);
+  const submitting = useRef(false);
+
+  useEffect(() => {
+    function navigate() {
+      const requested = selectedFeed(location.search)?.native;
+      if (requested === pair) return;
+      if (pair !== undefined && (submitting.current || pending)) {
+        history.replaceState(null, "", marketUrl(location.href, pair));
+      } else setPair(requested);
+    }
+    navigate();
+    window.addEventListener("popstate", navigate);
+    return () => window.removeEventListener("popstate", navigate);
+  }, [pair, pending]);
+
+  function select(next: NativePair) {
+    if (next === pair || pending || submitting.current) return;
+    history.pushState(null, "", marketUrl(location.href, next));
+    setPair(next);
+  }
+
+  if (pair === undefined) return <>
+    <Header />
+    <main className="wrap lending-workspace" id="content" tabIndex={-1}>
+      <h1>Unknown lending market</h1>
+      <a className="inline-link" href="/demo">View lending markets →</a>
+    </main>
+  </>;
+  return <LendingMarket key={pair} pair={pair} select={select} session={session} setSession={setSession}
+    pending={pending} setPending={setPending} submitting={submitting} />;
+}
+
+function LendingMarket({ pair, select, session, setSession, pending, setPending, submitting }: {
+  pair: NativePair; select: (pair: NativePair) => void; session: Session | null; setSession: (session: Session | null) => void;
+  pending: PendingTx | null; setPending: (tx: PendingTx | null) => void; submitting: RefObject<boolean>;
+}) {
   const [route, setRoute] = useState(currentRoute);
   const page = route === "preview" ? "borrow" : route;
-  const [session, setSession] = useState<Session | null>(null);
   const [walletMenu, setWalletMenu] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [revision, setRevision] = useState(0);
-  const view = useLending(session, revision);
+  const view = useLending(session, revision, pair);
   const [signing, setSigning] = useState(false);
-  const [pending, setPending] = useState(restorePending);
   const complete = useRef<((confirmed: boolean) => void) | undefined>(undefined);
   const busy = signing || pending !== null;
-  const submitting = useRef(false);
   const [notice, setNotice] = useState<{ label: string; hash?: string; error?: boolean } | undefined>(() => pending
     ? { label: `Checking ${pending.network} transaction confirmation`, hash: pending.hash } : undefined);
   useEffect(() => {
@@ -241,7 +264,7 @@ function App() {
     }
     void check();
     return () => { abort.abort(); window.clearTimeout(timer); };
-  }, [pending, view.connection]);
+  }, [pending, view.connection, setPending]);
 
   useEffect(() => {
     document.title = `${page === "markets" ? "Lending markets" : pages[page]} · Dwelt`;
@@ -258,7 +281,8 @@ function App() {
 
   const submit: Submit = async (build, done) => {
     const { connection, balances } = view;
-    if (!connection?.market || !view.pool || !balances || !session || !sameWalletAccount(session.paymentKeys, balances.keys) || pending || submitting.current) return false;
+    if (!connection?.market || !view.pool || !balances || !session || !sameWalletAccount(session.paymentKeys, balances.keys) ||
+        pending || submitting.current || selectedFeed(location.search)?.native !== pair) return false;
     submitting.current = true;
     setSigning(true);
     let hash: string | undefined;
@@ -270,7 +294,7 @@ function App() {
       setNotice({ label: "Approve in your wallet" });
       await tx.sign();
       hash = tx.txHash;
-      const tracking = { hash, until, network: connection.config.network, poolUnit: connection.market.poolUnit, done };
+      const tracking = { hash, until, network: connection.config.network, poolUnit: connection.market.poolUnit, done, pair };
       persistPending(tracking);
       setNotice({ label: "Submitting transaction", hash });
       try {
@@ -296,23 +320,26 @@ function App() {
   const network = view.config?.network;
   const txUrl = notice?.hash ? explorer(pending?.network ?? network, notice.hash) ?? `/api/demo/chain/txs/${notice.hash}` : null;
   return <>
-    <Header action={<WalletMenu connecting={connecting} session={session} shown={walletMenu} show={setWalletMenu}
+    <Header nativePair={pair} action={<WalletMenu busy={busy} connecting={connecting} session={session} shown={walletMenu} show={setWalletMenu}
       onConnect={connect} onDisconnect={() => setSession(null)} />} />
     <div className="wrap lending-layout">
       <LendingNav page={page} />
       <main className="lending-workspace" id="content" tabIndex={-1}>
         <div className="lending-title">
           <h1>{page === "markets" ? "Lending markets" : page === "borrow" ? "Borrow ADA" : pages[page]}</h1>
-          <span className="network-label" role="status">
-            {network === "devnet" ? "Local devnet" : network ?? (view.error ? null : <LoadingValue />)}
-          </span>
+          <div className="market-context">
+            {page !== "borrow" && <CollateralPicker view={view} disabled={props.busy} onSelect={select} pool />}
+            <span className="network-label" role="status">
+              {network === "devnet" ? "Local devnet" : network ?? (view.error ? null : <LoadingValue />)}
+            </span>
+          </div>
         </div>
         {view.error ? <p className="lending-notice" role="status">{view.error}</p>
           : !view.config ? null
           : !view.config.connected ? <p className="lending-notice" role="status">The chain provider is unavailable.</p>
           : !view.config.deployment && <p className="lending-notice" role="status">The lending pool has not been deployed on this network.</p>}
         {page === "markets" ? <Markets view={view} /> : page === "borrow" ? <>
-          <BorrowTicket {...props} preview={route === "preview" && !session}>
+          <BorrowTicket {...props} preview={route === "preview" && !session} onSelect={select}>
             <FeedDetails view={view} />
           </BorrowTicket>
           <LoanList {...props} />

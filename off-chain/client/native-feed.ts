@@ -21,10 +21,12 @@ class FeedError extends Error {}
 class PendingDeployment extends FeedError {}
 
 function checkPair(pair: NativePair, feed: NativeFeedDeployment) {
-  if (pair === "tusdm-ada" && (feed.network !== "preprod" || feed.feedVersion !== "native" || feed.baseSymbol !== "tUSDM" ||
-      feed.baseDecimals !== 6 || (feed.quoteSymbol ?? "ADA") !== "ADA" || (feed.quoteDecimals ?? 6) !== 6 ||
-      feed.source?.quote?.policyId !== "" || feed.source.quote.tokenName !== "")) {
-    throw new FeedError("The response does not match the tUSDM/ADA Preprod feed.");
+  if (!pair && feed.network !== "preprod") return;
+  const symbol = pair ? "tUSDM" : "tMIN";
+  if (feed.network !== "preprod" || feed.feedVersion !== "native" || feed.baseSymbol !== symbol ||
+      feed.baseDecimals !== (pair ? 6 : 0) || (feed.quoteSymbol ?? "ADA") !== "ADA" || (feed.quoteDecimals ?? 6) !== 6 ||
+      feed.source?.quote?.policyId !== "" || feed.source.quote.tokenName !== "") {
+    throw new FeedError(`The response does not match the ${symbol}/ADA Preprod feed.`);
   }
 }
 
@@ -35,11 +37,13 @@ export async function loadConfig(signal: AbortSignal, pair: NativePair): Promise
   }
   if (!res.ok) throw new FeedError("Could not load the feed configuration. Retrying…");
   const config: DemoConfig = await res.json();
-  if (pair && (!config.feed || config.network !== "preprod" || config.deployment !== null ||
-      (config.nativeIdentity && config.nativeIdentity.feedName !== config.feed.feedName))) {
-    throw new FeedError("Could not verify the tUSDM/ADA feed configuration.");
+  const { feed, deployment, nativeIdentity, network } = config;
+  if ((pair && (!feed || network !== "preprod")) || (feed && feed.network !== network) ||
+      (nativeIdentity && nativeIdentity.feedName !== feed?.feedName) ||
+      (deployment && (deployment.kind !== "lending" || deployment.network !== network || !feed || !sameFeed(deployment.feed, feed)))) {
+    throw new FeedError(`Could not verify the ${pair ? "tUSDM/ADA" : "lending"} feed configuration.`);
   }
-  if (config.feed) checkPair(pair, config.feed);
+  if (feed) checkPair(pair, feed);
   return config;
 }
 
@@ -123,6 +127,20 @@ export function useRead<T>(load: ((signal: AbortSignal) => Promise<T>) | undefin
 const sameConfig = (a: DemoConfig, b: DemoConfig) => JSON.stringify(a) === JSON.stringify(b);
 const sameAsset = (a: { policyId: string; tokenName: string } | undefined, b: { policyId: string; tokenName: string }) =>
   a?.policyId === b.policyId && a?.tokenName === b.tokenName;
+
+function sameFeed(a: NativeFeedDeployment, b: NativeFeedDeployment) {
+  return a?.network === b.network && a.feedName === b.feedName && a.feedVersion === "native" && b.feedVersion === "native" &&
+    a.baseSymbol === b.baseSymbol && (a.quoteSymbol ?? "ADA") === (b.quoteSymbol ?? "ADA") &&
+    a.baseDecimals === b.baseDecimals && (a.quoteDecimals ?? 6) === (b.quoteDecimals ?? 6) &&
+    a.windowMs === b.windowMs && a.maxStalenessMs === b.maxStalenessMs && a.warmup === b.warmup &&
+    a.registrationSeed?.txHash === b.registrationSeed?.txHash && a.registrationSeed?.outputIndex === b.registrationSeed?.outputIndex &&
+    a.settings?.seedUtxo?.txHash === b.settings.seedUtxo.txHash && a.settings.seedUtxo.outputIndex === b.settings.seedUtxo.outputIndex &&
+    a.settings.authKeyHash === b.settings.authKeyHash && a.settings.applyDelay === b.settings.applyDelay &&
+    a.poolAddress === b.poolAddress && a.source?.poolScriptHash === b.source.poolScriptHash &&
+    a.source.authPolicy === b.source.authPolicy && a.source.authName === b.source.authName && a.source.lpName === b.source.lpName &&
+    sameAsset(a.source.base, b.source.base) && sameAsset(a.source.quote, b.source.quote);
+}
+
 const labels = { live: "Live", paused: "Paused", warming: "Warming up", thin: "Low liquidity", stale: "Stale",
   offline: "Update delayed", unavailable: "Unavailable", loading: "Loading", checking: "Checking", future: "Clock mismatch" } as const;
 
@@ -158,14 +176,9 @@ export function collateralReading(config: DemoConfig | undefined, snapshot: Feed
   const source = snapshot ?? saved;
   if (source && config && feed && pin) {
     const { identity, deployment, reading: candidate } = source;
-    const pair = deployment?.source;
     const matches = source.network === config.network && deployment?.network === config.network &&
       identity?.address === pin.address && identity.policyId === pin.policyId && identity.tokenName === pin.feedName &&
-      deployment.feedName === feed.feedName && feed.feedName === pin.feedName && deployment.feedVersion === "native" &&
-      deployment.baseSymbol === feed.baseSymbol && (deployment.quoteSymbol ?? "ADA") === (feed.quoteSymbol ?? "ADA") &&
-      deployment.baseDecimals === feed.baseDecimals && deployment.quoteDecimals === feed.quoteDecimals &&
-      deployment.windowMs === feed.windowMs && deployment.maxStalenessMs === feed.maxStalenessMs && deployment.warmup === feed.warmup &&
-      sameAsset(pair?.base, feed.source.base) && sameAsset(pair?.quote, feed.source.quote);
+      feed.feedName === pin.feedName && sameFeed(deployment, feed);
     if (!matches && snapshot) {
       status = "unavailable";
       error = "The oracle response belongs to a different feed.";
@@ -199,11 +212,19 @@ export function useClock() {
   return now;
 }
 
+export function priceRefreshDelay({ network, reading, deployment }: FeedSnapshot, now = Date.now()) {
+  if (network !== "preprod" || reading.status === "paused" || typeof reading.nextObservationMs !== "bigint") return 15_000;
+  const expires = Number(reading.lastObservationMs) + deployment.maxStalenessMs;
+  if (now > expires + 60_000) return 15_000;
+  const nextCheck = Math.min(Number(reading.nextObservationMs), expires);
+  return Math.max(5_000, Math.min(20_000, nextCheck - now));
+}
+
 export function useNativeFeed(pair: NativePair = "") {
   const config = useFeedConfig(pair);
   const pendingDeployment = config.reason instanceof PendingDeployment;
   const load = useCallback((signal: AbortSignal) => loadSnapshot(signal, pair), [pair]);
-  const snapshot = useRead(pair && (!config.value || pendingDeployment) ? undefined : load, 15_000);
+  const snapshot = useRead(pair && (!config.value || pendingDeployment) ? undefined : load, priceRefreshDelay);
   const saved = useMemo(() => savedSnapshot(pair), [pair]);
   const now = useClock();
   const result = collateralReading(config.value, snapshot.value, Boolean(snapshot.failed || config.failed), now, saved);

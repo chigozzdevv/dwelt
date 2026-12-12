@@ -8,8 +8,8 @@ document.querySelector(".skip-link")?.addEventListener("click", event => {
 
 const path = window.location.pathname.replace(/\/$/, "");
 if (path === "/feeds" || path === "/demo") {
-  const feed = selectedFeed(path === "/feeds" ? location.search : "");
-  if (feed?.pool) poolPrice(pairId(feed.pool)).preload();
+  const feed = selectedFeed(location.search);
+  if (path === "/feeds" && feed?.pool) poolPrice(pairId(feed.pool)).preload();
   if (feed?.native !== undefined) {
     const requests = nativeRequests[feed.native];
     requests.config.preload();

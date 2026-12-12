@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { nativeRequests, selectedFeed } from "./feed-requests";
-import { collateralReading, loadConfig, loadSnapshot, type DemoConfig, type FeedSnapshot } from "./native-feed";
+import { collateralReading, loadConfig, loadSnapshot, priceRefreshDelay, type DemoConfig, type FeedSnapshot } from "./native-feed";
 
 const seed = { txHash: "a".repeat(64), outputIndex: 0 };
 const feedName = "b".repeat(56), policyId = "c".repeat(56), address = "addr_test_oracle";
@@ -25,6 +25,18 @@ const snapshot: FeedSnapshot = {
 const now = Number(observed) + 1;
 const feedPrice = nativeRequests[""].price;
 
+it("refreshes sooner around the next observation and backs off during a prolonged outage", () => {
+  const due = Number(snapshot.reading.nextObservationMs);
+  const expiry = Number(observed) + deployment.maxStalenessMs;
+  expect(priceRefreshDelay(snapshot, now)).toBe(20_000);
+  expect(priceRefreshDelay(snapshot, due - 7_000)).toBe(7_000);
+  expect(priceRefreshDelay(snapshot, due)).toBe(5_000);
+  expect(priceRefreshDelay(snapshot, expiry + 1)).toBe(5_000);
+  expect(priceRefreshDelay(snapshot, expiry + 61_000)).toBe(15_000);
+  expect(priceRefreshDelay({ ...snapshot, reading: { ...snapshot.reading, status: "paused" } }, due)).toBe(15_000);
+  expect(priceRefreshDelay({ ...snapshot, network: "devnet" }, due)).toBe(15_000);
+});
+
 it("distinguishes the native Preprod feeds from read-only mainnet pools", () => {
   expect(selectedFeed("")).toEqual({ native: "" });
   expect(selectedFeed("?pair=tUSDM-ADA")).toEqual({ native: "tusdm-ada" });
@@ -44,6 +56,26 @@ it("only reports a pending deployment when the config endpoint explicitly confir
     await expect(loadConfig(signal, "tusdm-ada")).rejects.toThrow("Waiting for the tUSDM/ADA deployment");
     expect(request).toHaveBeenCalledTimes(1);
     await expect(loadConfig(signal, "tusdm-ada")).rejects.toThrow("Could not load the feed configuration");
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("accepts a tUSDM lending deployment only when the selected feed and its collateral match", async () => {
+  const usdm = { ...deployment, baseSymbol: "tUSDM", baseDecimals: 6, feedName: "e".repeat(56),
+    source: { ...deployment.source, base: { policyId: "f".repeat(56), tokenName: "0014df10745553444d" } } };
+  const market = { kind: "lending", network: "preprod", seed, feed: usdm };
+  const good = { ...config, feed: usdm, deployment: market, nativeIdentity: { address, policyId, feedName: usdm.feedName } };
+  const request = vi.fn().mockImplementation(async () => Response.json(good));
+  vi.stubGlobal("fetch", request);
+  try {
+    const signal = new AbortController().signal;
+    expect(await loadConfig(signal, "tusdm-ada")).toEqual(good);
+    await expect(loadConfig(signal, "")).rejects.toThrow("tMIN/ADA");
+    for (const feed of [deployment, { ...usdm, source: deployment.source }, { ...usdm, baseDecimals: 0 },
+      { ...usdm, windowMs: 1 }, { ...usdm, settings: { ...usdm.settings, applyDelay: 99 } },
+      { ...usdm, registrationSeed: seed }]) {
+      request.mockResolvedValueOnce(Response.json({ ...good, deployment: { ...market, feed } }));
+      await expect(loadConfig(signal, "tusdm-ada")).rejects.toThrow("tUSDM/ADA");
+    }
   } finally { vi.unstubAllGlobals(); }
 });
 

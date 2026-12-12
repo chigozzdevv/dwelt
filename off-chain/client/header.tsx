@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { NativePair } from "./feed-requests";
 
 const links = [
   ["/", "Overview"],
@@ -27,8 +28,9 @@ export function GitHub() {
   </a>;
 }
 
-export function Header({ action }: { action?: ReactNode }) {
+export function Header({ action, nativePair }: { action?: ReactNode; nativePair?: NativePair }) {
   const page = window.location.pathname.replace(/\/$/, "") || "/";
+  const target = (href: string) => nativePair && (href === "/demo" || href === "/feeds") ? `${href}?pair=${nativePair}` : href;
   const [section, setSection] = useState(page);
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -66,8 +68,8 @@ export function Header({ action }: { action?: ReactNode }) {
     <div className={action ? "wrap mast has-action" : "wrap mast"}>
       <Brand />
       <div className="quick-links">
-        <a href="/feeds" aria-current={page === "/feeds" ? "page" : undefined}>Feed</a>
-        <a href="/demo" aria-current={page === "/demo" ? "page" : undefined}>Demo</a>
+        <a href={target("/feeds")} aria-current={page === "/feeds" ? "page" : undefined}>Feed</a>
+        <a href={target("/demo")} aria-current={page === "/demo" ? "page" : undefined}>Demo</a>
         <button ref={toggle} type="button" aria-controls="site-links" aria-expanded={open}
           aria-label={open ? "Close menu" : "Open menu"} onClick={() => setOpen(!open)}>
           <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
@@ -76,7 +78,7 @@ export function Header({ action }: { action?: ReactNode }) {
         </button>
       </div>
       <nav className={open ? "is-open" : ""} aria-label="Primary" id="site-links" onClick={() => setOpen(false)}>
-        {links.map(([href, name]) => <a key={href} href={href === "/" ? homeLink() : href}
+        {links.map(([href, name]) => <a key={href} href={href === "/" ? homeLink() : target(href)}
           aria-current={section === href ? (page === "/" ? "location" : "page") : undefined}>{name}</a>)}
         {open && <GitHub />}
       </nav>

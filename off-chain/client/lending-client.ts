@@ -20,5 +20,10 @@ export async function connectMarket(config: DemoConfig, session: Session | null)
   const input = { provider, network, wallet: session?.wallet };
   const deployed = config.deployment;
   const market = deployed ? new DweltLending({ ...input, deployment: deployed }) : undefined;
+  const pin = config.nativeIdentity;
+  if (market && (!pin || market.oracle.policyId !== pin.policyId || market.oracle.address !== pin.address ||
+      market.deployment.feed.feedName !== pin.feedName)) {
+    throw new Error("The lending pool does not match the selected oracle.");
+  }
   return { provider, market, config };
 }

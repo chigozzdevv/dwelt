@@ -107,15 +107,19 @@ function nativeDeployment(network: string, pair: NativePair): NativeFeedDeployme
   return null;
 }
 
-function lendingDeployment(network: string, feed: NativeFeedDeployment | null): LendingDeployment | null {
+function lendingDeployment(network: string, feed: NativeFeedDeployment | null, pair: NativePair): LendingDeployment | null {
   if (!feed) return null;
-  for (const path of ["../lending-pool.json", "../../deployments/preprod-lending.json"]) {
+  const paths = pair === "tusdm-ada" ? ["../../deployments/preprod-tusdm-lending.json"] :
+    ["../lending-pool.json", "../../deployments/preprod-lending.json"];
+  for (const path of paths) {
     const file = readFile(path);
     if (!file) continue;
     const deployment = parseLendingDeployment(JSON.parse(file));
     if (deployment.network !== network) continue;
     const pinned = deployment.feed;
-    if (pinned.feedName !== feed.feedName || pinned.registrationSeed?.txHash !== feed.registrationSeed?.txHash ||
+    if (pinned.network !== network || pinned.poolAddress !== feed.poolAddress ||
+        pinned.baseSymbol !== feed.baseSymbol || pinned.quoteSymbol !== feed.quoteSymbol ||
+        pinned.feedName !== feed.feedName || pinned.registrationSeed?.txHash !== feed.registrationSeed?.txHash ||
         pinned.registrationSeed?.outputIndex !== feed.registrationSeed?.outputIndex ||
         pinned.settings.seedUtxo.txHash !== feed.settings.seedUtxo.txHash ||
         pinned.settings.seedUtxo.outputIndex !== feed.settings.seedUtxo.outputIndex ||
@@ -187,7 +191,7 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
       const feed = nativeDeployment(active.network, pair);
       if (pair && !feed) return json(res, 503, { code: "not_deployed", message: "tUSDM/ADA is unavailable on this network." });
       return json(res, 200, { network: active.network, kind: active.kind, connected: Boolean(active.url),
-        feed, nativeIdentity: pinnedIdentity(pair, feed), deployment: pair ? null : lendingDeployment(active.network, feed) });
+        feed, nativeIdentity: pinnedIdentity(pair, feed), deployment: lendingDeployment(active.network, feed, pair) });
     }
     if (path.pathname === "/api/feeds") {
       if (req.method !== "GET") {

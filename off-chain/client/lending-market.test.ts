@@ -1,7 +1,13 @@
-import { expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, it, vi } from "vitest";
 import { maximumDebt, quoteBorrow } from "../src/lending.js";
 import { PRICE_SCALE } from "../src/price-scale.js";
-import { borrowCapacity, borrowExample, borrowPortion, collateralForDebt, marketScope, marketState } from "./lending-market";
+import {
+  borrowCapacity, borrowExample, borrowPortion, collateralForDebt, marketScope, marketState, marketUrl, persistPending, restorePending,
+} from "./lending-market";
+import { AmountField, CollateralPicker } from "./lending-ticket";
+import { selectedFeed } from "./feed-requests";
 import { ada, amount } from "./market";
 import type { DemoConfig } from "./native-feed";
 
@@ -24,6 +30,50 @@ const pool = { cash: 80n, shares: 100n, debt: 20n, nextId: 2n, utxo };
 const loans = [{ id: 0n, borrower: policyId, debt: 20n, collateral: 60n, utxo }];
 const receipts = [{ id: 1n, lender: policyId, shares: 100n, utxo }];
 const loaded = { scope, snapshot: { pool, loans, receipts }, verified: true };
+
+it("keeps the current section when changing collateral and restores the default market without a query", () => {
+  for (const page of ["#borrow", "#preview", "#supply", "#markets"]) {
+    const original = "https://example.test/demo" + page;
+    const selected = marketUrl(original, "tusdm-ada");
+    expect(selected.href).toBe("https://example.test/demo?pair=tusdm-ada" + page);
+    expect(selectedFeed(selected.search)?.native).toBe("tusdm-ada");
+    expect(marketUrl(selected.href, "").href).toBe(original);
+  }
+});
+
+it("restores the market for pending transactions and keeps old tMIN records compatible", () => {
+  const values = new Map<string, string>();
+  vi.stubGlobal("sessionStorage", { getItem: values.get.bind(values), setItem: values.set.bind(values), removeItem: values.delete.bind(values) });
+  try {
+    const tx = { hash: "a".repeat(64), until: 100, done: "Confirmed", network: "preprod", poolUnit: "b".repeat(64) } as const;
+    persistPending({ ...tx, pair: "tusdm-ada" });
+    expect(restorePending()).toEqual({ ...tx, pair: "tusdm-ada" });
+    values.set("dwelt-lending-pending", JSON.stringify(tx));
+    expect(restorePending()?.pair).toBe("");
+    values.set("dwelt-lending-pending", JSON.stringify({ ...tx, pair: "usdm-ada" }));
+    expect(restorePending()).toBeNull();
+    persistPending(null);
+    expect(values.size).toBe(0);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("puts an accessible, lockable asset selector in the collateral input and keeps tUSDM precision", () => {
+  const view = { pair: "tusdm-ada" as const, token: "tUSDM", config };
+  const selector = createElement(CollateralPicker, { view, disabled: true, onSelect() {} });
+  const form = renderToStaticMarkup(createElement(AmountField, {
+    label: "Collateral", unit: view.token, value: "12.345678", decimals: 6, selector, change() {},
+  }));
+  expect(form).toContain('aria-label="Collateral asset"');
+  expect(form).toContain('value="tusdm-ada" selected=""');
+  expect(form).toContain('disabled=""');
+  expect(form).toContain('aria-invalid="false"');
+  const picker = renderToStaticMarkup(createElement(CollateralPicker, { view, disabled: false, pool: true, onSelect() {} }));
+  expect(picker).toContain('aria-label="Collateral pool"');
+  expect(picker).not.toContain("disabled");
+  expect(amount("12.345678", 0)).toBeNull();
+  expect(amount("12.3456789", 6)).toBeNull();
+  expect(borrowCapacity(amount("12.345678", 6)!, 2n * PRICE_SCALE, 50_000_000n)?.maximum).toBe(14_814_813n);
+});
 
 it("quotes the lesser of collateral capacity and pool cash, before fees", () => {
   const collateral = 200_000_000n;
@@ -76,6 +126,7 @@ it("never reuses balances or positions across a market, network or feed identity
     { ...config, network: "preview" as const },
     { ...config, nativeIdentity: { ...identity, policyId: "d".repeat(56) } },
     { ...config, deployment: { ...deployment, seed: { ...seed, outputIndex: 1 } } },
+    { ...config, deployment: { ...deployment, feed: { ...feed, baseSymbol: "tUSDM", baseDecimals: 6 } } },
     { ...config, deployment: null },
     undefined,
   ]) expect(marketState({ ...loaded, balances }, marketScope(next, null, 0))).toMatchObject({

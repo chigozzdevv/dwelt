@@ -59,7 +59,17 @@ body { font-size: 14px; font-variant-numeric: tabular-nums; }
   .lending-workspace .market-actions a { padding-inline: 10px; }
 }
 .lending-title, .market-identity { min-height: 44px; display: flex; align-items: center; gap: 20px; margin-bottom: 26px; }
-.lending-title { justify-content: space-between; }
+.lending-title { justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; }
+.market-context { display: flex; align-items: center; gap: 16px; }
+.collateral-picker { position: relative; flex-shrink: 0; display: inline-flex; align-items: center; color: var(--soft); }
+.collateral-picker select {
+  appearance: none; color: inherit; border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
+  padding: 0 32px 0 12px; min-height: 38px; font-size: 15px; font-weight: 550; cursor: pointer;
+}
+.collateral-picker select:is(:hover, :focus-visible):not(:disabled) { border-color: var(--mint); color: var(--mint); }
+.collateral-picker select:disabled { opacity: .65; cursor: wait; }
+.collateral-picker svg { position: absolute; right: 10px; pointer-events: none; }
+.amount-input .collateral-picker select { font-size: 16px; }
 h1 { font-size: clamp(28px, 2.5vw, 34px); font-weight: 550; letter-spacing: -.045em; line-height: 1.15; }
 h2 { font-size: 18px; font-weight: 560; letter-spacing: -.028em; }
 .metric { display: grid; gap: 7px; min-width: 0; }
@@ -235,6 +245,8 @@ button.price-unit:hover { color: var(--text); }
   .market-stats .metric { padding-inline: 16px; }
 }
 @media (max-width: 640px) {
+  .market-context { gap: 10px; }
+  .market-context .collateral-picker select { font-size: 14px; }
   .wallet-button { padding-inline: 12px; font-size: 13px; min-height: 40px; }
   .lending-workspace { padding-block: 26px 44px; }
   .lending-title { margin-bottom: 20px; }

@@ -2,13 +2,36 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { LENDING_RISK, collateralValue, quoteSupply, quoteWithdrawal } from "../src/lending-quotes.js";
 import { LoadingValue, Metric } from "./metric";
 import { ada, amount, units } from "./market";
+import type { NativePair } from "./feed-requests";
 import {
   adaText, borrowCapacity, borrowExample, borrowPortion, collateralForDebt, healthFactor,
   inputUnits, loanToValue, type TicketProps,
 } from "./lending-market";
 
-export function AmountField({ label, unit, value, change, max, decimals = 6 }: {
+type SelectMarket = (pair: NativePair) => void;
+
+export function CollateralPicker({ view, onSelect, disabled, pool = false }: {
+  view: Pick<TicketProps["view"], "pair" | "token" | "config">; onSelect: SelectMarket; disabled: boolean; pool?: boolean;
+}) {
+  if (view.config && view.config.network !== "preprod") return <strong>{view.token}</strong>;
+  return <span className="collateral-picker">
+    <select aria-label={pool ? "Collateral pool" : "Collateral asset"} value={view.pair} disabled={disabled}
+      onChange={event => {
+        const id = event.target.value;
+        if (id === "" || id === "tusdm-ada") onSelect(id);
+      }}>
+      <option value="">{pool ? "tMIN pool" : "tMIN"}</option>
+      <option value="tusdm-ada">{pool ? "tUSDM pool" : "tUSDM"}</option>
+    </select>
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  </span>;
+}
+
+export function AmountField({ label, unit, value, change, max, decimals = 6, selector }: {
   label: string; unit: string; value: string; change: (value: string) => void; max?: bigint; decimals?: number;
+  selector?: ReactNode;
 }) {
   const id = useId();
   const invalid = value !== "" && amount(value, decimals) === null;
@@ -18,7 +41,9 @@ export function AmountField({ label, unit, value, change, max, decimals = 6 }: {
         onClick={() => change(inputUnits(max, decimals))}>Max</button>}</div>
     <div className="amount-input"><input id={id} value={value} onChange={event => change(event.target.value)}
       aria-invalid={invalid} aria-describedby={invalid ? `${id}-error` : undefined}
-      inputMode={decimals ? "decimal" : "numeric"} autoComplete="off" placeholder="0" /><strong>{unit || <LoadingValue />}</strong></div>
+      inputMode={decimals ? "decimal" : "numeric"} autoComplete="off" placeholder="0" />
+      {selector ?? <strong>{unit || <LoadingValue />}</strong>}
+    </div>
     {invalid && <p id={`${id}-error`} className="field-note risk-text" role="status">
       {decimals ? `Enter a positive amount with up to ${decimals} decimal places.` : `Enter a positive whole number of ${unit}.`}
     </p>}
@@ -47,8 +72,8 @@ function WalletBalance({ view, collateral = false }: Pick<TicketProps, "view"> &
   const preprod = view.config?.network === "preprod";
   return <p className="field-note">Wallet balance {collateral
     ? `${units(view.balances.collateral, view.decimals)} ${view.token}` : adaText(view.balances.lovelace)}
-    {preprod && collateral && view.token === "tMIN" && view.balances.collateral === 0n &&
-      <> · <a href="https://testnet-preprod.minswap.org/" target="_blank" rel="noreferrer">Get tMIN ↗</a></>}
+    {preprod && collateral && view.balances.collateral === 0n &&
+      <> · <a href="https://testnet-preprod.minswap.org/" target="_blank" rel="noreferrer">Get {view.token} ↗</a></>}
     {preprod && view.balances.lovelace === 0n &&
       <> · <a href="https://docs.cardano.org/cardano-testnets/tools/faucet" target="_blank" rel="noreferrer">Get test ADA ↗</a></>}
   </p>;
@@ -89,7 +114,7 @@ function LoanAmount({ maximum, value, change }: {
 
 const emptyBorrow = { qty: "", debtInput: "" };
 
-export function BorrowTicket(props: TicketProps & { preview: boolean; children: ReactNode }) {
+export function BorrowTicket(props: TicketProps & { preview: boolean; children: ReactNode; onSelect: SelectMarket }) {
   const { view, submit, busy, session, preview } = props;
   const [draft, setDraft] = useState(emptyBorrow);
   const [edits, setEdits] = useState<typeof emptyBorrow | null>(null);
@@ -147,16 +172,17 @@ export function BorrowTicket(props: TicketProps & { preview: boolean; children: 
 
   const reason = borrowIssue();
   const showReason = session || (!waiting && qtyValue && (debt || !maximum));
+  const selector = <CollateralPicker view={view} disabled={busy} onSelect={props.onSelect} />;
   const ticket = <form className="lending-ticket" onSubmit={async event => {
     event.preventDefault();
     if (preview || !session || busy || reason || !current || !quote || !qtyValue || !debt || !view.balances) return;
     if (await submit(market => market.borrow(debt, qtyValue), "Loan opened")) setDraft(emptyBorrow);
   }}>
     {heading}
-    {inputs ? <AmountField label="Collateral" unit={view.feed ? view.token : view.config || view.configError ? "—" : ""}
+    {inputs ? <AmountField label="Collateral" unit={view.token} selector={selector}
       change={qty => update({ qty, debtInput })} value={qty} decimals={view.decimals} max={view.balances?.collateral} />
       : <div className="amount-field"><div className="amount-label">Collateral</div>
-        <div className="amount-input">{waiting ? <LoadingValue /> : "Unavailable"}</div></div>}
+        <div className="amount-input">{waiting ? <LoadingValue /> : "—"}{selector}</div></div>}
     <WalletBalance view={view} collateral />
     <div className="borrow-quote" aria-live="polite" aria-atomic="true">
       <span>{!current && capacity && qtyValue ? "Last borrow limit" : "Max borrowable"}</span>
