@@ -26,16 +26,20 @@ export type ProviderConfig = { kind: "yaci"; url: string; adminUrl?: string } | 
 
 export function publicProvider(network: Network, env: NodeJS.ProcessEnv): PublicProvider | undefined {
   const projectId = env.BLOCKFROST_PROJECT_ID?.trim();
-  if (projectId) {
+  const key = env.DEMETER_API_KEY?.trim();
+  if (projectId && (!key || network !== "preprod" || env.CARDANO_PROVIDER?.trim() === "blockfrost")) {
     if (!projectId.startsWith(network) || projectId.length === network.length) {
       throw new RangeError(`BLOCKFROST_PROJECT_ID must be a ${network} project ID for the selected CARDANO_NETWORK.`);
     }
     return { kind: "blockfrost", url: `https://cardano-${network}.blockfrost.io/api/v0`, projectId };
   }
-  const key = env.DEMETER_API_KEY?.trim();
   if (!key) return undefined;
   if (!/^[a-z0-9_-]+$/i.test(key)) throw new RangeError("DEMETER_API_KEY must contain only the port key.");
   return { kind: "blockfrost", url: `https://${key}.cardano-${network}.blockfrost-m1.dmtr.host/api/v0` };
+}
+
+export function providerName(config: ProviderConfig) {
+  return config.kind === "blockfrost" && !config.projectId ? "demeter" : config.kind;
 }
 
 export function providerError(error: unknown, env = process.env): string {
@@ -61,12 +65,13 @@ export type EnvResult =
 export function loadEnv(
   envFiles = ["../.env", ".env.local", ".env"],
   requireWallet = true,
+  defaultNetwork: Network = "preview",
 ): EnvResult {
   for (const path of envFiles) {
     if (existsSync(path)) loadDotenv({ path, override: false });
   }
 
-  const network = (process.env.CARDANO_NETWORK?.trim() || "preview") as Network;
+  const network = (process.env.CARDANO_NETWORK?.trim() || defaultNetwork) as Network;
   const mnemonicRaw = process.env.MNEMONIC ?? "";
   const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
 
@@ -81,11 +86,11 @@ export function loadEnv(
     provider = { kind: "yaci", url: indexerUrl, adminUrl: adminUrl || undefined };
   } else if (knownNetwork) {
     try {
-      if (process.env.CARDANO_PROVIDER?.trim() === "koios") {
-        if (network !== "preprod") throw new RangeError("Koios publisher access requires CARDANO_NETWORK=preprod.");
+      const selected = process.env.CARDANO_PROVIDER?.trim();
+      if (selected === "koios" && network !== "preprod") throw new RangeError("Koios access requires CARDANO_NETWORK=preprod.");
+      if (selected !== "koios") provider = publicProvider(network, process.env);
+      if (selected === "koios" || (!provider && !selected && !requireWallet && network === "preprod")) {
         provider = { kind: "koios", token: process.env.KOIOS_API_TOKEN?.trim() || undefined };
-      } else {
-        provider = publicProvider(network, process.env);
       }
       if (!provider) missing.push("BLOCKFROST_PROJECT_ID or DEMETER_API_KEY (or run a local devnet)");
     } catch (error) {

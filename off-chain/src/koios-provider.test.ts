@@ -2,7 +2,7 @@ import { KoiosProvider } from "@meshsdk/core";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { KoiosPreprodProvider } from "./koios-provider.js";
-import { loadEnv } from "./node.js";
+import { loadEnv, providerName, publicProvider } from "./node.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -63,8 +63,38 @@ it("restricts the optional TLS transport to the official Koios Preprod hostname"
   expect(rejected.code).toBe("ENOTFOUND");
 });
 
+it("defaults to Demeter on Preprod for reads and keepers even with a direct Blockfrost project", () => {
+  vi.stubEnv("INDEXER_URL", "");
+  vi.stubEnv("CARDANO_NETWORK", "preprod");
+  vi.stubEnv("CARDANO_PROVIDER", "");
+  vi.stubEnv("DEMETER_API_KEY", "test-port");
+  vi.stubEnv("BLOCKFROST_PROJECT_ID", "preprod-test");
+  vi.stubEnv("MNEMONIC", "test");
+  for (const wallet of [true, false]) {
+    const result = loadEnv([], wallet);
+    expect(result.ok && providerName(result.env.provider)).toBe("demeter");
+  }
+  expect(publicProvider("preprod", process.env)?.url).toBe("https://test-port.cardano-preprod.blockfrost-m1.dmtr.host/api/v0");
+  vi.stubEnv("CARDANO_PROVIDER", "blockfrost");
+  expect(publicProvider("preprod", process.env)?.projectId).toBe("preprod-test");
+  vi.stubEnv("INDEXER_URL", "http://localhost:8080");
+  expect(loadEnv([], false)).toMatchObject({ ok: true, env: { provider: { kind: "yaci" } } });
+});
+
+it("uses public Koios only for unconfigured Preprod reads and rejects broken credentials", () => {
+  for (const key of ["INDEXER_URL", "CARDANO_PROVIDER", "CARDANO_NETWORK", "DEMETER_API_KEY", "BLOCKFROST_PROJECT_ID"]) {
+    vi.stubEnv(key, "");
+  }
+  vi.stubEnv("MNEMONIC", "test");
+  expect(loadEnv([], false, "preprod")).toMatchObject({ ok: true, env: { provider: { kind: "koios" } } });
+  expect(loadEnv([], true, "preprod")).toMatchObject({ ok: false });
+  vi.stubEnv("DEMETER_API_KEY", "invalid key");
+  expect(loadEnv([], false, "preprod")).toMatchObject({ ok: false });
+});
+
 it("allows explicit Koios access on Preprod with a blank local indexer", () => {
   vi.stubEnv("INDEXER_URL", "");
+  vi.stubEnv("DEMETER_API_KEY", "test-port");
   vi.stubEnv("CARDANO_PROVIDER", "koios");
   vi.stubEnv("KOIOS_API_TOKEN", "");
   vi.stubEnv("CARDANO_NETWORK", "preprod");

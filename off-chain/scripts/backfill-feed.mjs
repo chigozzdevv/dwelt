@@ -3,7 +3,6 @@ import { mkdir, open, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { KoiosPreprodProvider } from "../dist/koios-provider.js";
 import { NativeFeedArchive, nativeHistoryIdentity, nativeHistoryProvider } from "../dist/native-history.js";
 import { createProvider, loadEnv, providerError, resolveNetwork } from "../dist/node.js";
 
@@ -55,13 +54,12 @@ async function main() {
     throw new Error("Use backfill-feed.mjs --manifest <feed.json> --state <directory> [--once | --status | --export].");
   }
   const deployment = JSON.parse(await readFile(values.manifest, "utf8"));
-  const env = loadEnv(undefined, false);
-  if (!env.ok && deployment.network !== "preprod") throw new Error(env.missing.join(", "));
-  const provider = env.ok ? createProvider(env.env.provider)
-    : new KoiosPreprodProvider(process.env.KOIOS_API_TOKEN?.trim() || undefined);
-  const network = env.ok && env.env.provider.kind === "yaci"
+  const env = loadEnv(undefined, false, deployment.network === "preprod" ? "preprod" : "preview");
+  if (!env.ok) throw new Error(env.missing.join(", "));
+  const provider = createProvider(env.env.provider);
+  const network = env.env.provider.kind === "yaci"
     ? await resolveNetwork(env.env, provider) : deployment.network;
-  if (env.ok && env.env.provider.kind !== "yaci" && env.env.network !== deployment.network) {
+  if (env.env.provider.kind !== "yaci" && env.env.network !== deployment.network) {
     throw new Error("The configured provider network does not match the native manifest.");
   }
   const identity = nativeHistoryIdentity({ network, provider }, deployment);
@@ -69,8 +67,7 @@ async function main() {
   if (values.status) return write(JSON.stringify(await archive.status(), null, 2) + "\n");
   if (values.export) return exportHistory(archive, await archive.status());
 
-  const indexer = env.ok ? env.env.provider.kind : "koios";
-  const chain = nativeHistoryProvider(provider, indexer, identity);
+  const chain = nativeHistoryProvider(provider, env.env.provider.kind, identity);
   await mkdir(values.state, { recursive: true, mode: 0o700 });
   const stop = new AbortController();
   process.once("SIGINT", () => stop.abort());

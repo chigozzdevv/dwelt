@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { chainTime, findFxOracle, fxReportStatus, outRef } from "../dist/index.js";
 import { KoiosPreprodProvider } from "../dist/koios-provider.js";
+import { demeterPreprodProvider, providerError } from "../dist/node.js";
 import { chronologically, historyReader, readAdaHistory } from "../dist/report-history.js";
 import { readAdaPublisherEvidence } from "../dist/usd-publisher.js";
 import { preprodAdaFeed as feed, preprodAdaFirstTransaction } from "./preprod-feed.mjs";
@@ -12,7 +13,7 @@ async function main() {
   if (values.through && (!values.history || !TX_HASH.test(values.through))) {
     throw new Error("Use --history --through <confirmed ADA/USD transaction hash>.");
   }
-  const provider = new KoiosPreprodProvider(process.env.KOIOS_API_TOKEN?.trim() || undefined);
+  const provider = demeterPreprodProvider() ?? new KoiosPreprodProvider(process.env.KOIOS_API_TOKEN?.trim() || undefined);
   if (values.history && values.through) return readAdaHistory(provider, feed, preprodAdaFirstTransaction, values.through);
 
   const current = await findFxOracle(provider, feed);
@@ -31,5 +32,10 @@ async function main() {
   };
 }
 
-const result = await main();
-console.log(JSON.stringify(result, (_, value) => typeof value === "bigint" ? value.toString() : value, 2));
+try {
+  const result = await main();
+  console.log(JSON.stringify(result, (_, value) => typeof value === "bigint" ? value.toString() : value, 2));
+} catch (error) {
+  console.error(providerError(error));
+  process.exitCode = 1;
+}

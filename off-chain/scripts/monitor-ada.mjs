@@ -181,7 +181,7 @@ async function monitoringProvider(name) {
 async function main() {
   const { values } = parseArgs({ options: {
     once: { type: "boolean" }, summary: { type: "boolean" }, state: { type: "string" },
-    provider: { type: "string", default: "koios" }, "interval-seconds": { type: "string", default: "15" },
+    provider: { type: "string" }, "interval-seconds": { type: "string", default: "15" },
   } });
   if (values.summary) {
     if (!values.state) throw new Error("--summary requires --state.");
@@ -194,7 +194,7 @@ async function main() {
   if (!Number.isInteger(interval) || interval < 5_000 || interval > 600_000) {
     throw new Error("Poll interval must be between 5 and 600 seconds.");
   }
-  const name = values.provider;
+  const name = values.provider ?? (process.env.DEMETER_API_KEY?.trim() ? "demeter" : "koios");
   const provider = await monitoringProvider(name);
   const rawWebhook = process.env.DWELT_MONITOR_WEBHOOK_URL?.trim();
   const webhook = rawWebhook ? URL.parse(rawWebhook) : undefined;
