@@ -82,7 +82,7 @@ async function stream(url: string, signal: AbortSignal, publish: (price: Price) 
 export class Dwelt {
   private readonly root: string;
 
-  constructor({ network, baseUrl = "http://127.0.0.1:8790" }: Options) {
+  constructor({ network, baseUrl = "https://dwelt.trydepth.xyz" }: Options) {
     if (network !== "preprod") throw new RangeError("Only Cardano Preprod is supported");
     const url = new URL(baseUrl);
     if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {

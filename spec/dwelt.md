@@ -180,7 +180,7 @@ The [chart](../off-chain/src/native-chart.ts) keeps up to 1,440 verified observa
 
 ## Developer API
 
-The [TypeScript SDK](../off-chain/src/sdk/index.ts) uses a read-only HTTP service. Applications can use a shared host or run the same service with their own Preprod provider. Both read the same [public deployments](../deployments). Contracts verify the referenced on-chain state independently of the HTTP server.
+The [TypeScript SDK](../off-chain/src/sdk/index.ts) uses the [hosted Preprod API](https://dwelt.trydepth.xyz/v1/feeds) by default. Applications can run the same service with their own Preprod provider. Both read the same [public deployments](../deployments). Contracts verify the referenced on-chain state independently of the HTTP server.
 
 ### Start a server
 
@@ -192,7 +192,7 @@ For Docker, run the following from the repository root after `just build`. This 
 docker compose --env-file off-chain/.env.local -f off-chain/compose.yaml up --build -d --no-deps api
 ```
 
-For a shared host, put the service behind HTTPS, disable proxy buffering for streams, and set the proxy read timeout above 30 seconds. Pass the server origin as `baseUrl` in the [quickstart](../README.md#developer-quickstart). No public hostname is bundled.
+For a shared host, put the service behind HTTPS, disable proxy buffering for streams, and set the proxy read timeout above 30 seconds. For a local server use `new Dwelt({ network: "preprod", baseUrl: "http://127.0.0.1:8790" })`.
 
 ### Endpoints
 
@@ -207,7 +207,7 @@ Substitute `tMIN-ADA` for `tUSDM-ADA` to switch pairs. The SDK accepts slash-sep
 | `/health` | HTTP 200 when both feeds are readable, 503 during startup or a read failure. Inspect each reading for freshness. |
 
 ```sh
-curl -N http://127.0.0.1:8790/v1/feeds/tUSDM-ADA/stream
+curl -N https://dwelt.trydepth.xyz/v1/feeds/tUSDM-ADA/stream
 ```
 
 **Prices.** `price` is the decimal TWAP in ADA per whole token. `twap` is the [scaled integer](#units-and-status) as a string. Both are null unless the current reading is live. Times are Unix milliseconds. `asOfMs` is the chain tip used for the average, `observedAtMs` is the last sample and `expiresAtMs` is the local cutoff. Discard cached values at expiry. Use `checkExpiry(reading)` before displaying a saved snapshot.

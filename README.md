@@ -2,7 +2,7 @@
 
 **On-chain price feeds for Cardano native assets.**
 
-Dwelt calculates a time-weighted average price (TWAP) from Minswap V2 reserves. Smart contracts can use that average to value a token in ADA or check a signed price. On Cardano Preprod, two lending markets use Dwelt to set borrowing limits for tMIN and tUSDM.
+Dwelt calculates a time-weighted average price (TWAP) from the tradable balances of ADA and a token in a [Minswap V2](https://docs.minswap.org/) pool. Smart contracts can use that average to value a token in ADA or check a signed price. On Cardano Preprod, two lending markets use Dwelt to set borrowing limits for tMIN and tUSDM.
 
 [Developer quickstart](#developer-quickstart) · [Protocol specification](spec/dwelt.md) · [Preprod contracts](#preprod-contracts) · [Run locally](#run-locally) · [Testing](#testing)
 
@@ -16,7 +16,7 @@ Dwelt calculates a time-weighted average price (TWAP) from Minswap V2 reserves. 
 
 Subscribe to **tMIN/ADA** or **tUSDM/ADA** on Preprod. Both feeds are shared. Reading them requires no wallet, keeper or new deployment.
 
-Follow [local setup](#run-locally) through `just build`, then run `just -f off-chain/Justfile api` in the Dwelt checkout. In your app, install the built SDK with `npm install /path/to/dwelt/off-chain/dist/chigozzdev-dwelt-sdk-0.1.0.tgz`.
+Try the [hosted feed registry](https://dwelt.trydepth.xyz/v1/feeds) or [read tUSDM/ADA](https://dwelt.trydepth.xyz/v1/feeds/tUSDM-ADA). To build the SDK from this checkout, run `just -f off-chain/Justfile sdk` with Node.js 22.12+ and npm. In your app, install it with `npm install /path/to/dwelt/off-chain/dist/chigozzdev-dwelt-sdk-0.1.0.tgz`.
 
 ```ts
 import { Dwelt } from "@chigozzdev/dwelt-sdk";
@@ -30,7 +30,7 @@ const unsubscribe = dwelt.subscribe("tUSDM/ADA", reading => {
 
 The subscription sends the current reading first. Call `unsubscribe()` when the view closes. For a single read, use `await dwelt.getPrice("tUSDM/ADA")`. For the latest 100 confirmed points, use `await dwelt.getHistory("tUSDM/ADA")`.
 
-The SDK defaults to `http://127.0.0.1:8790`. Set `baseUrl` for a hosted server. Smart contracts can [verify the feed directly in Aiken](spec/dwelt.md#contract-integration). See the [HTTP and streaming reference](spec/dwelt.md#developer-api) for hosting, expiry and recovery.
+The SDK defaults to `https://dwelt.trydepth.xyz`. Set `baseUrl` to use [your own server](spec/dwelt.md#start-a-server). Smart contracts can [verify the feed directly in Aiken](spec/dwelt.md#contract-integration). See the [HTTP and streaming reference](spec/dwelt.md#developer-api) for expiry and recovery.
 
 ## Preprod contracts
 
@@ -114,6 +114,7 @@ just frontend
 - Open **[Feeds](http://127.0.0.1:5173/feeds)** to compare pool samples, confirmed prices and TWAP history. The [12 mainnet pools](off-chain/src/feed-catalog.ts) are read-only.
 - Switch pools in **[Lending markets](http://127.0.0.1:5173/demo#markets)** to inspect liquidity, open loans and health factors.
 - **[Preview a loan](http://127.0.0.1:5173/demo?pair=tusdm-ada#preview)** without a wallet. Change the collateral amount to see the borrowing limit and proceeds. To borrow, connect a Preprod wallet with test ADA and the selected collateral.
+- Under **[Borrow](http://127.0.0.1:5173/demo#borrow) → Your loans → Manage loan**, repay part or all of the debt or adjust collateral. **Liquidations** lists loans at or above 75% loan-to-value when the feed is fresh.
 
 ### Read a feed from the terminal
 
