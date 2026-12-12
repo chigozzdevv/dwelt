@@ -27,6 +27,10 @@ Four further safeguards refine the original build plan. Each observation starts 
 
 Settings govern observations and can pause their publication. Consumer read limits remain pinned by each integration. An unchanged pool can be observed again. Observation freshness measures when the pool was sampled, and does not establish when its market price last changed.
 
+A keeper may attach the native validator directly or publish it once in a separate payment-key output and reference it in subsequent observations. Both paths spend the same feed NFT, reference the authenticated pool and Settings, and produce the same next datum. The script output carries no feed NFT. The native feed output itself must remain free of reference scripts.
+
+`feed-reference` requires the registered feed and a dedicated keeper wallet. The CLI stages the signed publication before submission, checks the keeper address and script identity, and binds its receipt to the full feed unit. A pending publication blocks new observations from this wallet and vice versa. Registration, observation and Settings transactions exclude reference scripts from automatic input selection. A missing or mismatched configured script stops the keeper from signing that update. Other wallets can still submit observations with the validator attached directly.
+
 The native feed and signed publisher validators retain their existing interfaces. Lending has its own one-shot pool identity and deployment manifest. Build `blueprint/plutus.json` with `just build-on-chain`. Consumers use that blueprint and the standard `.env` connection keys.
 
 ## Lending consumer

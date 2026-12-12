@@ -1,34 +1,45 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { BuiltTx } from "@meshsdk/core";
-import { expect, it, vi } from "vitest";
+import { type BuiltTx, TxBuilder } from "@meshsdk/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { recordAdaDelivery } from "./ada-delivery.js";
 import { checkNativeDelivery, runNativeCommand } from "./native-cli.js";
-import type { DweltEnv } from "./node.js";
+import { type DweltEnv, resolveNetwork } from "./node.js";
 import { initialFeed, type PoolFeedState } from "./oracle.js";
 import { ADA, PRICE_SCALE } from "./pool.js";
 
 const adapters = vi.hoisted(() => ({
   findCurrent: vi.fn(),
+  buildReference: vi.fn(),
+  referenceWitness: vi.fn(),
+  waitForTx: vi.fn(),
+  observe: vi.fn(),
   restore: vi.fn(),
   clear: vi.fn(),
 }));
 
 vi.mock("./oracle.js", async (original) => ({
   ...await original<typeof import("./oracle.js")>(),
+  buildFeedReference: adapters.buildReference,
   DweltOracle: class {
     readonly policyId = "aa".repeat(28);
     readonly address = "feed-address";
     findCurrent = adapters.findCurrent;
     current = adapters.findCurrent;
+    referenceWitness = adapters.referenceWitness;
+    observe = adapters.observe;
   },
 }));
 
 vi.mock("./node.js", async (original) => ({
   ...await original<typeof import("./node.js")>(),
-  createWalletFromEnv: vi.fn(async () => ({ provider: { get: async () => ({ slot: 4_000, time: 4 }) } })),
+  createWalletFromEnv: vi.fn(async () => ({
+    provider: { get: async () => ({ slot: 4_000, time: 4 }) },
+    wallet: { getChangeAddress: async () => "keeper-address" },
+  })),
+  waitForTx: adapters.waitForTx,
   resolveNetwork: vi.fn(async () => "devnet"),
 }));
 
@@ -51,6 +62,119 @@ function state(txHash: string, from: number): PoolFeedState {
 }
 
 const reference = { txHash: consumedHash, outputIndex: 0, observedAtMs: "2000" };
+
+describe("feed-reference", () => {
+  const env = { network: "preprod", provider: { kind: "koios" } } as DweltEnv;
+  const script = { txHash: deliveryHash, outputIndex: 1 };
+  const receipt = { unit: "aa".repeat(28) + "01", ...script };
+  const transaction = { signedTx: "signed-reference" };
+  const referenceOutput = { outputIndex: 1, address: "keeper-address",
+    script: { type: "plutus", version: "V3", hash: "aa".repeat(28) } };
+  let directory: string, file: string, stage: string, published: string;
+  const publish = () => runNativeCommand("feed-reference", [file], env);
+
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), "dwelt-reference-"));
+    file = join(directory, "feed.json");
+    stage = `${file}.reference-pending.json`;
+    published = `${file}.reference.json`;
+    writeFileSync(file, JSON.stringify({ feedVersion: "native", network: "preprod", feedName: "01" }));
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.mocked(resolveNetwork).mockResolvedValue("preprod");
+    adapters.findCurrent.mockResolvedValue(state(consumedHash, 2_000));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.resetAllMocks();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  it("resumes the exact signed transaction and reuses the verified output on subsequent runs", async () => {
+    const built = { ...transaction, txHash: deliveryHash, outputs: [referenceOutput],
+      sign: vi.fn(), submit: vi.fn(), toJSON: () => transaction };
+    adapters.buildReference.mockResolvedValue({ built, reference: script });
+    const restore = vi.spyOn(TxBuilder.prototype, "restore").mockResolvedValue(built as unknown as BuiltTx);
+    adapters.waitForTx.mockRejectedValueOnce(new Error("confirmation timed out"));
+    await expect(publish()).rejects.toThrow(/timed out/);
+    expect(JSON.parse(readFileSync(stage, "utf8"))).toEqual({ ...receipt, transaction });
+    expect(existsSync(published)).toBe(false);
+    expect(adapters.referenceWitness).not.toHaveBeenCalled();
+    await publish();
+    expect(restore).toHaveBeenCalledExactlyOnceWith(transaction);
+    expect(adapters.waitForTx).toHaveBeenLastCalledWith(expect.anything(), deliveryHash, "keeper-address");
+    expect(adapters.referenceWitness).toHaveBeenCalledExactlyOnceWith(script);
+    expect(JSON.parse(readFileSync(published, "utf8"))).toEqual(receipt);
+    expect(existsSync(stage)).toBe(false);
+    await publish();
+    expect(adapters.referenceWitness).toHaveBeenCalledTimes(2);
+    expect(adapters.buildReference).toHaveBeenCalledTimes(1);
+    expect(built.sign).toHaveBeenCalledExactlyOnceWith({ partial: false });
+    expect(built.submit).toHaveBeenCalledTimes(2);
+  });
+
+  it("passes the pinned script to observations and never replaces a reference that fails verification", async () => {
+    writeFileSync(published, JSON.stringify(receipt));
+    adapters.referenceWitness.mockRejectedValueOnce(new Error("validator mismatch"));
+    await expect(publish()).rejects.toThrow(/validator mismatch/);
+    expect(adapters.buildReference).not.toHaveBeenCalled();
+    adapters.observe.mockRejectedValueOnce(new Error("validator mismatch"));
+    await expect(runNativeCommand("feed-observe", [file], env)).rejects.toThrow(/validator mismatch/);
+    expect(adapters.observe).toHaveBeenCalledExactlyOnceWith(undefined, state(consumedHash, 2_000), script);
+    expect(JSON.parse(readFileSync(published, "utf8"))).toEqual(receipt);
+  });
+
+  it.each([{ unit: "other" }, { txHash: "invalid" }, { outputIndex: -1 }, { outputIndex: 0.5 }])(
+    "refuses a malformed or unrelated receipt %j without falling back to an attached script", async (invalid) => {
+      writeFileSync(published, JSON.stringify({ ...receipt, ...invalid }));
+      await expect(publish()).rejects.toThrow(/does not identify/);
+      await expect(runNativeCommand("feed-observe", [file], env)).rejects.toThrow(/does not identify/);
+      expect(adapters.observe).not.toHaveBeenCalled();
+      expect(adapters.buildReference).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([{ txHash: alternateHash, signedTx: transaction.signedTx }, { txHash: deliveryHash, signedTx: undefined }])(
+    "keeps an unverifiable staged transaction for inspection without submitting it", async (invalid) => {
+      const saved = JSON.stringify({ ...receipt, transaction });
+      writeFileSync(stage, saved);
+      const submit = vi.fn();
+      vi.spyOn(TxBuilder.prototype, "restore").mockResolvedValue({ ...invalid, submit } as unknown as BuiltTx);
+      await expect(publish()).rejects.toThrow(/staged reference transaction is invalid/);
+      expect(submit).not.toHaveBeenCalled();
+      expect(adapters.buildReference).not.toHaveBeenCalled();
+      expect(readFileSync(stage, "utf8")).toBe(saved);
+      expect(existsSync(published)).toBe(false);
+    },
+  );
+
+  it.each([{ outputIndex: 0 }, { address: "other" }, { script: { ...referenceOutput.script, hash: alternateHash } }])(
+    "rejects a restored script with an unrelated output %j before submission", async (invalid) => {
+      writeFileSync(stage, JSON.stringify({ ...receipt, transaction }));
+      const submit = vi.fn();
+      vi.spyOn(TxBuilder.prototype, "restore").mockResolvedValue({
+        ...transaction, txHash: deliveryHash, outputs: [{ ...referenceOutput, ...invalid }], submit,
+      } as unknown as BuiltTx);
+      await expect(publish()).rejects.toThrow(/staged output/);
+      expect(submit).not.toHaveBeenCalled();
+    },
+  );
+
+  it("waits for a staged reference before signing another observation", async () => {
+    writeFileSync(stage, JSON.stringify({ ...receipt, transaction }));
+    await expect(runNativeCommand("feed-observe", [file], env)).rejects.toThrow(/Resume feed-reference/);
+    expect(adapters.observe).not.toHaveBeenCalled();
+  });
+
+  it("leaves an in-flight observation alone before building or signing a reference", async () => {
+    const pending = `${file}.pending.json`;
+    writeFileSync(pending, "signed observation");
+    await expect(publish()).rejects.toThrow(/pending feed transaction/);
+    expect(adapters.buildReference).not.toHaveBeenCalled();
+    expect(readFileSync(pending, "utf8")).toBe("signed observation");
+    expect(existsSync(stage)).toBe(false);
+  });
+});
 
 it("keeps retrying the same signed native observation when an indexer returns an older output", async () => {
   const findCurrent = vi.fn()

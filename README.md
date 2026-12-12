@@ -58,6 +58,8 @@ node /path/to/dwelt/off-chain/dist/cli.js feed-keeper native-feed.json
 
 Registration initializes Settings when the source has none. Publication uses the pool reference and Settings reference, and the validator computes the next state. A keeper pays transaction fees but has no authorized price-signing role. Each feed's pending signed transaction and manifest must be kept on persistent storage for restart recovery.
 
+To reduce observation fees, stop the keeper between confirmed updates and run `node /path/to/dwelt/off-chain/dist/cli.js feed-reference native-feed.json` with its wallet. This publishes the validator in a separate wallet output and leaves test ADA there while it is used. Restart the keeper with the same directory. Keep `native-feed.json.reference.json` beside the manifest. If interrupted, rerun the command with its `.reference-pending.json` file intact to resume the same transaction. Repeating the command after success verifies the existing script. Protect that output from other wallet software. The public feed manifest and lending configuration stay unchanged.
+
 The default native Settings use a two-minute minimum sampling gap, a two-minute maximum validity width, a 50-basis-point movement limit per minute after warm-up, 50,000 ADA minimum quote depth, five-minute checkpoints, 36 retained checkpoints and five warm-up confirmations. The Preprod reader requests a 30-minute window, which starts after warm-up. Actual usable history takes time to accumulate from registration. An observation records the currently authenticated pool, which can retain unchanged reserves during an idle period.
 
 ```bash

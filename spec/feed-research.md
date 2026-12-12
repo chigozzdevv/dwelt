@@ -80,6 +80,19 @@ The read-only mainnet catalogue submits no transactions. Hosting and data provid
 
 Recurring fees equal seconds in the period divided by mean interval, multiplied by mean fee and pair count. The initial amounts come from [Settings creation](https://preprod.cardanoscan.io/transaction/726ceea16e51e6bd4d872a8d164eb5ba42d27bc45ac89d07d90b40ed6281454e) and [registration](https://preprod.cardanoscan.io/transaction/0eb58bc3fd8e1f816f07ef8e41404953458a230268abed16cd498451aea215dc). Each pair holds 15 ADA in its feed output and a standalone Settings output holds 3 ADA. Treat these balances as committed capital. The estimate excludes hosting, provider charges, failed attempts and wallet operating reserves. Actual [Cardano transaction fees](https://developers.cardano.org/docs/learn/core-concepts/fees/) vary with transaction size and execution. Measure batched updates and reference scripts on Preprod before budgeting for a paid launch.
 
+### Reference script measurements
+
+On 12 December 2026 both Preprod keepers switched to a reusable validator output. Each row compares consecutive confirmed transactions for the same feed. The pool, Settings, warm-up and sampling rules stayed the same.
+
+| Pair | Attached script | Referenced script | Fee decrease | One-time publication fee | Held in script output |
+|---|---:|---:|---:|---:|---:|
+| tMIN/ADA, full history | [0.501505](https://preprod.cardanoscan.io/transaction/9aa10893b629bfe697584d09d54b1ee704df6544c4af3dc99f42a7c8da83a673) | [0.367846](https://preprod.cardanoscan.io/transaction/04a9019adaf6d494c4a8050e464131f7783cc7fe24bb28bef6d576dc7a52876a) | 26.7% | [0.378109](https://preprod.cardanoscan.io/transaction/13740a0ed995f1f231c3088d9be8a78f98c57aa34cc7bb1f6f703adf36d13133) | 21.537070 |
+| tUSDM/ADA, warm-up | [0.450929](https://preprod.cardanoscan.io/transaction/cce24b137d27fb5d5e9d917393b298a27e10506871163ff8c241d3b1ad677222) | [0.317061](https://preprod.cardanoscan.io/transaction/fca5fc20832d4b44193b39d7ee5061a6160f3fbfbca67d5dbbb04be22d81a94c) | 29.7% | [0.378373](https://preprod.cardanoscan.io/transaction/1fd477f55ea61df295899e1831ed28d12e66e023b5a30d1bd252a080ca8a6978) | 21.562930 |
+
+Amounts are test ADA. Transaction size fell from 6,296 to 1,565 bytes for tMIN and from 5,513 to 776 bytes for tUSDM. The script output stays with the keeper while the reference is in use. The one-time publication fee would be covered after three updates at either observed saving.
+
+As a sensitivity check, a constant 0.367846 fee at the earlier 260.23-second cadence gives about 3,664 ADA per pair per 30 days. This extrapolates a single full-history update. Measure a longer run, confirmation gaps and batched transactions before deciding on any mainnet budget. A slower keeper interval would also need to fit the consumer's six-minute age limit.
+
 ## Before an application relies on a pair
 
 Verify the exact token policy, name, decimals, pool and feed identity. Measure depth through time, independent price divergence, reserve changes and confirmed observation ages over a longer period. [A fresh observation can repeat unchanged reserves](README.md#native-oracle-implementation). Set separate limits for observation age and market inactivity, then test how the consumer behaves through gaps and recovery. Size any exposure against executable liquidity and manipulation cost. [Liqwid's proposed risk framework](https://gov.liqwid.finance/t/liqwid-risk-framework-for-cardano-native-tokens/1386) discusses liquidation liquidity. Dwelt's 50,000 ADA default is only an initial screen.

@@ -279,7 +279,7 @@ async function main() {
     await runLendingCommand(lending, args, environment(lending !== "lending-status"));
     return;
   }
-  if (["feed-register", "feed-read", "feed-status", "feed-observe", "feed-keeper", "feed-swap",
+  if (["feed-register", "feed-read", "feed-status", "feed-reference", "feed-observe", "feed-keeper", "feed-swap",
     "feed-pause", "feed-unpause", "feed-apply-settings"].includes(command)) {
     await runNativeCommand(command, args, environment(command !== "feed-read" && command !== "feed-status"));
     return;
@@ -324,7 +324,7 @@ async function main() {
       : "No blueprint bundled. Run `just build-on-chain` first.");
     return;
   }
-  throw new Error("Use lending-{init,status,supply,withdraw,borrow,repay,top-up,withdraw-collateral,liquidate,keeper} | feed-{register,read,status,observe,keeper,swap,pause,unpause,apply-settings} | {ada,usd,btc,eth,usdcx,night}-{quote,init,publish,keeper,status} | inspect-preprod.");
+  throw new Error("Use lending-{init,status,supply,withdraw,borrow,repay,top-up,withdraw-collateral,liquidate,keeper} | feed-{register,read,status,reference,observe,keeper,swap,pause,unpause,apply-settings} | {ada,usd,btc,eth,usdcx,night}-{quote,init,publish,keeper,status} | inspect-preprod.");
 }
 
 main().catch((error: unknown) => {

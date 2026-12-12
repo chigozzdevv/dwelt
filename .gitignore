@@ -28,6 +28,8 @@ node_modules/
 /off-chain/*-feed.json.pending.json
 /off-chain/*-feed.json.pending.json.*.tmp
 /off-chain/*-feed.json.settings-pending.json
+/off-chain/*.json.reference.json
+/off-chain/*.json.reference-pending.json
 
 # IDE
 .idea/

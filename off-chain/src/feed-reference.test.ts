@@ -1,0 +1,71 @@
+import {
+  type BuiltTx, DEFAULT_PROTOCOL_PARAMETERS, DEFAULT_V1_COST_MODEL_LIST, DEFAULT_V2_COST_MODEL_LIST,
+  DEFAULT_V3_COST_MODEL_LIST, networkConfig, outputOf, pubKeyAddress, serializeAddressObj, slotToBeginUnixTime,
+  toMeshUtxo, TxBuilder, type UTxO,
+} from "@meshsdk/core";
+import { expect, it } from "vitest";
+import { hasBundledBlueprint } from "./blueprint.js";
+import type { ChainAccess } from "./ledger.js";
+import { buildFeedReference, DweltOracle, fixtureMarketConfig, registerNativeFeed } from "./oracle.js";
+import { bootstrapFixture } from "./pool.js";
+import { FIXTURE_PARAMS, launchSettings } from "./settings.js";
+
+it.runIf(hasBundledBlueprint())("evaluates the same native observation at lower cost using the keeper's exact script", async () => {
+  const keeper = serializeAddressObj(pubKeyAddress("11".repeat(28)), 0);
+  let slot = 99_000_000;
+  let ledger: UTxO[] = [5_000_000n, 5_000_000_000n].map((lovelace, outputIndex) =>
+    toMeshUtxo({ txHash: "22".repeat(32), outputIndex, address: keeper, value: { lovelace } }));
+  const apply = (built: BuiltTx) => {
+    ledger = ledger.filter(({ input }) => !built.inputs.some(({ txHash, outputIndex }) =>
+      txHash === input.txHash && outputIndex === input.outputIndex)).concat(built.outputs.map(toMeshUtxo));
+    slot += 30;
+  };
+  const fetchAddressUTxOs = async (address: string) => ledger.filter(({ output }) => output.address === address);
+  const input = {
+    network: "preprod" as const,
+    wallet: { getChangeAddress: async () => keeper, getUtxos: () => fetchAddressUTxOs(keeper) },
+    provider: {
+      fetchAddressUTxOs,
+      get: async () => ({ slot, time: slotToBeginUnixTime(slot, networkConfig("preprod").slotConfig) / 1_000 }),
+      fetchProtocolParameters: async () => DEFAULT_PROTOCOL_PARAMETERS,
+      fetchCostModels: async () => [DEFAULT_V1_COST_MODEL_LIST, DEFAULT_V2_COST_MODEL_LIST, DEFAULT_V3_COST_MODEL_LIST],
+    } as unknown as ChainAccess,
+  };
+  const settings = await launchSettings({ ...input, params: FIXTURE_PARAMS });
+  apply(settings.built);
+  const pool = await bootstrapFixture(input, 1_000_000_000n, 1_000_000_000n);
+  apply(pool.built);
+  const { built, deployment } = await registerNativeFeed(input, {
+    ...fixtureMarketConfig(), settings: settings.deployment, source: pool.source, poolAddress: pool.poolAddress,
+    baseSymbol: "tDWLT", baseDecimals: 6,
+  });
+  apply(built);
+  const oracle = new DweltOracle({ ...input, deployment });
+  const publication = await buildFeedReference(input, deployment);
+  const { reference } = publication;
+  expect(outputOf(publication.built, "reference")).toMatchObject({
+    ...reference, address: keeper, script: { type: "plutus", version: "V3", hash: oracle.policyId },
+  });
+  const restored = await new TxBuilder(input).restore(JSON.parse(JSON.stringify(publication.built.toJSON())));
+  expect(restored.outputs.find(output => output.outputIndex === reference.outputIndex)).toMatchObject({
+    ...reference, address: keeper, script: { type: "plutus", version: "V3", hash: oracle.policyId },
+  });
+  await expect(oracle.observe(undefined, undefined, reference)).rejects.toThrow(/missing from the keeper/);
+  apply(publication.built);
+  const otherWallet = { ...input.wallet, getChangeAddress: async () => serializeAddressObj(pubKeyAddress("33".repeat(28)), 0) };
+  const foreign = new DweltOracle({ ...input, deployment, wallet: otherWallet });
+  await expect(foreign.observe(undefined, undefined, reference)).rejects.toThrow(/missing from the keeper/);
+  const attached = await oracle.observe();
+  const reused = await oracle.observe(undefined, undefined, reference);
+  expect(attached.inputs).not.toContainEqual(expect.objectContaining(reference));
+  expect(reused.referenceInputs).toContainEqual(expect.objectContaining(reference));
+  expect(reused.inputs).not.toContainEqual(expect.objectContaining(reference));
+  expect(outputOf(reused, "feed").datum).toEqual(outputOf(attached, "feed").datum);
+  expect(reused.tx.length).toBeLessThan(attached.tx.length);
+  expect(reused.fee).toBeLessThan(attached.fee);
+  const other = { ...deployment, settings: { ...deployment.settings, applyDelay: 1234 } };
+  const wrong = await buildFeedReference(input, other);
+  expect(wrong.built.inputs).not.toContainEqual(expect.objectContaining(reference));
+  apply(wrong.built);
+  await expect(oracle.observe(undefined, undefined, wrong.reference)).rejects.toThrow(/does not match/);
+}, 30_000);

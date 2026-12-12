@@ -10,6 +10,7 @@ import {
   toMeshUtxo,
   TxBuilder,
   type TxWallet,
+  type Utxo,
   type UTxO,
 } from "@meshsdk/core";
 import {
@@ -158,12 +159,14 @@ export async function readSettings(provider: IFetcher, ref: SettingsRef) {
   return { utxo, ...decodeSettings(utxo.output.plutusData!) };
 }
 
+const canSelect = (utxo: Utxo) => !utxo.script;
+
 export async function launchSettings(
   input: MarketInput & { wallet: TxWallet; params: DweltParams; applyDelay?: number },
 ): Promise<{ built: BuiltTx; deployment: SettingsDeployment }> {
   const builder = new TxBuilder({ provider: input.provider, network: input.network });
   const { utxos, changeAddress } = await builder.readPayer(input.wallet);
-  const seed = utxos[0];
+  const seed = utxos.find(canSelect);
   const { pubKeyHash: authKeyHash } = deserializeAddress(changeAddress);
   const applyDelay = input.applyDelay ?? 0;
   if (!seed || !authKeyHash) throw new Error("Settings launch needs a funded key wallet.");
@@ -176,7 +179,7 @@ export async function launchSettings(
     applyAuth: { kind: "key", hash: authKeyHash },
     networkId: networkConfig(input.network).networkId,
     minUtxoLovelace: 3_000_000n,
-  }), { payer: input.wallet });
+  }), { payer: input.wallet, canSelect });
   return { built, deployment };
 }
 
@@ -201,7 +204,7 @@ export class ProtocolSettings {
     const built = await this.builder.build(proposeParts({
       ...timing, script: settingsScript(deployment), settingsUtxo: utxo, datum,
       newValue: protocolSettingsData(params), proposeAuth: { kind: "key", hash: deployment.authKeyHash },
-    }), { payer: wallet });
+    }), { payer: wallet, canSelect });
     return { built, applyAfter: proposalTiming(timing).nextApply };
   }
 
@@ -211,6 +214,6 @@ export class ProtocolSettings {
     return this.builder.build(applyParts({
       script: settingsScript(deployment), settingsUtxo: utxo, datum,
       validFrom: await chainTime(provider), applyAuth: { kind: "key", hash: deployment.authKeyHash },
-    }), { payer: wallet });
+    }), { payer: wallet, canSelect });
   }
 }

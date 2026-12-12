@@ -14,6 +14,8 @@ The pool oracle in this document defines Dwelt's core protocol. Pool reserves ar
 
 The application at `/demo` uses the native oracle in a pooled lending market on Cardano Preprod. Lenders supply a shared ADA pool, borrowers post tMIN as collateral, and liquidators use the confirmed TWAP. The [lending specification](spec/lending.md) defines the market and its accounting.
 
+`/feeds` also exposes the independent [tUSDM/ADA Preprod oracle](deployments/preprod-tusdm.json). Each feed reads its own authenticated pool on the same ledger. The 12 mainnet pool views are read-only and have no native Dwelt deployment.
+
 The signed exchange and cross-network feeds described in [the implementation specifications](spec/README.md) have a separate publisher trust model. Their publication counts and archives do not count as permissionless pool-oracle deployments or history.
 
 The [native implementation rules](spec/README.md#native-oracle-implementation) document datum compatibility, full-interval freshness, non-overlapping observations, bounded checkpoint overshoot and history recovery. See the [feed shortlist and pool measurements](spec/feed-research.md) for candidate pairs and the [README](README.md) for deployed identities and run commands.
@@ -634,20 +636,17 @@ A consumer reads a feed as a reference input, so a read can't be charged on-chai
 2. **Dwelt Guard (subscription).** Off-chain alerts for a protocol's risk team: an operator feed drifting from Dwelt's anchor, a feed going stale, or a pool's depth falling below the protocol's own threshold.
 3. **Ecosystem funding.** PRIME's grants and Cardano's treasury are the route to launch funding and the first integrations.
 
-### Unit economics (estimates; measure on preprod)
+### Unit economics
 
-**What one observation costs.** Using Conway fee parameters, with execution units and sizes **guessed**:
+On 12 December 2026, the first two tUSDM/ADA observations on Preprod used the same validator and sampling rules. The keeper attached the validator to the first transaction and referenced it from a separate, reusable output in the second. The [keeper rules](spec/README.md#native-oracle-implementation) preserve the feed identity and price transition.
 
-| Fee part | Assumption | ADA |
-|---|---|---|
-| Fixed fee | 155,381 lovelace | 0.155 |
-| Size | ~1.3 KB tx × 44 lovelace/byte | 0.057 |
-| Reference script | ~6 KB × 15 lovelace/byte | 0.090 |
-| Memory | ~2.5M units × 0.0577 | 0.144 |
-| CPU | ~0.8B steps × 0.0000721 | 0.058 |
-| **Total** | | **≈ 0.5** |
+| tUSDM/ADA transaction | Bytes | Fee in test ADA |
+|---|---:|---:|
+| [First observation, attached script](https://preprod.cardanoscan.io/transaction/cce24b137d27fb5d5e9d917393b298a27e10506871163ff8c241d3b1ad677222) | 5,513 | 0.450929 |
+| [Publish reusable script](https://preprod.cardanoscan.io/transaction/1fd477f55ea61df295899e1831ed28d12e66e023b5a30d1bd252a080ca8a6978) | 5,064 | 0.378373 |
+| [Second observation, referenced script](https://preprod.cardanoscan.io/transaction/fca5fc20832d4b44193b39d7ee5061a6160f3fbfbca67d5dbbb04be22d81a94c) | 776 | 0.317061 |
 
-Replace the guesses with the real figure from the first preprod observations (Saturday's plan, §11).
+The second update cost 29.7% less. Publishing the script also reserved 21.562930 test ADA in the keeper's output. At this observed difference the publication fee is recovered in three updates. These two observations were during warm-up. History size affects fees, so use [longer measurements](spec/feed-research.md#cost-of-native-publication) for budgeting.
 
 **What a feed costs per month** (30 days):
 

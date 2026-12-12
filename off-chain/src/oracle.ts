@@ -2,11 +2,13 @@ import {
   type BuiltTx,
   core,
   type Data,
+  deserializeAddress,
   type IFetcher,
   mConStr0,
   mint,
   networkConfig,
   output,
+  outputOf,
   referenceInput,
   resolveScriptHash,
   scriptAddress,
@@ -15,6 +17,7 @@ import {
   slotToBeginUnixTime,
   spend,
   TxBuilder,
+  type TxWallet,
   type UTxO,
   validity,
 } from "@meshsdk/core";
@@ -292,6 +295,33 @@ function selectedNetwork(network: MarketInput["network"]): string {
   return typeof network === "string" ? network : network.name;
 }
 
+async function referencePayer(builder: TxBuilder, wallet: TxWallet) {
+  const snapshot = await builder.readPayer(wallet);
+  if (!deserializeAddress(snapshot.changeAddress).pubKeyHash) throw new Error("The keeper needs a payment key address.");
+  return {
+    ...snapshot,
+    signTx: wallet.signTx?.bind(wallet),
+    signTxWitnesses: "signTxWitnesses" in wallet ? wallet.signTxWitnesses?.bind(wallet) : undefined,
+  };
+}
+
+export async function buildFeedReference(
+  input: MarketInput, deployment: NativeFeedDeployment,
+): Promise<{ built: BuiltTx; reference: UTxO["input"] }> {
+  if (!input.wallet) throw new Error("Connect a funded keeper wallet to publish a reference script.");
+  if (deployment.feedVersion !== "native" || deployment.network !== selectedNetwork(input.network)) {
+    throw new Error("A reference script requires a native feed on its recorded network.");
+  }
+  const builder = new TxBuilder(input);
+  const script = feedScript(deployment, networkConfig(input.network).networkId, "native");
+  const payer = await referencePayer(builder, input.wallet);
+  const built = await builder.build(output({
+    label: "reference", address: payer.changeAddress, value: {}, scriptRef: script,
+  }), { payer, canSelect: (candidate) => !candidate.script });
+  const { txHash, outputIndex } = outputOf(built, "reference");
+  return { built, reference: { txHash, outputIndex } };
+}
+
 export async function registerFeed(
   input: MarketInput, config: FeedConfig & { tracked?: boolean; feedVersion?: "native"; registrationSeed?: PoolRef },
 ): Promise<{ built: BuiltTx; feedName: string; registrationSeed: PoolRef }> {
@@ -307,8 +337,8 @@ export async function registerFeed(
     readSettings(provider, settings), readPool(provider, config.poolAddress, config.source), builder.readPayer(wallet),
   ]);
   const chosen = config.registrationSeed;
-  const seed = chosen ? payer.utxos.find(({ txHash, outputIndex }) =>
-    txHash === chosen.txHash && outputIndex === chosen.outputIndex) : payer.utxos[0];
+  const seed = payer.utxos.find(({ txHash, outputIndex, script }) =>
+    (version !== "native" || !script) && (!chosen || (txHash === chosen.txHash && outputIndex === chosen.outputIndex)));
   if (!seed) throw new Error(chosen ? "The recorded feed registration seed is spent or unavailable." :
     "The wallet has no seed UTxO for this feed.");
   const sample = poolSample(pool, config.source);
@@ -324,7 +354,7 @@ export async function registerFeed(
       redeemer: { data: (tx) => mConStr0([seedData, tx.referenceInput(pool), tx.output("feed")]) } }),
     output({ label: "feed", address: builder.scriptAddress(script), value: { lovelace: 15_000_000n, [feedPolicy + feedName]: 1n },
       datum: { type: "inline", data: config.tracked ? trackedData(initial, pool.input, 0n) : feedData(initial) } }),
-  ], { payer: wallet });
+  ], { payer: wallet, canSelect: (candidate) => version !== "native" || !candidate.script });
   return { built, feedName, registrationSeed: { txHash: seed.txHash, outputIndex: seed.outputIndex } };
 }
 
@@ -505,11 +535,28 @@ export class DweltOracle {
     };
   }
 
-  async observe(maxValidityMs?: number, state?: PoolFeedState): Promise<BuiltTx> {
+  async referenceWitness(reference: UTxO["input"]) {
+    const { wallet } = this.input;
+    if (!wallet) throw new Error("Connect the keeper wallet to verify its reference script.");
+    if (this.version !== "native") throw new Error("A keeper reference script requires a native feed.");
+    const payer = await referencePayer(this.builder, wallet);
+    const held = payer.utxos.find(({ txHash, outputIndex }) =>
+      txHash === reference.txHash && outputIndex === reference.outputIndex);
+    if (!held || held.address !== payer.changeAddress) {
+      throw new Error("The configured reference script is missing from the keeper address.");
+    }
+    if (held.script?.type !== "plutus" || held.script.version !== this.script.version || held.script.hash !== this.policyId) {
+      throw new Error("The configured reference script does not match the native feed validator.");
+    }
+    return { payer, script: { reference: held } };
+  }
+
+  async observe(maxValidityMs?: number, state?: PoolFeedState, reference?: UTxO["input"]): Promise<BuiltTx> {
     const { provider, deployment, wallet } = this.input;
     if (!wallet) throw new Error("Connect a funded wallet to publish an observation.");
-    const [{ utxo, datum, poolRef, changedAfter }, settings, pool] = await Promise.all([
+    const [{ utxo, datum, poolRef, changedAfter }, settings, pool, witness] = await Promise.all([
       state ?? this.current(), readSettings(provider, this.settings), readPool(provider, deployment.poolAddress, deployment.source),
+      reference === undefined ? { payer: wallet, script: this.script } : this.referenceWitness(reference),
     ]);
     const sample = poolSample(pool, deployment.source);
     assertObservationAllowed(settings.params, sample);
@@ -524,11 +571,11 @@ export class DweltOracle {
     ) : feedData(next);
     return this.builder.build([
       referenceInput({ utxo: settings.utxo }), referenceInput({ utxo: pool }), validity(range),
-      spend.plutus({ utxo, script: this.script,
+      spend.plutus({ utxo, script: witness.script,
         redeemer: { data: (tx) => mConStr0([tx.referenceInput(pool), tx.output("feed")]) } }),
       output({ label: "feed", address: this.address, value: { lovelace: lovelace(utxo), [this.unit]: 1n },
         datum: { type: "inline", data: nextDatum } }),
-    ], { payer: wallet });
+    ], { payer: witness.payer, canSelect: (candidate) => this.version !== "native" || !candidate.script });
   }
 }
 

@@ -8,7 +8,7 @@ import {
   createProvider, createWalletFromEnv, type DweltEnv, loadDeployment, providerError, resolveNetwork,
   submitConfirmed, topupOnDevnet, waitForTx,
 } from "./node.js";
-import { DweltOracle, fixtureMarketConfig, isDirectMarket, type NativeFeedConfig, type NativeFeedDeployment,
+import { buildFeedReference, DweltOracle, fixtureMarketConfig, isDirectMarket, type NativeFeedConfig, type NativeFeedDeployment,
   type PoolFeedState, registerNativeFeed } from "./oracle.js";
 import { ADA, poolSample, PRICE_SCALE, readPool, sameAsset } from "./pool.js";
 import { DEFAULT_PARAMS, type DweltParams, FIXTURE_PARAMS, launchSettings, ProtocolSettings, readSettings,
@@ -189,6 +189,64 @@ async function register(env: DweltEnv, sourcePath: string | undefined, path: str
   show({ ...identity, manifest: path, txHash: delivery.txHash, feedOutRef: outRef((await oracle.current()).utxo) });
 }
 
+type ScriptRef = Awaited<ReturnType<typeof buildFeedReference>>["reference"];
+
+function readReference(path: string, unit: string): ScriptRef | undefined {
+  if (!existsSync(path)) return;
+  const saved = JSON.parse(readFileSync(path, "utf8"));
+  if (saved?.unit !== unit || typeof saved.txHash !== "string" || !/^[a-f0-9]{64}$/.test(saved.txHash) ||
+      !Number.isSafeInteger(saved.outputIndex) || saved.outputIndex < 0) {
+    throw new Error("The keeper reference does not identify an output for this feed.");
+  }
+  return { txHash: saved.txHash, outputIndex: saved.outputIndex };
+}
+
+async function publishReference(
+  context: NativeWallet, deployment: NativeFeedDeployment, oracle: DweltOracle, unit: string, path: string,
+) {
+  const file = `${path}.reference.json`;
+  const stage = `${path}.reference-pending.json`;
+  const existing = readReference(file, unit);
+  if (existing) {
+    await oracle.referenceWitness(existing);
+    const pending = readReference(stage, unit);
+    if (pending?.txHash === existing.txHash && pending.outputIndex === existing.outputIndex) rmSync(stage);
+    return existing;
+  }
+  if (existsSync(`${path}.pending.json`)) throw new Error("Wait for the pending feed transaction before publishing a script.");
+  await oracle.current();
+  let built: BuiltTx;
+  let reference: ScriptRef;
+  const address = await context.wallet.getChangeAddress();
+  const pending = readReference(stage, unit);
+  if (pending) {
+    reference = pending;
+    const saved = JSON.parse(readFileSync(stage, "utf8"));
+    built = await new TxBuilder(context).restore(saved.transaction);
+    if (!built.signedTx || built.txHash !== reference.txHash) throw new Error("The staged reference transaction is invalid.");
+    const output = built.outputs.find(item => item.outputIndex === reference.outputIndex);
+    if (!output || output.address !== address || output.script?.type !== "plutus" ||
+        output.script.version !== "V3" || output.script.hash !== oracle.policyId) {
+      throw new Error("The staged output does not match the keeper and feed validator.");
+    }
+  } else {
+    ({ built, reference } = await buildFeedReference(context, deployment));
+    await built.sign({ partial: false });
+    writeFileSync(stage, JSON.stringify({ unit, ...reference, transaction: built.toJSON() }),
+      { flag: "wx", mode: 0o600, flush: true });
+  }
+  try {
+    await built.submit({ signal: AbortSignal.timeout(8_000) });
+  } catch (error) {
+    console.error(`Checking reference transaction ${built.txHash}: ${providerError(error)}`);
+  }
+  await waitForTx(context.provider, built.txHash, address);
+  await oracle.referenceWitness(reference);
+  writeFileSync(file, JSON.stringify({ unit, ...reference }) + "\n", { flag: "wx", mode: 0o600, flush: true });
+  rmSync(stage, { force: true });
+  return reference;
+}
+
 export async function runNativeCommand(command: string, args: string[], env: DweltEnv) {
   if (command === "feed-register") {
     await register(env, args[0], args[1] ?? NATIVE_FEED_FILE);
@@ -210,6 +268,12 @@ export async function runNativeCommand(command: string, args: string[], env: Dwe
       quoteSymbol: deployment.quoteSymbol, quoteDecimals: deployment.quoteDecimals, ...await oracle.read({ windowMs }) });
     return;
   }
+  if (command === "feed-reference") {
+    if (!context.wallet) throw new Error("Connect the keeper wallet.");
+    const reference = await publishReference({ ...context, wallet: context.wallet }, deployment, oracle, identity.unit, path);
+    show({ ...identity, reference });
+    return;
+  }
   if (command === "feed-pause" || command === "feed-unpause" || command === "feed-apply-settings") {
     if (!context.wallet) throw new Error("Connect the Settings owner wallet.");
     await changePoolSettings({ ...context, wallet: context.wallet }, deployment.settings,
@@ -229,9 +293,14 @@ export async function runNativeCommand(command: string, args: string[], env: Dwe
     return;
   }
   const file = `${path}.pending.json`;
-  const record = async (current: PoolFeedState) => recordAdaDelivery(await oracle.observe(undefined, current), identity.unit, file, {
-    ...current.utxo.input, observedAtMs: current.datum.lastObservationMs.toString(),
-  });
+  const record = async (current: PoolFeedState) => {
+    if (existsSync(`${path}.reference-pending.json`)) throw new Error("Resume feed-reference before signing an observation.");
+    const reference = readReference(`${path}.reference.json`, identity.unit);
+    const built = await oracle.observe(undefined, current, reference);
+    return recordAdaDelivery(built, identity.unit, file, {
+      ...current.utxo.input, observedAtMs: current.datum.lastObservationMs.toString(),
+    });
+  };
   let delivery = await restoreAdaDelivery(context, identity.unit, file);
   if (command === "feed-observe") {
     delivery ??= await record(await oracle.current());
