@@ -16,7 +16,7 @@ const ranges = [{ label: "1h", ms: 3_600_000 }, { label: "3h", ms: 10_800_000 },
 type Channel = keyof typeof colors;
 type Track = { kind: Channel; points: readonly LineData<UTCTimestamp>[] };
 type ChartSeries = ISeriesApi<"Area"> | ISeriesApi<"Line">;
-type Plot = { series: ChartSeries; style: string; precision: number; data: readonly ChartPoint[] };
+type Plot = { series: ChartSeries; style: string; precision: number; shift: number; data: readonly ChartPoint[] };
 type Inspection = { time: UTCTimestamp; left: boolean; above: boolean };
 const clock = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
 const exactTime = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric",
@@ -24,18 +24,18 @@ const exactTime = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "sho
 const basis = new Intl.NumberFormat("en-US", { maximumFractionDigits: 5, signDisplay: "exceptZero" });
 const stamp = (point: NativeObservation) => Math.floor(point.confirmedAtMs / 1_000) as UTCTimestamp;
 
-function axisFor(tracks: readonly Track[], relative: boolean) {
+function axisFor(tracks: readonly Track[], relative: boolean, shift: number) {
   const prices = tracks.flatMap(track => track.points.map(point => point.value));
   const span = Math.max(...prices) - Math.min(...prices);
   const precision = span > 0 ? Math.max(0, Math.min(9, 2 - Math.floor(Math.log10(span)))) : relative ? 3 : 6;
   const minMove = 10 ** -precision;
-  const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: precision });
-  return { precision, minMove, format: format.format };
+  const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: Math.min(20, Math.max(0, precision - shift)) });
+  return { precision, minMove, format: (value: number) => format.format(value * 10 ** shift) };
 }
 
-function drawSeries(api: IChartApi, tracks: readonly Track[], relative: boolean, previous: readonly Plot[]) {
-  const { precision, minMove, format } = axisFor(tracks, relative);
-  if (previous[0]?.precision !== precision) api.applyOptions({ localization: { priceFormatter: format } });
+function drawSeries(api: IChartApi, tracks: readonly Track[], relative: boolean, previous: readonly Plot[], shift: number) {
+  const { precision, minMove, format } = axisFor(tracks, relative, shift);
+  if (previous[0]?.precision !== precision || previous[0]?.shift !== shift) api.applyOptions({ localization: { priceFormatter: format } });
   const times = tracks.flatMap(track => track.points.map(point => point.time));
   const grid = nativeGrid(times);
   const common = {
@@ -61,7 +61,7 @@ function drawSeries(api: IChartApi, tracks: readonly Track[], relative: boolean,
     const change = reuse ? seriesUpdate(old.data, data) : "replace";
     if (change === "append") series.update(data.at(-1)!);
     if (change === "replace") series.setData([...data]);
-    plotted.push({ series, style, precision, data });
+    plotted.push({ series, style, precision, shift, data });
   }
   for (const { kind, points } of tracks) {
     const isolated = points.length === 1;
@@ -95,8 +95,9 @@ function drawSeries(api: IChartApi, tracks: readonly Track[], relative: boolean,
   return plotted;
 }
 
-export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, nativeIdentity }: {
+export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, nativeIdentity, displayExponent }: {
   pair: string; baseDecimals: number; quoteDecimals?: number; windowMs: number; nativeIdentity?: NativeIdentity;
+  displayExponent?: number;
 }) {
   const { snapshot: history, requesting, retry } = useNativeHistory(nativeIdentity);
   const [rangeMs, setRangeMs] = useState(Infinity);
@@ -120,6 +121,8 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
   const reference = relative ? visible[0]?.samplePrice : undefined;
   const last = visible.at(-1);
   const exponent = relative ? 0 : priceExponent(last?.twapAtConfirmation ?? last?.price, baseDecimals, quoteDecimals);
+  const unitExponent = displayExponent ?? exponent;
+  const shift = relative ? 0 : exponent - unitExponent;
   const lines = useMemo(() => nativeLines(visible, history?.maxStalenessMs ?? 0, baseDecimals, Date.now(), quoteDecimals, reference, exponent),
     [visible, history?.maxStalenessMs, baseDecimals, quoteDecimals, reference, exponent]);
   const tracks = useMemo<Track[]>(() => [
@@ -196,7 +199,7 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
     const anchor = navigated.current ? scale.getVisibleRange()?.to : undefined;
     const range = scale.getVisibleLogicalRange();
     const before = anchor === undefined ? null : scale.timeToIndex(anchor);
-    plotted.current = drawSeries(api, active, relative, plotted.current);
+    plotted.current = drawSeries(api, active, relative, plotted.current, shift);
     const after = anchor === undefined ? null : scale.timeToIndex(anchor, true);
     if (range && before !== null && after !== null) {
       const shift = after - before;
@@ -206,7 +209,7 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
       api.priceScale("right").setAutoScale(true);
       scale.fitContent();
     }
-  }, [active, relative, identity]);
+  }, [active, relative, identity, shift]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -282,10 +285,11 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
       </div>
     </div>
     <div className="chart-plot">
-      {latest && <span className="chart-unit">{relative ? "bps" : priceUnit(base, quote, exponent)}</span>}
-      {!latest && <div className="chart-empty" role="status">{loading ? "Loading confirmed Dwelt observations…" :
-        !nativeIdentity ? "Waiting for the feed identity" : failed ? "Confirmed history is temporarily unavailable" :
-          "Waiting for the first observation to confirm"}</div>}
+      {latest && (expanded || relative || displayExponent === undefined) &&
+        <span className="chart-unit">{relative ? "bps" : priceUnit(base, quote, unitExponent)}</span>}
+      {!latest && <div className="chart-empty" role="status">{loading ? "Loading history…" :
+        !nativeIdentity ? "Waiting for feed" : failed ? "History unavailable" :
+          "Waiting for confirmation"}</div>}
       <div className="chart-canvas" ref={element} tabIndex={latest ? 0 : -1} role="group"
         aria-label="Use the left and right arrow keys to inspect observations" onKeyDown={inspect}
         onBlur={() => setHovered(undefined)} onPointerMoveCapture={event => { if (event.buttons) navigated.current = true; }} />
@@ -296,20 +300,20 @@ export function PriceChart({ pair, baseDecimals, quoteDecimals = 6, windowMs, na
           const value = values[kind];
           if (value == null) return null;
           return <div key={kind}><span style={{ color: colors[kind] }}>{names[kind]}</span>
-            <b>{reference ? `${basis.format(relativeBps(value, reference))} bp` : exactPrice(value, baseDecimals, quoteDecimals, exponent)}</b></div>;
+            <b>{reference ? `${basis.format(relativeBps(value, reference))} bp` : exactPrice(value, baseDecimals, quoteDecimals, unitExponent)}</b></div>;
         })}
         {selected.freshnessGapBefore ? <span>Feed resumed after a freshness gap</span>
           : selected.continuityReset && <span>TWAP warm-up restarted</span>}
       </div>}
     </div>
     <div className="chart-meta">
-      {failed ? <><span className="chart-status" role="status">{latest ? "Showing the saved archive. Updates delayed." : "History could not sync."}</span>
+      {failed ? <><span className="chart-status" role="status">{latest ? "Archive updates delayed" : "Sync failed"}</span>
         <button type="button" onClick={retry} disabled={requesting}
           title={history?.retryAtMs ? `Automatic retry after ${clock.format(Number(history.retryAtMs))} UTC` : undefined}>
-          {requesting ? "Checking…" : "Retry history"}</button></>
+          {requesting ? "Checking…" : "Retry"}</button></>
         : latest && <>
           <span title={`Pool sampled ${exactTime.format(latest.observedAtMs)} UTC`}>
-            {loading ? "Syncing history" : "Latest archived"} {clock.format(latest.confirmedAtMs)} UTC
+            {loading ? "Syncing" : "Archived"} {clock.format(latest.confirmedAtMs)} UTC
           </span>
           <span title="Archived after 12 blocks. TWAP values are evaluated at confirmation.">
             {relative && "Change from first pool sample · "}

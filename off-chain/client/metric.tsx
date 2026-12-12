@@ -23,5 +23,5 @@ export function usePriceDisplay(reference: bigint | undefined, feed?: NativeFeed
   const format = (raw?: bigint | null) => exact && raw != null
     ? exactPrice(raw, baseDecimals, quoteDecimals)
     : markText(raw, baseDecimals, quoteDecimals, exponent);
-  return { format, unit, exact };
+  return { format, unit, exact, exponent: exact ? 0 : exponent };
 }

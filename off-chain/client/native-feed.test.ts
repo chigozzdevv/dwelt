@@ -43,6 +43,8 @@ it("uses saved prices for display only while checking the pinned feed", () => {
   expect(read(snapshot)).toMatchObject({ status: "checking", reading: snapshot.reading, price: null });
   expect(read({ ...snapshot, network: "preview" })).toMatchObject({ status: "loading", reading: undefined, price: null });
   expect(read({ ...snapshot, identity: { ...snapshot.identity, address: "other" } })).toMatchObject({ reading: undefined, price: null });
+  const malformed = { ...snapshot.reading, feedOutRef: [snapshot.reading.feedOutRef] } as unknown as FeedSnapshot["reading"];
+  expect(read({ ...snapshot, reading: malformed })).toMatchObject({ reading: undefined, price: null });
   expect(read(snapshot, now + deployment.maxStalenessMs)).toMatchObject({ status: "stale", price: null });
   expect(collateralReading(config, undefined, true, now, snapshot)).toMatchObject({ status: "offline", price: null });
   expect(collateralReading(config, snapshot, false, now, { ...snapshot, network: "preview" })).toMatchObject({ status: "live", price: 12n });

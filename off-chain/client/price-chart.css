@@ -88,6 +88,7 @@
 }
 
 .chart-plot { position: relative; min-width: 0; min-height: 0; margin: 20px 12px 0; }
+.chart-plot:not(:has(.chart-unit)) { margin-top: 4px; }
 .chart-canvas { position: absolute; inset: 0; overflow: hidden; }
 .chart-canvas:focus-visible { outline: 1px solid var(--mint); outline-offset: 2px; }
 .chart-unit, .chart-empty, .chart-tooltip { position: absolute; z-index: 1; pointer-events: none; color: var(--muted); }
@@ -116,11 +117,10 @@
   flex-wrap: wrap;
   justify-content: space-between;
 }
-.chart-meta:empty { display: none; }
 .chart-status { color: var(--coral); }
 .chart-meta button { color: var(--mint); }
 
-@container (max-width: 760px) {
+@container (max-width: 665px) {
   .chart-toolbar { row-gap: 2px; }
   .chart-options { width: 100%; justify-content: space-between; gap: 4px; }
   .chart-series { flex: 1; justify-content: space-between; }

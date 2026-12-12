@@ -105,7 +105,7 @@ function validReading(reading: PoolPriceReading, feed: NativeFeedDeployment) {
   if (!reading || !["live", "paused", "warming", "thin", "stale"].includes(reading.status) ||
       typeof reading.lastObservationMs !== "bigint" || typeof reading.asOfMs !== "bigint" ||
       typeof reading.price !== "bigint" || reading.price <= 0n || typeof reading.observations !== "bigint" ||
-      typeof reading.depth !== "bigint" || !/^[a-f\d]{64}#\d+$/.test(reading.feedOutRef) ||
+      typeof reading.depth !== "bigint" || typeof reading.feedOutRef !== "string" || !/^[a-f\d]{64}#\d+$/.test(reading.feedOutRef) ||
       [reading.spot, reading.pendingPrice, reading.effectiveWindowMs].some(value => value != null && typeof value !== "bigint") ||
       (reading.twap !== null && (typeof reading.twap !== "bigint" || reading.twap <= 0n)) ||
       (reading.costToMove && (typeof reading.costToMove.fivePercent !== "bigint" || typeof reading.costToMove.tenPercent !== "bigint"))) {
