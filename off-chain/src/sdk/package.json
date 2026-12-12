@@ -1,0 +1,19 @@
+{
+  "name": "@chigozzdev/dwelt-sdk",
+  "version": "0.1.0",
+  "description": "Read and subscribe to Dwelt native price feeds on Cardano Preprod",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    }
+  },
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "files": ["index.js", "index.d.ts", "feeds.js", "feeds.d.ts"],
+  "sideEffects": false,
+  "engines": { "node": ">=22" },
+  "repository": { "type": "git", "url": "git+https://github.com/chigozzdevv/dwelt.git", "directory": "off-chain/src/sdk" },
+  "homepage": "https://github.com/chigozzdevv/dwelt#developer-quickstart"
+}

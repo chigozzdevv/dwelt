@@ -5,6 +5,7 @@ _install:
 
 build: _install
     @npm run --silent build
+    @just sdk
     @npm exec -- tsc --project client/tsconfig.json
     @npm exec -- vite build --config client/vite.config.ts
 
@@ -20,6 +21,11 @@ status: _install
 frontend: _install
     @npm run --silent bundle-blueprint
     @npm exec -- vite --config client/vite.config.ts --host 127.0.0.1
+
+sdk: _install
+    @npm exec -- tsc src/sdk/index.ts --outDir dist/sdk --declaration --module NodeNext --target ES2022 --skipLibCheck --strict
+    @cp src/sdk/package.json dist/sdk/
+    @npm pack ./dist/sdk --silent --ignore-scripts --pack-destination dist
 
 # Run a Dwelt CLI command and pass its arguments unchanged.
 cli command *args: _install
