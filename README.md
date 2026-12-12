@@ -2,6 +2,8 @@
 
 Dwelt builds time-weighted price feeds from Cardano DEX pools. The validator authenticates the pool, reads its reserves and computes the observation transition on-chain. Any funded wallet can submit an update. Contracts pin a feed NFT and read its TWAP through a reference input.
 
+**Team** DWELT · **Member** Ukpaa Chigozie
+
 [Build specification](dwelt.md) · [Native implementation rules](spec/README.md#native-oracle-implementation)
 
 ## Use the native pool oracle
@@ -348,3 +350,12 @@ CARDANO_NETWORK=preprod just frontend
 - `off-chain/client/` contains the landing page at `/` and the React demo at `/demo`, with its chart and CIP-30 wallet integration.
 - `devnet/` runs Yaci and publishes its connection values to the root `.env`.
 - [Protocol specification](dwelt.md)
+
+## What we built and reused
+
+We built Dwelt’s [pool verification](on-chain/lib/source.ak), [oracle validator](on-chain/validators/feed.ak), price history, observation keepers and [lending market](on-chain/validators/lending.ak). The lending demo uses Dwelt’s time-weighted price to value collateral.
+
+- [cardano-init](https://github.com/input-output-hk/cardano-init) generated the [initial project](https://github.com/chigozzdevv/dwelt/tree/f30d37c74c05458fc14b065f65d0b0248246c134). We removed the gift-card example and adapted the build scripts, MeshJS setup and Yaci devnet.
+- [ContractsLibrary](https://github.com/input-output-hk/contracts-library) provides the Settings validator and transaction builders for feed parameters, delayed updates and pausing.
+- Dwelt uses [Minswap V2’s deployment identifiers and pool data format](dwelt.md#54-poolak-authenticating-a-minswap-shaped-pool) to locate pools and decode their reserves.
+- The React frontend uses TradingView Lightweight Charts for price history and Geist fonts from Fontsource.

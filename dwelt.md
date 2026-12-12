@@ -695,9 +695,9 @@ The second update cost 29.7% less. Publishing the script also reserved 21.562930
 - [x] Kickoff form submitted (team Dwelt, repo URL, contact email)
 - [ ] `just build` and `just test` pass, **devnet e2e included**, with our own validator tests
 - [ ] Validators deployed to **preprod**; addresses and policy IDs in the README
-- [ ] README: team members, project overview, how to run
+- [x] README: team members, project overview, how to run
 - [ ] Frontend: one documented command (`just frontend`), `.env.example`, external Blockfrost/Koios key
-- [ ] Mark pre-existing / open-source parts (ContractsLibrary Settings, template code, Minswap's datum type). Only new work is judged
+- [x] Mark pre-existing / open-source parts (ContractsLibrary Settings, template code, Minswap's datum type). Only new work is judged
 - [ ] No text aimed at automated reviewers anywhere in the repo. Leave cardano-init's own `CLAUDE.md` / `AGENTS.md` as generated; add no AI-instruction files
 - [ ] Final form by 13 Dec 18:00 UTC (repo URL, final commit SHA, optional hosted frontend)
 - [ ] Pitch PDF in the repo by 15 Dec 18:00 UTC if not shortlisted
