@@ -91,7 +91,14 @@ On 12 December 2026 both Preprod keepers switched to a reusable validator output
 
 Amounts are test ADA. Transaction size fell from 6,296 to 1,565 bytes for tMIN and from 5,513 to 776 bytes for tUSDM. The script output stays with the keeper while the reference is in use. The one-time publication fee would be covered after three updates at either observed saving.
 
-As a sensitivity check, a constant 0.367846 fee at the earlier 260.23-second cadence gives about 3,664 ADA per pair per 30 days. This extrapolates a single full-history update. Measure a longer run, confirmation gaps and batched transactions before deciding on any mainnet budget. A slower keeper interval would also need to fit the consumer's six-minute age limit.
+We matched the first 36 confirmed reference-script updates for each feed against Koios by transaction hash and confirmation time. The sample includes 35 intervals per feed. Fees are in test ADA. The last column counts seconds between a feed's six-minute expiry and the next confirmed update. A monitor can also report a stale price while a confirmed update is still being indexed.
+
+| Pair | First and last confirmation on 12 December (UTC) | Mean fee | Mean interval | Expiry gaps on chain |
+|---|---|---:|---:|---|
+| tMIN/ADA | [09:35:59](https://preprod.cardanoscan.io/transaction/04a9019adaf6d494c4a8050e464131f7783cc7fe24bb28bef6d576dc7a52876a) to [12:12:06](https://preprod.cardanoscan.io/transaction/8db405e6586b9ab60029b7f235b7e8eb1d3f3f6dc680f6842dcb2d117f51f2f5) | 0.367430 | 267.63 s | 69 s |
+| tUSDM/ADA | [09:30:23](https://preprod.cardanoscan.io/transaction/fca5fc20832d4b44193b39d7ee5061a6160f3fbfbca67d5dbbb04be22d81a94c) to [12:07:17](https://preprod.cardanoscan.io/transaction/42bfa6cce29f9e08cba88514ca6b41197c0f775eedaa00d17f47c567d13e3ea8) | 0.330479 | 268.97 s | 19 s and 111 s |
+
+The tMIN mean fell 26.6% from the earlier 100-update sample. Extrapolating the measured fee and cadence gives about 3,559 ADA per pair per 30 days. tUSDM was still filling its history, and its transaction size grew from 776 to 1,153 bytes. Use full-history measurements for budgeting. Both samples precede the keeper change that submits immediately after signing. Measure longer runs, confirmation gaps and batched transactions before committing to mainnet.
 
 ## Before an application relies on a pair
 
