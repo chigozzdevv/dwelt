@@ -10,15 +10,21 @@ Dwelt builds time-weighted price feeds from Cardano DEX pools. The validator aut
 just build
 cd off-chain
 CARDANO_NETWORK=preprod CARDANO_PROVIDER=koios node dist/cli.js feed-read ../deployments/preprod.json
+CARDANO_NETWORK=preprod CARDANO_PROVIDER=koios node dist/cli.js feed-read ../deployments/preprod-tusdm.json
 ```
 
-The [public manifest](deployments/preprod.json) identifies the exact network, Settings identity, pool and singleton. The reader derives the feed address and policy from the blueprint and prints both. It works without a signing wallet. A Demeter or Blockfrost credential can be supplied through the standard environment keys when operating a keeper.
+Each public manifest identifies the exact network, Settings identity, pool and singleton. The reader derives the feed address and policy from the blueprint and prints both. It works without a signing wallet. A Demeter or Blockfrost credential can be supplied through the standard environment keys when operating a keeper.
 
-Native Preprod registration confirmed in [transaction `0eb58bc3…`](https://preprod.cardanoscan.io/transaction/0eb58bc3fd8e1f816f07ef8e41404953458a230268abed16cd498451aea215dc). Its policy is `394ad4015adafaaa412b22faf700bdb98d902da5a3d2e7f5a07bbf0b` and its token name is `f9e524c1f215fd93408a393a6dab77096c1ee2cd4e5758b53e79640b`. The keeper runs on the VPS with independent read-only monitoring.
+| Preprod oracle | Manifest | Registration | Use |
+|---|---|---|---|
+| [tMIN/ADA](http://127.0.0.1:5173/feeds) | [preprod.json](deployments/preprod.json) | [`0eb58bc3…`](https://preprod.cardanoscan.io/transaction/0eb58bc3fd8e1f816f07ef8e41404953458a230268abed16cd498451aea215dc) | Lending collateral |
+| [tUSDM/ADA](http://127.0.0.1:5173/feeds?pair=tusdm-ada) | [preprod-tusdm.json](deployments/preprod-tusdm.json) | [`3eef5f15…`](https://preprod.cardanoscan.io/transaction/3eef5f15fbc5a2d4e5bb57415b1f06798f2e5e696746bc1cdbcde4ce8c2a94a8) | Independent pool oracle |
+
+Both feeds use Preprod Minswap V2 reserves and quote test ADA per test token. tUSDM uses six decimals. The tUSDM/ADA price has no USD conversion. Each feed has its own Settings, keeper, monitor and archive. A newly registered feed requires five confirmations followed by a full 30-minute window. Only a live reading has a consumable TWAP. The lending pool remains pinned to tMIN/ADA.
 
 The [first native observation](https://preprod.cardanoscan.io/transaction/8b1eb91b16d0e26ffcf68e92afbfe1f029488889d2e3ee014b7bb6a389a0f416) paid 0.452237 test ADA in transaction fees for 5,501 bytes with the script attached directly. Fees depend on the datum, execution and witness size.
 
-The Preprod source is a Minswap V2 **tMIN/ADA testnet pool**. Its reserve ratio prices test tokens in test ADA. The token has no published decimal metadata, so the configuration uses raw token units with `baseDecimals: 0`. The interface groups tiny prices for readability. Select the unit label (for example, **ADA per 100M tMIN**) to see the exact price per token. Collateral inputs always use individual tokens. Production token prices require a deployment against a verified mainnet pool. The default consumer demo at `/demo` selects a native feed for its configured network. `/feeds` shows its state, depth, cost estimates and confirmed feed history without connecting a wallet.
+The tMIN token has no published decimal metadata, so the configuration uses raw token units with `baseDecimals: 0`. The interface groups tiny prices for readability. Select **ADA per 100M tMIN** to see the exact price per token. Collateral inputs always use individual tokens. `/feeds` shows state, depth, cost estimates and confirmed history without connecting a wallet.
 
 ### Explore mainnet pools
 
@@ -29,6 +35,7 @@ The [catalogue](off-chain/src/feed-catalog.ts) pins NIGHT, USDM, USDA, IAG, SNEK
 | GET route | Result |
 |---|---|
 | `/api/feeds` | The existing native oracle reading for the configured lending network |
+| `/api/feeds?pair=tusdm-ada` | Native tUSDM/ADA on Preprod. The same query selects its archive at `/api/demo/native-history` and its identity at `/api/demo/lending-config` with no lending deployment |
 | `/api/feeds/mainnet` | All 12 pinned pools with output times, spot prices, ADA depth and individual status |
 | `/api/feeds/mainnet/night-ada` | One pool plus linked reserve history and the 30-minute pool average when available |
 
@@ -89,6 +96,8 @@ CARDANO_NETWORK=preprod CARDANO_PROVIDER=koios node off-chain/scripts/backfill-f
 The worker waits for 12 additional blocks, verifies that registration consumes the declared seed and each subsequent update consumes the previous exact feed output. It checks the feed assets, datum, block confirmation and recorded validity interval. It writes bounded history segments and an atomic cursor, then resumes after a restart. A changed checkpoint stops advancement and preserves the saved history. Export includes actual prices, pending samples, depth, usable averages and explicit reset or freshness gaps.
 
 The Compose `native` profile runs the keeper, independent monitor and native backfill worker. Place the funded keeper's private `.env` and manifest under `native/`, the provider-only environment under `monitor-demeter/`, and writable archive storage under `native-archive/`. The monitor and archive receive the manifest read-only and have no signing wallet.
+
+The `tusdm` profile uses `tusdm/.env`, `tusdm/native-feed.json` and `tusdm-archive/`. To operate the existing feed, copy its public manifest into that directory as `native-feed.json`, supply a separate funded testnet wallet and start `docker compose --profile tusdm up -d tusdm tusdm-monitor tusdm-backfill`. Running `feed-register` with a fresh seed creates another feed identity.
 
 ```bash
 docker compose --profile native up -d native native-monitor native-backfill

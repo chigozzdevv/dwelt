@@ -37,19 +37,20 @@ services:
     cpus: 0.5
     mem_limit: 512m
 
-  native:
+  native: &native
     <<: *runtime
     profiles: [native]
     image: ${DWELT_NATIVE_IMAGE:-dwelt-offchain:native}
     working_dir: /state
     command: [node, /app/dist/cli.js, feed-keeper, native-feed.json]
     environment:
+      CARDANO_NETWORK: preprod
       INDEXER_URL: ""
     volumes: ["./native:/state"]
     cpus: 0.5
     mem_limit: 512m
 
-  native-monitor:
+  native-monitor: &native-monitor
     <<: *runtime
     profiles: [native]
     image: ${DWELT_NATIVE_IMAGE:-dwelt-offchain:native}
@@ -63,7 +64,7 @@ services:
     cpus: 0.25
     mem_limit: 256m
 
-  native-backfill:
+  native-backfill: &native-backfill
     <<: *runtime
     profiles: [native]
     image: ${DWELT_NATIVE_IMAGE:-dwelt-offchain:native}
@@ -78,6 +79,23 @@ services:
       - ./native-archive:/archive
     cpus: 0.25
     mem_limit: 256m
+
+  tusdm:
+    <<: *native
+    profiles: [tusdm]
+    volumes: ["./tusdm:/state"]
+
+  tusdm-monitor:
+    <<: *native-monitor
+    profiles: [tusdm]
+    volumes: ["./tusdm/native-feed.json:/feed/native-feed.json:ro"]
+
+  tusdm-backfill:
+    <<: *native-backfill
+    profiles: [tusdm]
+    volumes:
+      - ./tusdm/native-feed.json:/feed/native-feed.json:ro
+      - ./tusdm-archive:/archive
 
   keeper:
     <<: *runtime
