@@ -154,7 +154,7 @@ function Actions() {
     <a className="btn btn-solid" href="/demo">Lending demo
       <svg width="19" height="18" viewBox="0 0 20 18" fill="none" stroke="currentColor" strokeWidth="1.65" aria-hidden="true"><path d="M2 9h15m-6-6 6 6-6 6" /></svg>
     </a>
-    <a className="btn btn-line" href="/feeds">View feed</a>
+    <a className="btn btn-line" href="/feeds">View feeds</a>
   </div>;
 }
 

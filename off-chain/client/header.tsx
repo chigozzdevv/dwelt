@@ -4,7 +4,7 @@ import type { NativePair } from "./feed-requests";
 const links = [
   ["/", "Overview"],
   ["/#how", "How it works"],
-  ["/feeds", "Feed"],
+  ["/feeds", "Feeds"],
   ["/demo", "Demo"],
   ["/#read", "Builders"],
 ] as const;
@@ -68,7 +68,7 @@ export function Header({ action, nativePair }: { action?: ReactNode; nativePair?
     <div className={action ? "wrap mast has-action" : "wrap mast"}>
       <Brand />
       <div className="quick-links">
-        <a href={target("/feeds")} aria-current={page === "/feeds" ? "page" : undefined}>Feed</a>
+        <a href={target("/feeds")} aria-current={page === "/feeds" ? "page" : undefined}>Feeds</a>
         <a href={target("/demo")} aria-current={page === "/demo" ? "page" : undefined}>Demo</a>
         <button ref={toggle} type="button" aria-controls="site-links" aria-expanded={open}
           aria-label={open ? "Close menu" : "Open menu"} onClick={() => setOpen(!open)}>
