@@ -1,6 +1,6 @@
 # Working on Dwelt
 
-Dwelt is a Cardano oracle. The primary feeds read Minswap V2 reserves on the same network as their validators. The lending app is a consumer of those feeds. Start with the [README](README.md) for deployment identities and run commands. [dwelt.md](dwelt.md) is the protocol specification.
+Dwelt is a Cardano oracle. The primary feeds read Minswap V2 reserves on the same network as their validators. The lending app is a consumer of those feeds. Start with the [README](README.md) for deployment identities and run commands. [spec/dwelt.md](spec/dwelt.md) is the protocol specification.
 
 ## Code map
 
@@ -23,7 +23,7 @@ Dwelt is a Cardano oracle. The primary feeds read Minswap V2 reserves on the sam
 
 ## Protocol changes
 
-Read the relevant section of [dwelt.md](dwelt.md) before changing validators or transaction builders. Flag any disagreement with the implementation. Update the specification and tests alongside intentional changes.
+Read the relevant section of [spec/dwelt.md](spec/dwelt.md) before changing validators or transaction builders. Flag any disagreement with the implementation. Update the specification and tests alongside intentional changes.
 
 - **Identity.** A validator change can change its address and policy ID. Preserve existing deployment identities and check the parameterized scripts against the [contract index](README.md#preprod-contracts). Re-registering creates a different feed. A market pins the exact feed policy, token name and collateral.
 - **Pricing.** Mirror Aiken arithmetic in TypeScript using integers. The native scale is `10^12` quote atoms per base atom. tMIN has zero decimals, tUSDM and ADA have six. Test both directions of asset ordering, low depth, isolated spikes, warm-up, expiry and recovery.
@@ -53,6 +53,6 @@ For a persistent local session, run `just -f devnet/Justfile dev`. In a second t
 
 Keep provider credentials and signing material server-side in ignored files. The public frontend requires no server wallet. Demeter is the default Preprod provider when configured. Direct Blockfrost and Koios are alternatives. Never commit wallet material, signed transaction journals or private deployment state.
 
-Keep one persistent state directory per keeper. Check pending transactions and their chain status before retrying. Use read-only tools for diagnosis. [Operating a feed](dwelt.md#operating-a-feed) covers registration, pause proposals, reference scripts and backfill.
+Keep one persistent state directory per keeper. Check pending transactions and their chain status before retrying. Use read-only tools for diagnosis. [Operating a feed](spec/dwelt.md#operating-a-feed) covers registration, pause proposals, reference scripts and backfill.
 
 For Cardano-specific work, consult the relevant [cardano-dev-skills](https://github.com/cardano-foundation/cardano-dev-skills) guide. Use `write-validator` or `review-contract` for Aiken, `build-transaction` or `debug-transaction` for MeshJS, `connect-wallet` for CIP-30, `query-chain` for chain reads and `setup-devnet` for Yaci.

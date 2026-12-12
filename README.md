@@ -4,7 +4,7 @@
 
 Dwelt calculates a time-weighted average price (TWAP) from Minswap V2 reserves. Smart contracts can use that average to value a token in ADA or check a signed price. On Cardano Preprod, two lending markets use Dwelt to set borrowing limits for tMIN and tUSDM.
 
-[Protocol specification](dwelt.md) · [Preprod contracts](#preprod-contracts) · [Run locally](#run-locally) · [Testing](#testing)
+[Protocol specification](spec/dwelt.md) · [Preprod contracts](#preprod-contracts) · [Run locally](#run-locally) · [Testing](#testing)
 
 ## How it works
 
@@ -62,7 +62,7 @@ The [borrower’s swap orders](https://preprod.cardanoscan.io/transaction/f46fe9
 <details>
 <summary>Signed price reports</summary>
 
-These [publisher-signed reports](dwelt.md#signed-reports) use off-chain sources. The lending pools use only the native feeds above.
+These [publisher-signed reports](spec/dwelt.md#signed-reports) use off-chain sources. The lending pools use only the native feeds above.
 
 | Contract | Script address and policy ID |
 | --- | --- |
@@ -105,7 +105,7 @@ CARDANO_NETWORK=preprod node dist/cli.js feed-read ../deployments/preprod.json
 CARDANO_NETWORK=preprod node dist/cli.js feed-read ../deployments/preprod-tusdm.json
 ```
 
-Use `twap` only when `status` is `live` and the reading meets your freshness limit. See [units and contract reads](dwelt.md#reading-a-feed) for conversion and on-chain checks.
+Use `twap` only when `status` is `live` and the reading meets your freshness limit. See [units and contract reads](spec/dwelt.md#reading-a-feed) for conversion and on-chain checks.
 
 ## Testing
 
@@ -124,6 +124,6 @@ The [oracle test](off-chain/src/oracle.integration.test.ts) moves the pool price
 
 We built the oracle, price history, keepers and lending demo. We adapted the MeshJS and Yaci setup from [cardano-init](https://github.com/chigozzdevv/dwelt/tree/f30d37c74c05458fc14b065f65d0b0248246c134) and replaced the gift-card example.
 
-[ContractsLibrary](https://github.com/input-output-hk/contracts-library) provides the Settings validator and transaction builders. Dwelt reads the [Minswap V2 pool format](dwelt.md#pool-authentication). The React client uses TradingView Lightweight Charts and Geist fonts.
+[ContractsLibrary](https://github.com/input-output-hk/contracts-library) provides the Settings validator and transaction builders. Dwelt reads the [Minswap V2 pool format](spec/dwelt.md#pool-authentication). The React client uses TradingView Lightweight Charts and Geist fonts.
 
 Dwelt is unaudited. The lending demo runs on Cardano Preprod with test assets.

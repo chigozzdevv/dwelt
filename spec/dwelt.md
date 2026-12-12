@@ -8,21 +8,21 @@ Dwelt turns Cardano pool reserves into a price that another contract can verify 
 | Confirmed price | The price after applying the median filter and, after warm-up, the movement limit. |
 | Time-weighted average price (TWAP) | The average confirmed price over the interval returned by the reader. |
 
-[Preprod deployments](README.md#preprod-contracts) · [Reading a feed](#reading-a-feed) · [Lending](#lending) · [History](#history) · [Operating a feed](#operating-a-feed)
+[Preprod deployments](../README.md#preprod-contracts) · [Reading a feed](#reading-a-feed) · [Lending](#lending) · [History](#history) · [Operating a feed](#operating-a-feed)
 
 ## Native feed
 
 ### Identity
 
-Each [deployment manifest](deployments) identifies a network, pool, asset pair, Settings instance and registration input. The [native validator](on-chain/validators/feed.ak) uses the pool source and Settings asset as parameters. Its script hash is also the feed's minting policy.
+Each [deployment manifest](../deployments) identifies a network, pool, asset pair, Settings instance and registration input. The [native validator](../on-chain/validators/feed.ak) uses the pool source and Settings asset as parameters. Its script hash is also the feed's minting policy.
 
 Registration consumes a unique input and mints one feed NFT. The token name is the 28-byte BLAKE2b hash of the CBOR-encoded input reference. Two registrations can share a policy. Consumers pin the network, script address, policy ID **and token name**.
 
-The state output holds the NFT, positive ADA and an inline [feed datum](on-chain/lib/schema.ak), with no reference script. An observation spends one state at the feed address, preserves its NFT and at least its ADA, and creates the exact successor datum. It cannot mint or burn under the feed policy. Anyone can submit this transaction and pay its fee.
+The state output holds the NFT, positive ADA and an inline [feed datum](../on-chain/lib/schema.ak), with no reference script. An observation spends one state at the feed address, preserves its NFT and at least its ADA, and creates the exact successor datum. It cannot mint or burn under the feed policy. Anyone can submit this transaction and pay its fee.
 
 ### Pool authentication
 
-Registration and each observation reference the pool and Settings on the same ledger. The [pool reader](on-chain/lib/source.ak) checks the payment script, one pool authentication token, the configured liquidity token and both asset identities. It decodes [Minswap V2's pool datum](https://github.com/minswap/minswap-dex-v2/blob/main/lib/amm_dex_v2/types.ak) and checks that the output covers both positive reserves. Using the declared reserves avoids counting deposits and accumulated fees as tradable liquidity.
+Registration and each observation reference the pool and Settings on the same ledger. The [pool reader](../on-chain/lib/source.ak) checks the payment script, one pool authentication token, the configured liquidity token and both asset identities. It decodes [Minswap V2's pool datum](https://github.com/minswap/minswap-dex-v2/blob/main/lib/amm_dex_v2/types.ak) and checks that the output covers both positive reserves. Using the declared reserves avoids counting deposits and accumulated fees as tradable liquidity.
 
 The manifests use [Minswap V2 identifiers](https://github.com/minswap/sdk). The reader orders reserves by the configured base and quote assets, regardless of their order in the datum.
 
@@ -36,7 +36,7 @@ All reserves use atomic units. A zero sample or insufficient quote depth rejects
 
 ### Observation rules
 
-Both Preprod feeds use these [Settings](off-chain/src/settings.ts). An authorized key can propose a change, including a pause. Applying it requires the configured one-hour delay.
+Both Preprod feeds use these [Settings](../off-chain/src/settings.ts). An authorized key can propose a change, including a pause. Applying it requires the configured one-hour delay.
 
 | Parameter | Preprod value |
 | --- | --- |
@@ -56,7 +56,7 @@ The validator requires finite bounds and records the lower bound as the observat
 4. **Limit movement.** After warm-up, clamp that median to the previous confirmed price plus or minus `floor(previous price × basis points per minute × dt / 600,000,000)`. The confirmed price stays positive.
 5. **Checkpoint.** Warm-up requires at least two observations, even if Settings specify fewer. The final warm-up observation starts the usable history. Later observations save the time and cumulative price once the checkpoint spacing has elapsed. The confirmation count stops at 36.
 
-[History recovery](on-chain/lib/history.ak) takes precedence over these updates. If elapsed time exceeds `4 × max(minimum gap + maximum interval, checkpoint spacing)`, the validator reinitializes from the new sample. That threshold is 20 minutes on Preprod. The feed must warm up again and accumulate a complete averaging window. Shorter gaps carry forward the previous confirmed price.
+[History recovery](../on-chain/lib/history.ak) takes precedence over these updates. If elapsed time exceeds `4 × max(minimum gap + maximum interval, checkpoint spacing)`, the validator reinitializes from the new sample. That threshold is 20 minutes on Preprod. The feed must warm up again and accumulate a complete averaging window. Shorter gaps carry forward the previous confirmed price.
 
 For example, with a confirmed price of 100 and a pending sample of 100, one sample at 150 leaves the confirmed price at 100. A second sample at 150 moves the median to 150. With four minutes elapsed and the default movement limit, the confirmed price can rise only to 102.
 
@@ -64,7 +64,7 @@ For example, with a confirmed price of 100 and a pending sample of 100, one samp
 
 ### Contract integration
 
-Pass the feed state as a reference input. The [Aiken reader](on-chain/lib/reader.ak) expects exactly one matching state at the script address. The consumer supplies its own asset identities, window, maximum age and minimum confirmation count.
+Pass the feed state as a reference input. The [Aiken reader](../on-chain/lib/reader.ak) expects exactly one matching state at the script address. The consumer supplies its own asset identities, window, maximum age and minimum confirmation count.
 
 ```aiken
 use reader.{read}
@@ -74,7 +74,7 @@ expect reading.base == collateral && reading.quote == ada
 expect reading.depth >= minimum_depth
 ```
 
-The [lending validator](on-chain/validators/lending.ak) pins the pair and timing parameters. A consumer can add its own minimum depth as shown above. For a transaction with bounds `lower` and `upper`, the last observation must be at or before `lower` and still fresh at `upper`.
+The [lending validator](../on-chain/validators/lending.ak) pins the pair and timing parameters. A consumer can add its own minimum depth as shown above. For a transaction with bounds `lower` and `upper`, the last observation must be at or before `lower` and still fresh at `upper`.
 
 The reader selects the newest checkpoint at or before `lower − window`. It rejects missing history, insufficient confirmations, nonpositive prices and durations longer than twice the requested window.
 
@@ -88,7 +88,7 @@ For a requested 30 minutes the effective interval can be 30 to 60 minutes. Use `
 
 ### Units and status
 
-The [CLI](README.md#read-a-feed-from-the-terminal) and the web server return large integers as decimal strings. Keep integer precision for contract calculations. Apply the token decimals only for display.
+The [CLI](../README.md#read-a-feed-from-the-terminal) and the web server return large integers as decimal strings. Keep integer precision for contract calculations. Apply the token decimals only for display.
 
 ```text
 ADA per token = TWAP × 10^baseDecimals / (10^12 × 10^6)
@@ -108,7 +108,7 @@ A fresh observation can repeat unchanged reserves. The median filters isolated m
 
 ## Lending
 
-The Preprod demo has separate [tMIN](deployments/preprod-lending.json) and [tUSDM](deployments/preprod-tusdm-lending.json) markets. Each [market](off-chain/src/lending.ts) pins a one-time bootstrap input, a native feed NFT, a collateral asset, timing limits and an optional reporter key. Its validator doubles as its minting policy.
+The Preprod demo has separate [tMIN](../deployments/preprod-lending.json) and [tUSDM](../deployments/preprod-tusdm-lending.json) markets. Each [market](../off-chain/src/lending.ts) pins a one-time bootstrap input, a native feed NFT, a collateral asset, timing limits and an optional reporter key. Its validator doubles as its minting policy.
 
 ### Pool and positions
 
@@ -134,7 +134,7 @@ Origination fees accrue to the pool. There is no periodic interest. Unrecovered 
 
 ### Borrowing and repayment
 
-Let `C` be collateral in atomic units, `P` the scaled TWAP, `D` the gross principal and `scale = 10^12`. The [quote functions](off-chain/src/lending-quotes.ts) mirror the validator’s integer arithmetic.
+Let `C` be collateral in atomic units, `P` the scaled TWAP, `D` the gross principal and `scale = 10^12`. The [quote functions](../off-chain/src/lending-quotes.ts) mirror the validator’s integer arithmetic.
 
 ```text
 maximum principal = min(cash, floor(C × P × 6,000 / (scale × 10,000)))
@@ -162,17 +162,17 @@ A liquidator signs and repays the pool in exchange for collateral with a 5% bonu
 
 Both public markets use the native price. A market configured with an Ed25519 reporter key may also accept a signed quote for liquidation. The report must cover the transaction interval, expire within 120 seconds of observation and fall within 500 basis points of the TWAP.
 
-When a quote is present, both prices must permit liquidation. The TWAP determines the payout. The [signature payload](on-chain/validators/lending.ak) binds `dwelt/lending/v1`, the market policy ID, price, observation time and expiry.
+When a quote is present, both prices must permit liquidation. The TWAP determines the payout. The [signature payload](../on-chain/validators/lending.ak) binds `dwelt/lending/v1`, the market policy ID, price, observation time and expiry.
 
 ## History
 
-The feed datum holds a bounded list of cumulative checkpoints. The [archive](off-chain/src/native-history.ts) follows the feed NFT from its registration seed through successive spends, verifying the network, identity, datum, assets, block and validity interval. It waits 12 additional blocks before archiving an observation. A changed chain checkpoint stops advancement and preserves the saved history.
+The feed datum holds a bounded list of cumulative checkpoints. The [archive](../off-chain/src/native-history.ts) follows the feed NFT from its registration seed through successive spends, verifying the network, identity, datum, assets, block and validity interval. It waits 12 additional blocks before archiving an observation. A changed chain checkpoint stops advancement and preserves the saved history.
 
-The [chart](off-chain/src/native-chart.ts) keeps up to 1,440 verified observations. It shows pool samples, confirmed prices and averages evaluated at confirmation. It preserves gaps during warm-up, expiry and recovery. Backfill can recover published observations after an outage. It cannot recover trades between observations or create missing prices.
+The [chart](../off-chain/src/native-chart.ts) keeps up to 1,440 verified observations. It shows pool samples, confirmed prices and averages evaluated at confirmation. It preserves gaps during warm-up, expiry and recovery. Backfill can recover published observations after an outage. It cannot recover trades between observations or create missing prices.
 
 ### Read API
 
-[Start the frontend](README.md#run-locally) to run the application server. The first three endpoints default to tMIN. Append `?pair=tusdm-ada` for tUSDM.
+[Start the frontend](../README.md#run-locally) to run the application server. The first three endpoints default to tMIN. Append `?pair=tusdm-ada` for tUSDM.
 
 | GET route | Response |
 | --- | --- |
@@ -182,11 +182,11 @@ The [chart](off-chain/src/native-chart.ts) keeps up to 1,440 verified observatio
 | `/api/feeds/mainnet` | Read-only pool catalogue with price, depth and status |
 | `/api/feeds/mainnet/night-ada` | One pool and its linked reserve history |
 
-The [mainnet pool views](off-chain/src/pool-service.ts) compute prices from pool outputs off-chain. Their 30-minute average requires linked history and at least two reserve changes. They carry no Dwelt feed NFT and cannot authorize Preprod loans.
+The [mainnet pool views](../off-chain/src/pool-service.ts) compute prices from pool outputs off-chain. Their 30-minute average requires linked history and at least two reserve changes. They carry no Dwelt feed NFT and cannot authorize Preprod loans.
 
 ## Signed reports
 
-The [signed report catalogue](off-chain/scripts/preprod-feed.mjs) uses a separate trust model. Publishers attest to external observations. The Preprod validators check the publisher and report transition. They cannot independently inspect exchange trades or mainnet UTxOs.
+The [signed report catalogue](../off-chain/scripts/preprod-feed.mjs) uses a separate trust model. Publishers attest to external observations. The Preprod validators check the publisher and report transition. They cannot independently inspect exchange trades or mainnet UTxOs.
 
 | Pair | Evidence | Expiry |
 | --- | --- | --- |
@@ -204,14 +204,14 @@ After `just build`, read a signed report from the repository root with `node --e
 
 Reading a public feed needs only its manifest and a provider. Publishing costs test ADA. Run a keeper with a dedicated funded Preprod wallet and a private, persistent working directory. Set `CARDANO_NETWORK=preprod`, `MNEMONIC` and a Preprod provider key in the keeper environment. Keep signing credentials out of the frontend.
 
-After [building Dwelt](README.md#run-locally), set `DWELT` to the absolute repository path. Copy the chosen public manifest into the working directory as `native-feed.json` to follow an existing feed.
+After [building Dwelt](../README.md#run-locally), set `DWELT` to the absolute repository path. Copy the chosen public manifest into the working directory as `native-feed.json` to follow an existing feed.
 
 ```sh
 node "$DWELT/off-chain/dist/cli.js" feed-read native-feed.json
 node "$DWELT/off-chain/dist/cli.js" feed-keeper native-feed.json
 ```
 
-- **Registration.** For a new feed, use `feed-register <source.json> native-feed.json` in a new directory. The [example source](off-chain/preprod-source.json) identifies the tMIN pool. Registration creates Settings when none are supplied and consumes a new seed, producing a different feed identity.
+- **Registration.** For a new feed, use `feed-register <source.json> native-feed.json` in a new directory. The [example source](../off-chain/preprod-source.json) identifies the tMIN pool. Registration creates Settings when none are supplied and consumes a new seed, producing a different feed identity.
 - **Recovery.** Preserve the manifest and pending transaction files together. The keeper checks the chain before resubmitting a pending update and stops at expiry. An unavailable provider can trigger a Koios retry. A stale or invalid price cannot trigger a provider switch.
 - **Settings.** The owner proposes a pause or restart with `feed-pause` or `feed-unpause`, then runs `feed-apply-settings` after the delay. Each command takes the manifest path.
 - **Fees.** Between confirmed updates, `feed-reference native-feed.json` publishes a reusable validator script. The keeper checks it against the feed identity before use. The script output never holds the feed NFT.
@@ -233,4 +233,4 @@ node "$DWELT/off-chain/scripts/monitor-feed.mjs" native-feed.json
 node "$DWELT/off-chain/scripts/backfill-feed.mjs" --manifest native-feed.json --state ./archive
 ```
 
-The archive worker supports `--once`, `--status` and `--export`. The [Compose configuration](off-chain/compose.yaml) defines separate profiles for the tMIN and tUSDM keepers, monitors, archives and liquidation services.
+The archive worker supports `--once`, `--status` and `--export`. The [Compose configuration](../off-chain/compose.yaml) defines separate profiles for the tMIN and tUSDM keepers, monitors, archives and liquidation services.
