@@ -588,7 +588,8 @@ export class DweltOracle {
     return { payer, script: { reference: held } };
   }
 
-  async observe(maxValidityMs?: number, state?: PoolFeedState, reference?: UTxO["input"]): Promise<BuiltTx> {
+  async observe(maxValidityMs?: number, state?: PoolFeedState, reference?: UTxO["input"],
+    start: "tip" | "eligible" = "tip"): Promise<BuiltTx> {
     const { provider, deployment, wallet } = this.input;
     if (!wallet) throw new Error("Connect a funded wallet to publish an observation.");
     const [{ utxo, datum, poolRef, changedAfter, activity: previous }, settings, witness, single] = await Promise.all([
@@ -599,8 +600,9 @@ export class DweltOracle {
     const sample = single && poolSample(single, deployment.source);
     assertObservationAllowed(settings.params, sample);
     const maxWidth = Math.min(maxValidityMs ?? settings.params.maxWidthMs, settings.params.maxWidthMs);
-    const range = await validityAtTip(this.input, maxWidth);
     const nextAt = datum.lastObservationUpperMs + BigInt(settings.params.minGapMs);
+    const earliest = start === "eligible" && this.version === "native" && this.input.network === "preprod" ? Number(nextAt) : 0;
+    const range = await validityAtTip(this.input, maxWidth, undefined, earliest);
     if (BigInt(range.from) < nextAt) throw new Error(`The next observation is eligible at ${new Date(Number(nextAt)).toISOString()}.`);
     if (!single || !sample) {
       const rules = rulesFor(deployment);

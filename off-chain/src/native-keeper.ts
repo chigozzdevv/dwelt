@@ -5,23 +5,25 @@ import { createWalletFromEnv, type DweltEnv } from "./node.js";
 import { DweltOracle, type NativeFeedDeployment } from "./oracle.js";
 import { readSettings } from "./settings.js";
 
-const targetWidth = 60_000;
-const retryWidth = 90_000;
+const targetWidth = 70_000;
+const retryWidth = 105_000;
 const minimumRemaining = 45_000;
+const clockMargin = 2_000;
 
 class UnusableTip extends Error {}
 
-export function keeperWidth(tip: number, maximum: number, now = Date.now(), retry = false) {
+export function keeperWidth(tip: number, maximum: number, now = Date.now(), retry = false, eligibleAt = tip) {
   const lag = now - tip;
-  if (lag < -2_000 || maximum - lag < Math.min(minimumRemaining, maximum / 2)) {
+  if (lag < -clockMargin || maximum - lag < Math.min(minimumRemaining, maximum / 2)) {
     throw new UnusableTip("The chain tip leaves too little time for an observation.");
   }
-  return Math.min(maximum, (retry ? retryWidth : targetWidth) + Math.ceil(Math.max(0, lag) / 1_000) * 1_000);
+  const elapsed = Math.max(0, now - Math.max(tip, eligibleAt));
+  return Math.min(maximum, (retry ? retryWidth : targetWidth) + Math.ceil(elapsed / 1_000) * 1_000);
 }
 
 function checkWindow(built: BuiltTx, maximum: number) {
   const now = Date.now();
-  if (!built.validity?.from || !built.validity.until || built.validity.from > now + 2_000 ||
+  if (!built.validity?.from || !built.validity.until || built.validity.from > now + clockMargin ||
       built.validity.until - now < Math.min(minimumRemaining, maximum / 2)) {
     throw new UnusableTip("Observation window too short after building. Refreshing the chain tip.");
   }
@@ -55,14 +57,14 @@ export function nativeKeeper(primary: Source, env: DweltEnv, deployment: NativeF
       ]);
       const { params } = settings;
       if (params.paused || (consumed && current.datum.lastObservationMs <= consumed.observedAt && Date.now() < consumed.retryAt)) return;
-      const eligibleAt = current.datum.lastObservationUpperMs + BigInt(params.minGapMs);
+      const eligibleAt = Number(current.datum.lastObservationUpperMs) + params.minGapMs;
       const now = Date.now();
-      const wait = Number(eligibleAt) - now;
+      const wait = eligibleAt + (tip < eligibleAt ? clockMargin : 0) - now;
       if (preprod && wait > 0) return { waitMs: Math.min(30_000, Math.max(2_000, wait)) };
+      if (!preprod && tip < eligibleAt) return { waitMs: 2_000 };
       const retry = expired?.txHash === current.utxo.input.txHash && expired.outputIndex === current.utxo.input.outputIndex;
-      const width = preprod ? keeperWidth(tip, params.maxWidthMs, now, retry) : undefined;
-      if (BigInt(tip) < eligibleAt) return { waitMs: 2_000 };
-      const built = await oracle.observe(width, current, reference);
+      const width = preprod ? keeperWidth(tip, params.maxWidthMs, now, retry, eligibleAt) : undefined;
+      const built = await oracle.observe(width, current, reference, preprod ? "eligible" : "tip");
       if (preprod) checkWindow(built, params.maxWidthMs);
       return { built, current, tip };
     });

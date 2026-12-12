@@ -71,10 +71,17 @@ export async function validityAtTip(
   input: Pick<MarketInput, "network" | "provider">,
   maxWidth: number,
   expiresAt = Number.MAX_SAFE_INTEGER,
+  notBefore = 0,
 ): Promise<Validity> {
   const { slotConfig } = networkConfig(input.network);
   const tip = await chainTip(input.provider);
-  const from = slotToBeginUnixTime(tip.slot, slotConfig);
+  let from = slotToBeginUnixTime(tip.slot, slotConfig);
+  if (from < notBefore) {
+    const slot = unixTimeToEnclosingSlot(notBefore, slotConfig);
+    from = slotToBeginUnixTime(slot, slotConfig);
+    if (from < notBefore) from = slotToBeginUnixTime(slot + 1, slotConfig);
+    if (from > Date.now()) throw new Error("The first eligible slot has not started.");
+  }
   const limit = Math.min(from + maxWidth, expiresAt);
   const until = slotToBeginUnixTime(unixTimeToEnclosingSlot(limit, slotConfig), slotConfig);
   if (until <= from) throw new Error("There is no full slot left in the permitted validity window.");

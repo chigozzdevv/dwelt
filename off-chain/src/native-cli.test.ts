@@ -71,9 +71,11 @@ function state(txHash: string, from: number): PoolFeedState {
 const reference = { txHash: consumedHash, outputIndex: 0, observedAtMs: "2000" };
 
 it("reserves more confirmation time when the chain tip is older and respects the Settings limit", () => {
-  expect(keeperWidth(100_000, 120_000, 100_000)).toBe(60_000);
-  expect(keeperWidth(100_000, 120_000, 102_400)).toBe(63_000);
-  expect(keeperWidth(100_000, 120_000, 102_400, true)).toBe(93_000);
+  expect(keeperWidth(100_000, 120_000, 100_000)).toBe(70_000);
+  expect(keeperWidth(100_000, 120_000, 102_400)).toBe(73_000);
+  expect(keeperWidth(100_000, 120_000, 102_400, true)).toBe(108_000);
+  expect(keeperWidth(100_000, 120_000, 142_000, false, 140_000)).toBe(72_000);
+  expect(() => keeperWidth(100_000, 120_000, 180_000, false, 178_000)).toThrow(/tip/);
   expect(keeperWidth(100_000, 120_000, 175_000)).toBe(120_000);
   expect(keeperWidth(100_000, 60_000, 105_000)).toBe(60_000);
   expect(() => keeperWidth(100_000, 120_000, 175_001)).toThrow(/tip/);
@@ -85,11 +87,16 @@ it("reaches the first eligible Preprod block before a 111-second gap and widens 
   const previous = state(consumedHash, start);
   previous.datum.lastObservationUpperMs = BigInt(start + keeperWidth(start, 120_000, start + 4_000));
   let tip = start + 100_000;
-  const clock = vi.spyOn(Date, "now").mockImplementation(() => tip + 4_000);
+  const eligible = Number(previous.datum.lastObservationUpperMs) + settings.DEFAULT_PARAMS.minGapMs;
+  let now = tip + 4_000;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
   const params = vi.spyOn(settings, "readSettings").mockResolvedValue({
     params: settings.DEFAULT_PARAMS,
   } as Awaited<ReturnType<typeof settings.readSettings>>);
-  const observe = vi.fn(async (width: number) => ({ validity: { from: tip, until: tip + width } }));
+  const observe = vi.fn(async (width: number) => {
+    const from = Math.max(tip, eligible);
+    return { validity: { from, until: from + width } };
+  });
   const source = {
     oracle: { current: async () => previous, observe },
     provider: { get: async () => ({ slot: tip / 1_000, time: tip / 1_000 }) },
@@ -98,15 +105,21 @@ it("reaches the first eligible Preprod block before a 111-second gap and widens 
     { network: "preprod" } as Parameters<typeof nativeKeeper>[2]);
   try {
     expect(await keeper.prepare(undefined)).toEqual({ waitMs: 30_000 });
-    tip = Date.parse("2026-12-12T17:54:08Z");
+    tip = Date.parse("2026-12-12T17:54:13Z");
+    now = eligible + 1_000;
     expect(await keeper.prepare(undefined)).toEqual({ waitMs: 2_000 });
     expect(observe).not.toHaveBeenCalled();
-    tip = Date.parse("2026-12-12T17:54:13Z");
+    now = eligible + 2_000;
     const first = await keeper.prepare(undefined);
+    expect(first?.built?.validity?.from).toBe(eligible);
+    expect(now).toBeLessThan(Date.parse("2026-12-12T17:54:37Z"));
     expect(first?.built?.validity?.until).toBeGreaterThan(Date.parse("2026-12-12T17:54:37Z"));
+    expect(observe).toHaveBeenCalledWith(72_000, previous, undefined, "eligible");
+    tip = Date.parse("2026-12-12T17:56:28Z");
+    now = tip + 4_000;
     await keeper.prepare(undefined, undefined, { txHash: consumedHash, outputIndex: 1 });
     await keeper.prepare(undefined, undefined, previous.utxo.input);
-    expect(observe.mock.calls.map(([width]) => width)).toEqual([64_000, 64_000, 94_000]);
+    expect(observe.mock.calls.map(([width]) => width)).toEqual([72_000, 74_000, 109_000]);
   } finally {
     clock.mockRestore();
     params.mockRestore();
@@ -121,7 +134,7 @@ it("retries provider failures and unusable tips but never a valid stale result o
   await expect(read(async source => source === primary ? "stale" : "live")).resolves.toBe("stale");
   await expect(read(async () => { throw new Error("Wrong NFT"); })).rejects.toThrow("Wrong NFT");
   expect(connect).not.toHaveBeenCalled();
-  await expect(read(async source => keeperWidth(source === primary ? 1 : 100_000, 120_000, 100_000))).resolves.toBe(60_000);
+  await expect(read(async source => keeperWidth(source === primary ? 1 : 100_000, 120_000, 100_000))).resolves.toBe(70_000);
   await expect(read(async source => {
     if (source === primary) throw { status: 503 };
     return "ready";
@@ -168,7 +181,7 @@ it("submits in the signing cycle and skips spent states returned by a lagging in
     expect(adapters.clear).toHaveBeenCalledOnce();
     expect(adapters.observe).toHaveBeenCalledOnce();
     expect(adapters.findCurrent).toHaveBeenCalledTimes(3);
-    expect(adapters.observe).toHaveBeenCalledWith(60_000, previous, undefined);
+    expect(adapters.observe).toHaveBeenCalledWith(70_000, previous, undefined, "eligible");
   } finally {
     vi.restoreAllMocks();
     vi.resetAllMocks();
