@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
 import { feedApi, priceSnapshot, type FeedSource } from "./feed-api.js";
 import type { PoolPriceReading } from "./oracle.js";
-import { Dwelt, feeds, type Price } from "./sdk/index.js";
+import { compositeFeeds, Dwelt, feeds, type Price } from "./sdk/index.js";
 
 const feed = feeds["tUSDM/ADA"];
 const output = "ab".repeat(32) + "#0";
@@ -30,7 +30,13 @@ const source = (read: FeedSource["read"]): FeedSource => ({
 
 let api: ReturnType<typeof feedApi> | undefined;
 async function listen(read = async () => reading, pollMs = 60_000) {
-  api = feedApi([source(read)], pollMs);
+  api = feedApi([source(read), {
+    ...source(async () => ({ ...reading, status: "suspended", twap: null, price: 0n, depth: 0n, observations: 0n,
+      sources: (["minswap-v2", "sundae-v3"] as const).map(protocol => ({
+        protocol, tokens: 1_000n, lovelace: 10_000n, changedAfter: 0n, price: 100n, status: "thin" as const,
+      })) })),
+    feed: compositeFeeds["USDCx/ADA"],
+  }], pollMs);
   api.server.listen(0, "127.0.0.1");
   await once(api.server, "listening");
   const address = api.server.address();
@@ -157,6 +163,19 @@ it("expires the last event while disconnected, resumes after backoff and cancels
   await vi.advanceTimersByTimeAsync(400_000);
   expect(request).toHaveBeenCalledTimes(2);
   expect(events).toHaveLength(3);
+});
+
+it("pins USDCx to the composite API and never exposes its suspended price", async () => {
+  const { client, baseUrl } = await listen();
+  const pair = "USDCx/ADA";
+  const v2 = new Dwelt({ network: "preprod", version: "v2", baseUrl });
+  expect(await (await fetch(baseUrl + "/v2/feeds")).json()).toEqual([compositeFeeds[pair]]);
+  expect((await fetch(baseUrl + "/v1/feeds/USDCx-ADA")).status).toBe(404);
+  await expect(client.getPrice(pair)).rejects.toThrow("Unknown Dwelt pair");
+  expect(await v2.getPrice(pair)).toMatchObject({
+    pair, policyId: compositeFeeds[pair].policyId, price: null, twap: null, status: "suspended",
+    sources: [{ protocol: "minswap-v2", status: "thin" }, { protocol: "sundae-v3", status: "thin" }],
+  });
 });
 
 it("reports source eligibility without exposing a price on quorum loss", async () => {

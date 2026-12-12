@@ -124,7 +124,10 @@ function channel(source: FeedSource, pollMs: number) {
 }
 
 export function feedApi(sources: FeedSource[], pollMs = 15_000) {
-  const channels = new Map(sources.map(source => [source.feed.pair.replace("/", "-"), channel(source, pollMs)]));
+  const version = (feed: Feed) => "version" in feed ? feed.version : "v1";
+  const channels = new Map(sources.map(source => [
+    "/" + version(source.feed) + "/feeds/" + source.feed.pair.replace("/", "-"), channel(source, pollMs),
+  ]));
   const server = createServer((req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Cache-Control", "no-store, no-transform");
@@ -139,8 +142,10 @@ export function feedApi(sources: FeedSource[], pollMs = 15_000) {
         const ready = [...channels.values()].every(c => c.ready());
         return json(res, ready ? 200 : 503, { ready });
       }
-      if (pathname === "/v1/feeds") return json(res, 200, sources.map(source => source.feed));
-      const match = /^\/v1\/feeds\/([^/]+)(?:\/(stream|history))?$/.exec(pathname);
+      if (pathname === "/v1/feeds" || pathname === "/v2/feeds") {
+        return json(res, 200, sources.map(source => source.feed).filter(feed => pathname === "/" + version(feed) + "/feeds"));
+      }
+      const match = /^(\/v[12]\/feeds\/[^/]+)(?:\/(stream|history))?$/.exec(pathname);
       const entry = match && channels.get(match[1]);
       if (!match || !entry) return json(res, 404, { error: "Unknown Dwelt endpoint or pair" });
       if (match[2] === "history") {

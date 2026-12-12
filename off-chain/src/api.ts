@@ -8,7 +8,7 @@ import { nativeChartCache } from "./native-chart.js";
 import { NativeFeedArchive, nativeHistoryIdentity, nativeHistoryProvider } from "./native-history.js";
 import { createProvider, loadEnv, type ProviderConfig } from "./node.js";
 import { DweltOracle, type NativeFeedDeployment } from "./oracle.js";
-import { feeds, type Feed } from "./sdk/feeds.js";
+import { compositeFeeds, feeds, type Feed } from "./sdk/feeds.js";
 
 function source(feed: Feed, file: string, primary: ProviderConfig, backup?: ProviderConfig): FeedSource {
   const path = join(fileURLToPath(new URL("../../deployments/", import.meta.url)), file);
@@ -16,7 +16,7 @@ function source(feed: Feed, file: string, primary: ProviderConfig, backup?: Prov
   const { network } = feed;
   const provider = createProvider(primary);
   const pin = nativeHistoryIdentity({ network, provider }, deployment);
-  if (pin.address !== feed.address || pin.policyId !== feed.policyId || pin.tokenName !== feed.tokenName ||
+  if (Boolean(pin.composite) !== ("version" in feed) || pin.address !== feed.address || pin.policyId !== feed.policyId || pin.tokenName !== feed.tokenName ||
       pin.base.policyId + pin.base.tokenName !== feed.baseUnit || pin.quote.policyId || pin.quote.tokenName ||
       pin.scale !== feed.scale || deployment.baseDecimals !== feed.baseDecimals || deployment.quoteDecimals !== feed.quoteDecimals ||
       pin.windowMs !== feed.windowMs || pin.maxStalenessMs !== feed.maxStalenessMs || pin.warmup !== feed.warmup ||
@@ -31,7 +31,7 @@ function source(feed: Feed, file: string, primary: ProviderConfig, backup?: Prov
 
   const archives = process.env.DWELT_ARCHIVES;
   const history = archives
-    ? nativeChartCache(pin, null, async () => new NativeFeedArchive(join(archives, feed.pair.replace("/", "-")), pin))
+    ? nativeChartCache(pin, null, async () => new NativeFeedArchive(join(archives, pin.composite ? "v2" : "", feed.pair.replace("/", "-")), pin))
     : nativeChartCache(pin, nativeHistoryProvider(provider, primary.kind, pin));
   history.read();
   const timer = setInterval(() => history.read(), 30_000);
@@ -52,6 +52,9 @@ function start() {
   const api = feedApi([
     source(feeds["tMIN/ADA"], "preprod.json", primary, backup),
     source(feeds["tUSDM/ADA"], "preprod-tusdm.json", primary, backup),
+    source(compositeFeeds["tMIN/ADA"], "preprod-tmin-v2.json", primary, backup),
+    source(compositeFeeds["tUSDM/ADA"], "preprod-tusdm-v2.json", primary, backup),
+    source(compositeFeeds["USDCx/ADA"], "preprod-usdcx-v2.json", primary, backup),
   ]);
   process.once("SIGTERM", api.close);
   process.once("SIGINT", api.close);

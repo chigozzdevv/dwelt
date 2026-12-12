@@ -1,15 +1,10 @@
-import { checkExpiry, decimalPrice, feeds, type Feed, type History, type Pair, type Price } from "./feeds.js";
+import { compositeFeeds, checkExpiry, decimalPrice, feeds, type Feed, type History, type Pair, type Price } from "./feeds.js";
 
 export { type Source } from "./feeds.js";
-export { feeds, checkExpiry, type Feed, type History, type Pair, type Price };
+export { feeds, compositeFeeds, checkExpiry, type Feed, type History, type Pair, type Price };
 
-export type Options = { network: "preprod"; baseUrl?: string };
+export type Options = { network: "preprod"; version?: "v1" | "v2"; baseUrl?: string };
 export type SubscriptionOptions = { signal?: AbortSignal; onError?: (error: Error) => void };
-
-function feedFor(pair: Pair) {
-  if (!Object.hasOwn(feeds, pair)) throw new RangeError("Unknown Dwelt pair");
-  return feeds[pair];
-}
 
 function checkFeed(feed: Feed, value: Price | History) {
   if (value?.network !== feed.network || value.pair !== feed.pair ||
@@ -89,17 +84,27 @@ async function stream(url: string, signal: AbortSignal, publish: (price: Price) 
 export class Dwelt {
   private readonly root: string;
 
-  constructor({ network, baseUrl = "https://dwelt.trydepth.xyz" }: Options) {
+  private readonly registry: Readonly<Partial<Record<Pair, Feed>>>;
+
+  private feedFor(pair: Pair) {
+    const feed = Object.hasOwn(this.registry, pair) && this.registry[pair];
+    if (!feed) throw new RangeError("Unknown Dwelt pair");
+    return feed;
+  }
+
+  constructor({ network, version = "v1", baseUrl = "https://dwelt.trydepth.xyz" }: Options) {
     if (network !== "preprod") throw new RangeError("Only Cardano Preprod is supported");
     const url = new URL(baseUrl);
     if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
       throw new TypeError("Expected a Dwelt API base URL");
     }
-    this.root = url.href.replace(/\/+$/, "") + "/v1/feeds/";
+    if (version !== "v1" && version !== "v2") throw new RangeError("Unknown feed version");
+    this.registry = version === "v2" ? compositeFeeds : feeds;
+    this.root = url.href.replace(/\/+$/, "") + "/" + version + "/feeds/";
   }
 
   private url(pair: Pair) {
-    return this.root + feedFor(pair).pair.replace("/", "-");
+    return this.root + this.feedFor(pair).pair.replace("/", "-");
   }
 
   private async json(path: string) {
@@ -109,12 +114,12 @@ export class Dwelt {
   }
 
   async getPrice(pair: Pair): Promise<Price> {
-    return checkedPrice(feedFor(pair), await this.json(this.url(pair)) as Price);
+    return checkedPrice(this.feedFor(pair), await this.json(this.url(pair)) as Price);
   }
 
   async getHistory(pair: Pair, limit = 100): Promise<History> {
     if (!Number.isInteger(limit) || limit < 1 || limit > 1440) throw new RangeError("Expected 1 to 1440 points");
-    const feed = feedFor(pair);
+    const feed = this.feedFor(pair);
     const value = await this.json(this.url(pair) + "/history?limit=" + limit) as History;
     checkFeed(feed, value);
     if (!Array.isArray(value.points) || value.points.length > limit ||
@@ -130,7 +135,7 @@ export class Dwelt {
   }
 
   subscribe(pair: Pair, onPrice: (value: Price) => void, options: SubscriptionOptions = {}): () => void {
-    const feed = feedFor(pair);
+    const feed = this.feedFor(pair);
     const url = this.url(pair) + "/stream";
     const controller = new AbortController();
     let expiry: ReturnType<typeof setTimeout>;

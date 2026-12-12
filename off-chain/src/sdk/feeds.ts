@@ -20,11 +20,35 @@ export const feeds = {
   },
 } as const;
 
-for (const feed of Object.values(feeds)) Object.freeze(feed);
-Object.freeze(feeds);
+export const compositeFeeds = {
+  "USDCx/ADA": {
+    ...defaults, pair: "USDCx/ADA", version: "v2", baseDecimals: 6,
+    baseUnit: "31dde3db98ad05feb688d4dbb146b3b6054e1246cbcef98c79b0bf665553444378",
+    address: "addr_test1wq23axgvkv27r3ypwygh6vxv5kg4967qkyxpn9eljahd29cssv24j",
+    policyId: "151e990cb315e1c48171117d30cca59152ebc0b10c19973f976ed517",
+    tokenName: "ef16bb30977aa76410a1c076db074809422c147e43a16616a7202593",
+  },
+  "tMIN/ADA": {
+    ...feeds["tMIN/ADA"], version: "v2",
+    address: "addr_test1wq5rh3y5p5wc4nfrmx89zas972dswwepz67a68qr535lufgkemeaf",
+    policyId: "283bc4940d1d8acd23d98e517605f29b073b2116bddd1c03a469fe25",
+    tokenName: "5c085ad8f8e6c2bf73c9923d46043be4f3c0e52a541a9b7bbfc470b4",
+  },
+  "tUSDM/ADA": {
+    ...feeds["tUSDM/ADA"], version: "v2",
+    address: "addr_test1wpgxlw0ly0n0xhp927wyrta923ryhs5yswwjrxe0dyhqxpqwukjp3",
+    policyId: "506fb9ff23e6f35c25579c41afa554464bc284839d219b2f692e0304",
+    tokenName: "46301bee8aecf2b9366dc2b967f0bb35a5958fedb82f6ddbeb35b4ab",
+  },
+} as const;
 
-export type Pair = keyof typeof feeds;
-export type Feed = typeof feeds[Pair];
+for (const registry of [feeds, compositeFeeds]) {
+  for (const feed of Object.values(registry)) Object.freeze(feed);
+  Object.freeze(registry);
+}
+
+export type Feed = typeof feeds[keyof typeof feeds] | typeof compositeFeeds[keyof typeof compositeFeeds];
+export type Pair = Feed["pair"];
 type Identity = Pick<Feed, "network" | "pair" | "policyId" | "tokenName">;
 
 export type Source = {
