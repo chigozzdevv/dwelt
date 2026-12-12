@@ -84,6 +84,16 @@ button.price-unit:hover { color: var(--text); }
 .market-stats .metric strong { font-size: clamp(22px, 1.95vw, 28px); letter-spacing: -.035em; }
 .lending-columns { display: grid; grid-template-columns: minmax(0, 1.23fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .panel-stack { min-width: 0; display: grid; gap: 20px; }
+.borrow-columns { align-items: stretch; }
+.borrow-columns .panel-stack { grid-template-rows: auto auto; }
+.loan-health { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding-block: 20px; margin-bottom: 18px; border-bottom: 1px solid var(--line); }
+.loan-health .metric span { font-size: 13px; }
+.loan-health strong { font-size: 20px; letter-spacing: -.03em; }
+.borrow-columns .lending-ticket { display: flex; flex-direction: column; }
+.borrow-columns .ticket-preview { margin-top: auto; }
+.borrow-columns .ticket-preview .metric span { flex-shrink: 0; }
+.borrow-columns .ticket-preview .metric strong { min-width: 0; }
+.ticket-preview[data-quoted="true"] .metric:last-child strong { color: var(--mint); }
 .panel, .lending-ticket { min-width: 0; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); }
 .lending-columns > .panel, .panel-stack > .panel, .lending-ticket { padding: clamp(20px, 2.2vw, 28px); }
 .reserve-panel, .feed-summary { display: flex; flex-direction: column; }
@@ -99,9 +109,10 @@ button.price-unit:hover { color: var(--text); }
 .market-actions a { flex: 1; }
 .feed-quote { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 10px; margin: 24px 0; }
 .feed-quote strong { font-size: clamp(22px, 1.95vw, 28px); font-weight: 540; letter-spacing: -.035em; overflow-wrap: anywhere; }
-.feed-summary .feed-quote { flex-direction: column; }
+.feed-summary .feed-quote { gap: 10px; font-size: 13px; margin-block: auto; padding-block: 20px; }
 .feed-summary .feed-quote[data-exact="true"] strong { font-size: clamp(16px, 1.6vw, 22px); }
-.feed-summary .detail-rows { margin-bottom: 16px; }
+.quote-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; font-size: 13px; color: var(--muted); }
+.quote-footer .inline-link { margin-block: -9px; }
 .inline-link { align-self: flex-start; display: inline-flex; align-items: center; min-height: 44px; margin-top: auto; font-weight: 540; }
 .detail-rows, .ticket-preview { display: grid; gap: 14px; }
 .section-heading + .detail-rows { margin-top: 24px; }
@@ -130,7 +141,7 @@ button.price-unit:hover { color: var(--text); }
 .amount-field .field-note { margin-top: 8px; }
 .lending-ticket > .field-note { margin-top: -8px; }
 .panel > .field-note { margin-top: 18px; }
-.feed-summary > .field-note { margin: 0 0 10px; }
+.feed-summary > .field-note { margin: 12px 0 0; color: var(--coral); }
 .ticket-preview { border-top: 1px solid var(--line); padding-top: 18px; }
 .lending-ticket .primary-button { min-height: 48px; }
 .primary-button:disabled { background: #374345; color: var(--soft); opacity: .75; }
@@ -170,8 +181,7 @@ button.price-unit:hover { color: var(--text); }
   .amount-field { padding-block: 10px; }
   .detail-rows, .ticket-preview { gap: 10px; }
   .ticket-preview { padding-top: 14px; }
-  .feed-summary .feed-quote { margin-block: 18px; }
-  .feed-summary .detail-rows { margin-bottom: 8px; }
+  .feed-summary .feed-quote { padding-block: 16px; }
 }
 @media (max-width: 1050px) {
   .reserve-details .metric span { font-size: 13px; }
@@ -217,7 +227,6 @@ button.price-unit:hover { color: var(--text); }
   .reserve-details strong { font-size: 14px; }
   .market-actions a { padding-inline: 8px; }
   .feed-quote { margin: 18px 0; }
-  .feed-summary .detail-rows { margin-bottom: 6px; }
   .inline-link { margin-bottom: -7px; }
   .history-panel, .loan-list { margin-top: 14px; }
   .disclosure { padding-inline: 16px; font-size: 16px; }

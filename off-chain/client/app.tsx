@@ -77,28 +77,19 @@ function FeedDetails({ view }: { view: LendingView }) {
   const { reading, status } = view;
   const amount = reading?.twap ?? reading?.price;
   const price = usePriceDisplay(amount, view.feed);
-  const basis = status === "live" ? "TWAP" : reading?.twap != null ? "Last verified TWAP" : "Last confirmed price";
+  const windowLabel = view.feed ? `${view.feed.windowMs / 60_000}m TWAP` : "TWAP";
+  const basis = !reading || status === "live" ? windowLabel : reading.twap != null ? `Last ${windowLabel}` : "Last confirmed";
   return <section className="panel feed-summary">
-    <div className="section-heading"><h2>Collateral oracle</h2><span className={status === "live" ? "feed-state live-state" : "feed-state"}>{view.statusLabel}</span></div>
+    <div className="section-heading"><h2>Collateral price</h2><span className={status === "live" ? "feed-state live-state" : "feed-state"}>{view.statusLabel}</span></div>
     <div className="feed-quote" data-exact={price.exact} aria-busy={status === "loading"}>
       <strong>{price.format(amount)}</strong>
-      <span>{price.unit}{reading && ` · ${basis}`}</span>
+      {view.feed && price.unit}
     </div>
-    <div className="detail-rows"><Metric label="Price window">{view.feed ? `${view.feed.windowMs / 60_000} min TWAP` : "—"}</Metric>
-      <Metric label="Last observation">{view.reading ? relativeTime(view.reading.lastObservationMs, view.now) : "—"}</Metric></div>
+    <div className="quote-footer">
+      <span>{basis}{reading && ` · ${relativeTime(reading.lastObservationMs, view.now)}`}</span>
+      <a className="inline-link" href="/feeds">View feed ↗</a>
+    </div>
     {view.feedError && <p className="field-note" role="status">{view.feedError}</p>}
-    <a className="inline-link" href="/feeds">View feed ↗</a>
-  </section>;
-}
-
-function Terms() {
-  return <section className="panel"><div className="section-heading"><h2>Borrow terms</h2></div>
-    <div className="detail-rows">
-      <Metric label="Maximum loan to value">{LENDING_RISK.maxLtvBps / 100}%</Metric>
-      <Metric label="Liquidation threshold">{LENDING_RISK.liquidationLtvBps / 100}%</Metric>
-      <Metric label="Liquidation bonus">{LENDING_RISK.liquidationBonusBps / 100}%</Metric>
-      <Metric label="One-time origination fee">{LENDING_RISK.originationFeeBps / 100}%</Metric>
-    </div>
   </section>;
 }
 
@@ -293,7 +284,7 @@ function App() {
       <LendingNav page={page} />
       <main className="lending-workspace" id="content" tabIndex={-1}>
         <div className="lending-title">
-          <h1>{page === "markets" ? "Lending markets" : pages[page]}</h1>
+          <h1>{page === "markets" ? "Lending markets" : page === "borrow" ? "Borrow ADA" : pages[page]}</h1>
           <span className="network-label" role="status">
             {network === "devnet" ? "Local devnet" : network ?? (view.error ? "" : "Loading…")}
           </span>
@@ -303,7 +294,9 @@ function App() {
           : !view.config.connected ? <p className="lending-notice" role="status">The chain provider is unavailable.</p>
           : !view.config.deployment && <p className="lending-notice" role="status">The lending pool has not been deployed on this network.</p>}
         {page === "markets" ? <Markets view={view} /> : page === "borrow" ? <>
-          <div className="lending-columns"><BorrowTicket {...props} preview={route === "preview" && !session} /><div className="panel-stack"><FeedDetails view={view} /><Terms /></div></div>
+          <BorrowTicket {...props} preview={route === "preview" && !session}>
+            <FeedDetails view={view} />
+          </BorrowTicket>
           <LoanList {...props} />
         </> : <div className="lending-columns"><SupplyTicket {...props} /><Supplied {...props} /></div>}
       </main>
