@@ -1,11 +1,22 @@
 .landing { --rule: #ffffff15; --blue: #93b8ff; }
 .landing main { overflow: clip; }
-.hero { text-align: center; padding-block: clamp(80px, 8vw, 122px); }
+.hero { text-align: center; padding-block: clamp(56px, 5.6vw, 88px); }
 .hero h1 { max-width: 11.4em; margin-inline: auto; font-size: clamp(44px, 4.85vw, 68px); line-height: 1.08; font-weight: 540; letter-spacing: -.054em; text-wrap: balance; }
 .hero h1 span { color: var(--mint); white-space: nowrap; }
 .lede { font-size: clamp(16px, 1.32vw, 18px); line-height: 1.55; color: #b6c3c3; letter-spacing: -.018em; margin-top: 16px; text-wrap: pretty; }
 .hero .lede { text-wrap: balance; margin: 21px auto 0; }
 .hero .actions { justify-content: center; }
+.demo-video {
+  display: block;
+  width: min(100%, 701px);
+  height: auto;
+  aspect-ratio: 16 / 9;
+  margin: clamp(28px, 3.5vw, 48px) auto 0;
+  border: 0;
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line);
+}
 .actions { display: flex; align-items: center; gap: 12px; margin-top: 30px; }
 .actions .btn { min-height: 46px; font-weight: 545; font-size: 14px; padding-inline: 22px; }
 .btn-solid svg { transition: transform .2s; }
