@@ -123,6 +123,21 @@ it("puts an accessible, lockable asset selector in the collateral input and keep
   expect(borrowCapacity(amount("12.345678", 6)!, 2n * PRICE_SCALE, 50_000_000n)?.maximum).toBe(14_814_813n);
 });
 
+it("fits the selected wallet balance above the asset picker and preserves the exact amount", () => {
+  const field = (unit: string, decimals: number, max?: bigint) => renderToStaticMarkup(createElement(AmountField, {
+    label: "Collateral", unit, decimals, max, selector: createElement("select"), value: "", change() {},
+  }));
+  const large = field("tMIN", 0, 83_878_828_891n);
+  expect(large).toContain("83.88B");
+  expect(large).toContain("Use max collateral. Wallet balance: 83,878,828,891 tMIN");
+  expect(large.indexOf("asset-balance")).toBeLessThan(large.indexOf("<select"));
+  expect(field("tUSDM", 6, 615_490_204n)).toContain("Wallet balance: 615.490204 tUSDM");
+  const empty = field("tUSDM", 6, 0n);
+  expect(empty).toContain("Wallet balance: 0 tUSDM");
+  expect(empty).not.toContain("<button");
+  expect(field("tMIN", 0)).not.toContain("asset-balance");
+});
+
 it("quotes the lesser of collateral capacity and pool cash, before fees", () => {
   const collateral = 200_000_000n;
   expect(borrowCapacity(collateral, PRICE_SCALE, 200_000_000n))

@@ -30,6 +30,26 @@ export function CollateralPicker({ view, onSelect, disabled, pool = false }: {
   </span>;
 }
 
+function CollateralBalance({ balance, unit, decimals, onMax }: {
+  balance: bigint; unit: string; decimals: number; onMax?: () => void;
+}) {
+  const exact = units(balance, decimals, decimals);
+  const whole = balance / 10n ** BigInt(decimals);
+  const display = whole >= 1_000_000n ? new Intl.NumberFormat("en-US", {
+    notation: "compact", maximumFractionDigits: 2,
+  }).format(whole) : exact;
+  const title = `Wallet balance: ${exact} ${unit}`;
+  const content = <>
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 7V5l14-3v5M4 7h17v14H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2M21 11h-5a3 3 0 0 0 0 6h5" />
+    </svg>
+    <span>{display}</span>
+  </>;
+  return balance > 0n && onMax
+    ? <button className="asset-balance" type="button" title={title} aria-label={`Use max collateral. ${title}`} onClick={onMax}>{content}</button>
+    : <span className="asset-balance" title={title} aria-label={title}>{content}</span>;
+}
+
 export function AmountField({ label, unit, value, change, max, decimals = 6, selector }: {
   label: string; unit: string; value: string; change: (value: string) => void; max?: bigint; decimals?: number;
   selector?: ReactNode;
@@ -37,9 +57,12 @@ export function AmountField({ label, unit, value, change, max, decimals = 6, sel
   const id = useId();
   const invalid = value !== "" && amount(value, decimals) === null;
   return <div className="amount-field">
-    <div className="amount-label"><label htmlFor={id}>{label}</label>{max != null && max > 0n &&
-      <button className="text-button" type="button" aria-label={`Max ${label.toLowerCase()}`}
-        onClick={() => change(inputUnits(max, decimals))}>Max</button>}</div>
+    <div className="amount-label"><label htmlFor={id}>{label}</label>
+      {selector && max != null
+        ? <CollateralBalance balance={max} unit={unit} decimals={decimals} onMax={() => change(inputUnits(max, decimals))} />
+        : max != null && max > 0n && <button className="text-button" type="button" aria-label={`Max ${label.toLowerCase()}`}
+          onClick={() => change(inputUnits(max, decimals))}>Max</button>}
+    </div>
     <div className="amount-input"><input id={id} value={value} onChange={event => change(event.target.value)}
       aria-invalid={invalid} aria-describedby={invalid ? `${id}-error` : undefined}
       inputMode={decimals ? "decimal" : "numeric"} autoComplete="off" placeholder="0" />
@@ -71,12 +94,17 @@ function Action({ props, reason, action }: { props: TicketProps; reason?: string
 function WalletBalance({ view, collateral = false }: Pick<TicketProps, "view"> & { collateral?: boolean }) {
   if (!view.balances) return null;
   const preprod = view.config?.network === "preprod";
-  return <p className="field-note">Wallet balance {collateral
-    ? `${units(view.balances.collateral, view.decimals)} ${view.token}` : adaText(view.balances.lovelace)}
-    {preprod && collateral && view.balances.collateral === 0n &&
-      <> · <a href="https://testnet-preprod.minswap.org/" target="_blank" rel="noreferrer">Get {view.token} ↗</a></>}
-    {preprod && view.balances.lovelace === 0n &&
-      <> · <a href="https://docs.cardano.org/cardano-testnets/tools/faucet" target="_blank" rel="noreferrer">Get test ADA ↗</a></>}
+  const asset = preprod && collateral && view.balances.collateral === 0n && view.feed?.source.base;
+  const faucet = preprod && view.balances.lovelace === 0n;
+  if (collateral && !asset && !faucet) return null;
+  return <p className="field-note">
+    {!collateral && <>Wallet balance {adaText(view.balances.lovelace)}</>}
+    {asset && <a href={`https://testnet-preprod.minswap.org/swap?cA=&tA=&cB=${asset.policyId}&tB=${asset.tokenName}`}
+      target="_blank" rel="noreferrer">Get {view.token} ↗</a>}
+    {faucet && <>
+      {(!collateral || asset) && " · "}
+      <a href="https://docs.cardano.org/cardano-testnets/tools/faucet" target="_blank" rel="noreferrer">Get test ADA ↗</a>
+    </>}
   </p>;
 }
 
@@ -89,10 +117,12 @@ function LoanTerms({ collateral, debt, price }: {
       <Metric label="Health factor">{healthFactor(collateral, price, debt)}</Metric>
     </div>}
     <div className="detail-rows">
+      <Metric label="Loan duration">No fixed term</Metric>
+      <Metric label="Annual interest">0%</Metric>
+      <Metric label="One-time origination fee">{LENDING_RISK.originationFeeBps / 100}%</Metric>
       <Metric label="Max LTV" title="Maximum loan to value">{LENDING_RISK.maxLtvBps / 100}%</Metric>
       <Metric label="Liquidation threshold">{LENDING_RISK.liquidationLtvBps / 100}%</Metric>
       <Metric label="Liquidation bonus">{LENDING_RISK.liquidationBonusBps / 100}%</Metric>
-      <Metric label="Origination fee">{LENDING_RISK.originationFeeBps / 100}%</Metric>
     </div>
   </section>;
 }
@@ -123,7 +153,9 @@ export function CollateralPreview({ view, onSelect, children }: Pick<TicketProps
     <section className="lending-ticket">
       <h2>New loan</h2>
       <div className="amount-field">
-        <div className="amount-label">Collateral</div>
+        <div className="amount-label">Collateral
+          {view.balances && <CollateralBalance balance={view.balances.collateral} unit={view.token} decimals={view.decimals} />}
+        </div>
         <div className="amount-input">
           {pending ? <LoadingValue /> : "—"}
           <CollateralPicker view={view} onSelect={onSelect} disabled={false} />
@@ -231,6 +263,7 @@ export function BorrowTicket(props: TicketProps & { preview: boolean; children: 
       {quote && <>
         <Metric label="Origination fee">{adaText(quote.fee)}</Metric>
         <Metric label={current ? "You receive" : "Est. proceeds"}>{adaText(quote.received)}</Metric>
+        <Metric label="You repay">{adaText(debt)}</Metric>
       </>}
     </div>
     {preview ? <p role="status" className={reason ? "action-note" : "preview-result"}>

@@ -165,7 +165,7 @@ export function useLending(session: Session | null, revision: number, pair: Nati
     let checkingWallet = false;
     let cached: Connection | undefined;
     setData(previous => ({ scope, snapshot: matchingSnapshot(previous, scope) }));
-    if (!config || pair === "usdcx-ada-v2") return;
+    if (!config || (pair === "usdcx-ada-v2" && !session)) return;
     const active = config;
     function walletFailed() {
       if (!abort.signal.aborted) setData(previous => ({

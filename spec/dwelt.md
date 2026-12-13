@@ -193,7 +193,7 @@ origination fee   = ceil(D × 50 / 10,000)
 borrower proceeds = D − origination fee
 ```
 
-The borrower signs to open the loan. Proceeds must be positive. Cash falls by the proceeds and debt rises by the gross principal. For example, collateral worth 100 ADA supports at most 60 ADA of debt when the pool has enough cash. Drawing 40 ADA pays out 39.8 ADA before network fees and the separate loan deposit.
+The borrower signs to open the loan. Loans have no fixed due date. Borrowers can repay at any time while the position remains open. Proceeds must be positive. Cash falls by the proceeds and debt rises by the gross principal. For example, collateral worth 100 ADA supports at most 60 ADA of debt when the pool has enough cash. Drawing 40 ADA pays out 39.8 ADA before network fees and the separate loan deposit.
 
 | Action | Requires a fresh TWAP | Rule |
 | --- | --- | --- |

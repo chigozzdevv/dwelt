@@ -70,7 +70,27 @@ body { font-size: 14px; font-variant-numeric: tabular-nums; }
 .collateral-picker select:is(:hover, :focus-visible):not(:disabled) { border-color: var(--mint); color: var(--mint); }
 .collateral-picker select:disabled { opacity: .65; cursor: wait; }
 .collateral-picker svg { position: absolute; right: 10px; pointer-events: none; }
-.amount-input .collateral-picker select { font-size: 16px; }
+.amount-field { --asset-width: 106px; }
+.amount-input .collateral-picker select { width: var(--asset-width); font-size: 16px; }
+.asset-balance {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  width: var(--asset-width);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  min-height: 22px;
+}
+.asset-balance svg { flex: none; }
+.asset-balance span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+button.asset-balance { color: var(--mint); }
+button.asset-balance:hover span { text-decoration: underline; text-underline-offset: 3px; }
 h1 { font-size: clamp(28px, 2.5vw, 34px); font-weight: 550; letter-spacing: -.045em; line-height: 1.15; }
 h2 { font-size: 18px; font-weight: 560; letter-spacing: -.028em; }
 .metric { display: grid; gap: 7px; min-width: 0; }
