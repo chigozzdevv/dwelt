@@ -235,22 +235,21 @@ function Landing() {
         <h1>Trust-minimized TWAP Oracle for <span>Cardano DeFi</span></h1>
         <p className="lede">Dwelt gives Cardano tokens a price that DeFi protocols can build on.</p>
         <Actions />
-        <iframe
-          className="demo-video"
-          src="https://www.youtube.com/embed/s0MtlvH5VeU"
-          title="Dwelt — A Trust-Minimized TWAP Oracle for Cardano"
-          width="701"
-          height="394"
-          loading="lazy"
-          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-          referrerPolicy="strict-origin-when-cross-origin"
-          allowFullScreen
-        />
       </section>
 
       <section className="wrap facts" aria-label="Native feed defaults">
         {facts.map(([figure, text]) => <div key={text}><strong>{figure}</strong><p>{text}</p></div>)}
       </section>
+
+      <iframe
+        className="wrap demo-video"
+        src="https://www.youtube.com/embed/s0MtlvH5VeU"
+        title="Dwelt — A Trust-Minimized TWAP Oracle for Cardano"
+        loading="lazy"
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+        referrerPolicy="strict-origin-when-cross-origin"
+        allowFullScreen
+      />
 
       <section className="section" id="how">
         <div className="wrap">

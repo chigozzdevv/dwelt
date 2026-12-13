@@ -6,17 +6,6 @@
 .lede { font-size: clamp(16px, 1.32vw, 18px); line-height: 1.55; color: #b6c3c3; letter-spacing: -.018em; margin-top: 16px; text-wrap: pretty; }
 .hero .lede { text-wrap: balance; margin: 21px auto 0; }
 .hero .actions { justify-content: center; }
-.demo-video {
-  display: block;
-  width: min(100%, 701px);
-  height: auto;
-  aspect-ratio: 16 / 9;
-  margin: clamp(28px, 3.5vw, 48px) auto 0;
-  border: 0;
-  border-radius: 14px;
-  background: var(--panel);
-  box-shadow: 0 0 0 1px var(--line);
-}
 .actions { display: flex; align-items: center; gap: 12px; margin-top: 30px; }
 .actions .btn { min-height: 46px; font-weight: 545; font-size: 14px; padding-inline: 22px; }
 .btn-solid svg { transition: transform .2s; }
@@ -37,6 +26,17 @@
 .facts strong { font-size: clamp(24px, 2.2vw, 32px); letter-spacing: -.042em; line-height: 1.2; font-weight: 525; white-space: nowrap; }
 .facts p, .lane p, .guard span + span { margin-top: 9px; color: var(--muted); line-height: 1.5; letter-spacing: -.012em; text-wrap: pretty; }
 .facts p { max-width: 22ch; font-size: 15px; text-wrap: balance; }
+
+.demo-video {
+  display: block;
+  aspect-ratio: 16 / 9;
+  margin-top: clamp(40px, 5vw, 72px);
+  border: 0;
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
 .section .wrap { padding-block: clamp(70px, 7vw, 106px); }
 .section + .section .wrap, .foot { border-top: 1px solid var(--rule); }
 .section h2 { font-size: clamp(29px, 2.7vw, 38px); line-height: 1.16; letter-spacing: -.046em; font-weight: 530; text-wrap: balance; }
