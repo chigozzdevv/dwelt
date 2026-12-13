@@ -6,6 +6,7 @@ import {
   type BuiltTx,
   MeshWallet,
   type NetworkInput,
+  type UTxO,
   YaciProvider,
 } from "@meshsdk/core";
 
@@ -113,6 +114,20 @@ export function loadEnv(
   };
 }
 
+class BlockfrostReader extends BlockfrostProvider {
+  // Mesh's address reader returns [] on transport errors, hiding failures from the backup provider.
+  override async fetchAddressUTxOs(address: string, asset?: string): Promise<UTxO[]> {
+    const path = `addresses/${address}/utxos` + (asset ? "/" + asset : "");
+    const outputs: UTxO[] = [];
+    for (let page = 1; ; page++) {
+      const rows = await this.get(`${path}?count=100&page=${page}`);
+      if (!Array.isArray(rows)) throw new Error("Invalid Blockfrost address response.");
+      outputs.push(...await Promise.all(rows.map(row => this["toUTxO"](row, row.tx_hash))));
+      if (rows.length < 100) return outputs;
+    }
+  }
+}
+
 export function createProvider(config: ProviderConfig, signal?: AbortSignal): ChainProvider {
   if (config.kind === "koios") return new KoiosPreprodProvider(config.token);
   if (config.kind === "yaci") {
@@ -120,7 +135,8 @@ export function createProvider(config: ProviderConfig, signal?: AbortSignal): Ch
       ? new YaciProvider(config.url, config.adminUrl)
       : new YaciProvider(config.url);
   }
-  const provider = new BlockfrostProvider(config.projectId ?? config.url);
+  const Provider = signal ? BlockfrostReader : BlockfrostProvider;
+  const provider = new Provider(config.projectId ?? config.url);
   if (!config.projectId || signal) {
     const transport = Object.getOwnPropertyDescriptor(provider, "_axiosInstance")?.value;
     if (!transport?.defaults || !transport.interceptors?.request) {

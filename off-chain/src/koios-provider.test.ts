@@ -2,11 +2,42 @@ import { KoiosProvider } from "@meshsdk/core";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { KoiosPreprodProvider } from "./koios-provider.js";
-import { loadEnv, providerError, providerName, publicProvider } from "./node.js";
+import { feedSources } from "./feed-failover.js";
+import { createProvider, loadEnv, providerError, providerName, publicProvider } from "./node.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+});
+
+it("retries a failed Blockfrost address read on Koios but preserves an actual empty address", async () => {
+  const primary = createProvider({ kind: "blockfrost", url: "https://example.test/api/v0" }, AbortSignal.timeout(8_000));
+  const backup = new KoiosPreprodProvider();
+  const transport = Object.getOwnPropertyDescriptor(primary, "_axiosInstance")!.value;
+  const get = vi.spyOn(transport, "get").mockRejectedValueOnce({ status: 503 })
+    .mockResolvedValueOnce({ status: 200, data: [] });
+  const lookup = vi.spyOn(backup, "fetchAddressUTxOs").mockResolvedValue([]);
+  const fromSource = feedSources(primary, backup);
+  const read = () => fromSource(p => p.fetchAddressUTxOs("addr_test", "asset"));
+  await expect(read()).resolves.toEqual([]);
+  expect(lookup).toHaveBeenCalledWith("addr_test", "asset");
+  await expect(read()).resolves.toEqual([]);
+  expect(lookup).toHaveBeenCalledOnce();
+  expect(get).toHaveBeenCalledTimes(2);
+});
+
+it("discards partial address pages on errors and stops after the last short page", async () => {
+  const provider = createProvider({ kind: "blockfrost", url: "https://example.test/api/v0" }, AbortSignal.timeout(8_000));
+  const row = { address: "addr_test", tx_hash: "a".repeat(64), amount: [{ unit: "lovelace", quantity: "123" }] };
+  const page = Array.from({ length: 100 }, (_, output_index) => ({ ...row, output_index }));
+  const request = vi.spyOn(provider, "get").mockResolvedValueOnce(page).mockRejectedValueOnce({ code: "ETIMEDOUT" })
+    .mockResolvedValueOnce(page).mockResolvedValueOnce([{ ...row, output_index: 100 }]);
+  await expect(provider.fetchAddressUTxOs("addr_test")).rejects.toMatchObject({ code: "ETIMEDOUT" });
+  const outputs = await provider.fetchAddressUTxOs("addr_test");
+  expect(outputs).toHaveLength(101);
+  expect(outputs[100]).toMatchObject({ input: { txHash: row.tx_hash, outputIndex: 100 }, output: { amount: row.amount } });
+  expect(request).toHaveBeenCalledTimes(4);
+  expect(request).toHaveBeenLastCalledWith("addresses/addr_test/utxos?count=100&page=2");
 });
 
 it("preserves the exact asset and requested page when loading its history", async () => {
