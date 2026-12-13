@@ -1,7 +1,10 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { MAINNET_FEEDS, pairId, POOL_WINDOW_MS, type MainnetFeed } from "./feed-catalog.js";
 import { shareFeedRead } from "./feed-failover.js";
 import { MAX_TIP_AGE_MS, readMainnetPools, type PoolSample } from "./mainnet-pools.js";
-import { readPoolHistory, type PoolPoint } from "./pool-history.js";
+import { matchesSample, parsePool } from "./pool-data.js";
+import { poolAverages, readPoolHistory, type PoolPoint } from "./pool-history.js";
 import { PRICE_SCALE } from "./price-scale.js";
 import { costToMove } from "./pricing.js";
 
@@ -21,11 +24,6 @@ type History = {
   retryAt?: number;
 };
 
-function matches(point: PoolPoint, sample: PoolSample) {
-  return point.output === sample.poolOutRef && point.spot === sample.spot &&
-    point.depth === sample.depth && point.timeMs === sample.poolTimeMs;
-}
-
 export function poolService(load = readMainnetPools, backfill = readPoolHistory, now = Date.now) {
   const history = new Map<string, History>();
   const active = new Set<Promise<void>>();
@@ -33,6 +31,7 @@ export function poolService(load = readMainnetPools, backfill = readPoolHistory,
   let checkedAtMs = 0;
   let nextRead = 0;
   let failed = false;
+  let dirty = false;
 
   const update = shareFeedRead(async () => {
     const started = now();
@@ -41,6 +40,7 @@ export function poolService(load = readMainnetPools, backfill = readPoolHistory,
       checkedAtMs = now();
       nextRead = started + refreshMs;
       failed = false;
+      dirty = true;
     } catch (error) {
       reportFailure("Mainnet pool prices", error);
       failed = true;
@@ -65,8 +65,9 @@ export function poolService(load = readMainnetPools, backfill = readPoolHistory,
     entry.sample = sample;
     const task = backfill(feed, sample, entry.points).then(points => {
       const last = points.at(-1);
-      if (!last || !matches(last, sample)) throw new Error("History does not match the current pool.");
+      if (!last || !matchesSample(last, sample)) throw new Error("History does not match the current pool.");
       entry.points = points;
+      dirty = true;
     }).catch(error => {
       reportFailure(feed.baseSymbol + "/ADA history", error);
       entry.retryAt = now() + retryMs;
@@ -102,10 +103,96 @@ export function poolService(load = readMainnetPools, backfill = readPoolHistory,
     } as const;
   }
 
+  function withHistory(data: ReturnType<typeof snapshot>, entry?: History) {
+    const points = entry?.points ?? [];
+    const last = points.at(-1);
+    const current = last && matchesSample(last, data.sample);
+    const status = !data.sample || entry?.retryAt ? "unavailable" : entry?.ready || !current ? "loading" : "ready";
+    return {
+      ...data, windowMs: POOL_WINDOW_MS, poolTwap: current ? last.twap : null,
+      history: { status, points: data.sample && (current || !last || last.timeMs < data.sample.poolTimeMs) ? points : [] },
+    } as const;
+  }
+
+  function restore(file: string) {
+    try {
+      const rows = JSON.parse(readFileSync(file, "utf8"));
+      if (!Array.isArray(rows) || rows.length !== MAINNET_FEEDS.length) return;
+      const time = rows[0]?.checkedAtMs;
+      if (!Number.isSafeInteger(time) || time > now() || now() - time >= maxCacheMs) return;
+      for (const feed of MAINNET_FEEDS) {
+        const row = rows.find(item => item?.id === pairId(feed));
+        if (!row?.sample || row.checkedAtMs !== time) continue;
+        const data = parsePool(JSON.stringify(row), feed);
+        if (!data.sample) continue;
+        checkedAtMs = time;
+        failed = true;
+        latest.set(feed.baseSymbol, data.sample);
+        if (data.history.status === "ready") {
+          history.set(feed.baseSymbol, { sample: data.sample, points: poolAverages(data.history.points) });
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") reportFailure("Pool cache", error);
+    }
+  }
+
+  function start(cacheDir?: string) {
+    const file = cacheDir && join(cacheDir, "dwelt-pools.json");
+    if (file && !latest.size) restore(file);
+    function persist() {
+      if (!file || !cacheDir || !dirty) return;
+      dirty = false;
+      try {
+        const rows = MAINNET_FEEDS.map(feed => withHistory(snapshot(feed), history.get(feed.baseSymbol)));
+        const temp = file + "." + process.pid + ".tmp";
+        mkdirSync(cacheDir, { recursive: true });
+        writeFileSync(temp, JSON.stringify(rows, (_, value) => typeof value === "bigint" ? value.toString() : value));
+        renameSync(temp, file);
+      } catch (error) {
+        reportFailure("Pool cache", error);
+      }
+    }
+
+    let cursor = 0;
+    let stopped = false;
+    let checking = false;
+    async function warm() {
+      if (checking) return;
+      checking = true;
+      try {
+        await refresh();
+        if (stopped) return;
+        persist();
+        if (active.size || now() - checkedAtMs >= maxCacheMs) return;
+        for (let i = 0; i < MAINNET_FEEDS.length; i++) {
+          const feed = MAINNET_FEEDS[cursor];
+          cursor = (cursor + 1) % MAINNET_FEEDS.length;
+          const sample = latest.get(feed.baseSymbol);
+          if (sample && archive(feed, sample).ready) break;
+        }
+      } finally {
+        checking = false;
+      }
+    }
+    void warm();
+    const timer = setInterval(warm, 5_000);
+    timer.unref();
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      persist();
+    };
+  }
+
   return {
-    async list() {
+    start,
+    async list(includeHistory = false) {
       await refresh();
-      return MAINNET_FEEDS.map(snapshot);
+      return MAINNET_FEEDS.map(feed => {
+        const data = snapshot(feed);
+        return includeHistory ? withHistory(data, history.get(feed.baseSymbol)) : data;
+      });
     },
     async detail(feed: MainnetFeed, waitForHistory = false) {
       await refresh(feed.baseSymbol);
@@ -121,14 +208,7 @@ export function poolService(load = readMainnetPools, backfill = readPoolHistory,
         data = snapshot(feed);
         entry = data.sample ? archive(feed, data.sample) : undefined;
       }
-      const status = !entry || entry.retryAt ? "unavailable" : entry.ready ? "loading" : "ready";
-      const points = entry?.points ?? [];
-      const last = points.at(-1);
-      const current = last && data.sample && matches(last, data.sample);
-      return {
-        ...data, windowMs: POOL_WINDOW_MS, poolTwap: current ? last.twap : null,
-        history: { status, points: current || !data.sample || !last || last.timeMs < data.sample.poolTimeMs ? points : [] },
-      } as const;
+      return withHistory(data, entry);
     },
   };
 }

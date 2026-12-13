@@ -168,15 +168,17 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
         res.setHeader("Allow", "GET");
         return json(res, 405, { message: "Pool prices are read-only." });
       }
-      const waitForHistory = path.pathname !== mainnetPath && path.search === "?wait=history";
-      if (path.search && !waitForHistory) return json(res, 400, { message: "Use a listed pool identifier." });
-      if (path.pathname === mainnetPath) {
-        const prices = await pools.list();
+      const catalogue = path.pathname === mainnetPath;
+      if (path.search && path.search !== (catalogue ? "?history=cached" : "?wait=history")) {
+        return json(res, 400, { message: "Use a listed pool identifier." });
+      }
+      if (catalogue) {
+        const prices = await pools.list(path.search === "?history=cached");
         return json(res, prices.some(price => price.sample) ? 200 : 503, prices);
       }
       const feed = MAINNET_FEEDS.find(item => path.pathname === mainnetPath + "/" + pairId(item));
       if (!feed) return json(res, 404, { message: "Unknown pool." });
-      const result = await pools.detail(feed, waitForHistory);
+      const result = await pools.detail(feed, path.search === "?wait=history");
       return json(res, result.sample ? 200 : 503, result);
     }
     const active = connection();
@@ -288,10 +290,12 @@ export default defineConfig({
     name: "dwelt-demo",
     configureServer(server) {
       server.middlewares.use(demoApi);
+      server.httpServer?.once("close", pools.start(server.config.cacheDir));
       server.httpServer?.once("close", closeHistory);
     },
     configurePreviewServer(server) {
       server.middlewares.use(demoApi);
+      server.httpServer.once("close", pools.start(server.config.cacheDir));
       server.httpServer.once("close", closeHistory);
     },
   }],

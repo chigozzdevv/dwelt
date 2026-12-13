@@ -272,10 +272,12 @@ curl -N https://dwelt.trydepth.xyz/v1/feeds/tUSDM-ADA/stream
 | `/api/feeds` | Network, manifest, feed identity and current reading |
 | `/api/demo/native-history` | Verified price series, synchronization status and gaps |
 | `/api/demo/lending-config` | Lending deployment and native feed identity |
-| `/api/feeds/mainnet` | Read-only pool catalogue with price, depth and status |
+| `/api/feeds/mainnet` | Read-only pool catalogue with price, depth and status. Add `?history=cached` to include the charts the server has already prepared. |
 | `/api/feeds/mainnet/night-ada` | Spot price, depth and linked reserve history. If history is loading, repeat with `?wait=history` to wait up to eight seconds for it. |
 
 The [mainnet pool views](../off-chain/src/pool-service.ts) compute prices from pool outputs off-chain. Their 30-minute average requires linked history and at least two reserve changes. They carry no Dwelt feed NFT and cannot authorize Preprod loans.
+
+The demo server refreshes pool prices together every 30 seconds and prepares linked histories in the background. After a restart, it marks cached prices as delayed until the next successful check. It discards snapshots ten minutes after their last successful check.
 
 ## Signed reports
 

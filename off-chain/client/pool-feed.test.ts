@@ -6,7 +6,8 @@ import { poolService } from "../src/pool-service.js";
 import { displayPrice } from "../src/price-scale.js";
 import { selectedFeed } from "./feed-requests";
 import { FeedPicker } from "./feed-picker";
-import { cachedPool, parsePool, prefetchPools } from "./pool-feed";
+import { parsePool } from "../src/pool-data.js";
+import { cachedPool, prefetchPools } from "./pool-feed";
 
 const stringify = (data: unknown) => JSON.stringify(data, (_, value) => typeof value === "bigint" ? value.toString() : value);
 
@@ -69,21 +70,27 @@ it("prefetches quotes in one batch and only reuses a chart for the same pool out
   const sample = { poolTimeMs: now, tipTimeMs: now, blockHeight: 100, depth: 90_000_000_000n,
     poolOutRef: "a".repeat(64) + "#1", spot: 500_000_000_000n };
   const point = { spot: sample.spot, timeMs: now, depth: sample.depth, output: sample.poolOutRef, twap: null };
-  const service = poolService(async () => new Map([["NIGHT", sample], ["LQ", sample]]), async () => [point], () => now);
+  const quotes = async () => new Map([["NIGHT", sample], ["LQ", sample], ["MIN", sample]]);
+  const service = poolService(quotes, async () => [point], () => now);
   const stored = await service.detail(POOLS.NIGHT, true);
   const getItem = vi.fn(() => stringify(stored));
-  vi.stubGlobal("sessionStorage", { getItem });
+  const setItem = vi.fn();
+  vi.stubGlobal("sessionStorage", { getItem, setItem });
   try {
     expect(cachedPool(POOLS.NIGHT, now)?.history.status).toBe("ready");
     expect(cachedPool(POOLS.LQ, now)).toBeUndefined();
     expect(cachedPool(POOLS.NIGHT, now - 1)).toBeUndefined();
     now += 5_000;
-    const rows = (await service.list()).map(row => ({ ...row, checkedAtMs: now }));
+    const warmed = poolService(quotes, async () => [point], () => now);
+    await warmed.detail(POOLS.MIN, true);
+    const rows = await warmed.list(true);
     const request = vi.fn(async () => new Response(stringify(rows)));
     vi.stubGlobal("fetch", request);
     await Promise.all([prefetchPools(), prefetchPools()]);
     expect(request).toHaveBeenCalledTimes(1);
-    expect(request).toHaveBeenCalledWith("/api/feeds/mainnet", expect.anything());
+    expect(request).toHaveBeenCalledWith("/api/feeds/mainnet?history=cached", expect.anything());
+    expect(cachedPool(POOLS.MIN, now)?.history).toEqual({ status: "ready", points: [point] });
+    expect(setItem).toHaveBeenCalledWith("dwelt:mainnet-pool:min-ada", expect.any(String));
     expect(cachedPool(POOLS.LQ, now)).toMatchObject({ sample, poolTwap: null, history: { points: [] } });
     expect(cachedPool(POOLS.NIGHT, now)?.history.points).toEqual([point]);
     const output = "b".repeat(64) + "#1";

@@ -1,6 +1,9 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { mConStr0, serializeData } from "@meshsdk/core";
 import { afterEach, expect, it, vi } from "vitest";
-import { POOLS } from "./feed-catalog.js";
+import { MAINNET_FEEDS, POOLS } from "./feed-catalog.js";
 import { ADA, assetData, PRICE_SCALE } from "./pool.js";
 import { poolAverages, poolHistory, readPoolHistory } from "./pool-history.js";
 import { poolService } from "./pool-service.js";
@@ -34,6 +37,93 @@ const current = { spot: 3n * PRICE_SCALE, depth: reserve * 3n, poolOutRef: hash(
   poolTimeMs, tipTimeMs: poolTimeMs, blockHeight: 1234 };
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("restores verified charts as delayed until rechecked and discards expired snapshots", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dwelt-pools-"));
+  const samples = new Map([[feed.baseSymbol, current]]);
+  const points = poolHistory(feed, current, transactions);
+  const backfill = vi.fn(async () => points);
+  const fresh = poolService(async () => samples, backfill, () => poolTimeMs);
+  const stop = fresh.start(dir);
+  try {
+    await fresh.detail(feed, true);
+    stop();
+    const check = Promise.withResolvers<typeof samples>();
+    const restored = poolService(() => check.promise, backfill, () => poolTimeMs + 1_000);
+    const close = restored.start(dir);
+    try {
+      expect(await restored.detail(feed)).toMatchObject({
+        status: "delayed", sample: current, history: { status: "ready", points },
+      });
+      check.resolve(samples);
+      await check.promise;
+      expect((await restored.detail(feed)).status).toBe("recent");
+      expect(backfill).toHaveBeenCalledTimes(1);
+    } finally {
+      close();
+    }
+    const offline = poolService(async () => new Map(), backfill, () => poolTimeMs + 601_000);
+    const finish = offline.start(dir);
+    try {
+      expect(await offline.detail(feed)).toMatchObject({ sample: null, poolTwap: null, history: { points: [] } });
+    } finally {
+      finish();
+    }
+  } finally {
+    stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("warms every pool before selection and skips unchanged outputs on subsequent passes", async () => {
+  vi.useFakeTimers({ now: poolTimeMs });
+  const quotes = vi.fn(async () => new Map(MAINNET_FEEDS.map(item => [item.baseSymbol, current])));
+  const points = poolHistory(feed, current, transactions);
+  const backfill = vi.fn(async () => points);
+  const service = poolService(quotes, backfill);
+  const stop = service.start();
+  try {
+    await vi.advanceTimersByTimeAsync(100_000);
+    expect(quotes).toHaveBeenCalledTimes(4);
+    expect(backfill).toHaveBeenCalledTimes(MAINNET_FEEDS.length);
+    for (const item of MAINNET_FEEDS) {
+      expect((await service.detail(item)).history).toEqual({ status: "ready", points });
+    }
+    stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(quotes).toHaveBeenCalledTimes(4);
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});
+
+it("keeps a foreground read available while a background pool is slow", async () => {
+  vi.useFakeTimers({ now: poolTimeMs });
+  const pending = Promise.withResolvers<void>();
+  const points = poolHistory(feed, current, transactions);
+  const backfill = vi.fn(async () => points).mockImplementationOnce(async () => {
+    await pending.promise;
+    return points;
+  });
+  const service = poolService(async () => new Map(MAINNET_FEEDS.map(item => [item.baseSymbol, current])), backfill);
+  const stop = service.start();
+  try {
+    await vi.advanceTimersByTimeAsync(15_000);
+    const catalogue = await service.list(true);
+    expect(catalogue.find(item => item.id === "lq-ada")).toMatchObject({
+      sample: current, poolTwap: null, history: { status: "loading", points: [] },
+    });
+    expect(backfill).toHaveBeenCalledTimes(1);
+    expect((await service.detail(POOLS.NIGHT)).history.status).toBe("loading");
+    expect((await service.detail(POOLS.LQ, true)).history.status).toBe("ready");
+    expect(backfill).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    pending.resolve();
+    vi.useRealTimers();
+  }
+});
 
 it("walks predecessors from the pinned head and time-weights the prior states only", () => {
   const points = poolHistory(feed, current, transactions.toReversed());
@@ -154,6 +244,8 @@ it("never presents the previous average as the current price while history catch
   await service.detail(feed);
   now += 31_000;
   samples.set(feed.baseSymbol, { ...current, poolOutRef: hash(4) + "#1", poolTimeMs: now, tipTimeMs: now });
+  const catalogue = await service.list(true);
+  expect(catalogue.find(item => item.id === "min-ada")).toMatchObject({ poolTwap: null, history: { status: "loading" } });
   const data = await service.detail(feed);
   expect(data.history.status).toBe("loading");
   expect(data.history.points).toHaveLength(3);
