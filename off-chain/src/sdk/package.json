@@ -1,7 +1,8 @@
 {
-  "name": "@chigozzdev/dwelt-sdk",
+  "name": "dwelt-sdk",
   "version": "0.1.0",
-  "description": "Read and subscribe to Dwelt native price feeds on Cardano Preprod",
+  "description": "Read price history and subscribe to Dwelt oracle feeds on Cardano Preprod",
+  "keywords": ["cardano", "oracle", "twap", "dwelt"],
   "type": "module",
   "exports": {
     ".": {

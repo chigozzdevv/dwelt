@@ -34,6 +34,7 @@ api: _install
 sdk: _install
     @npm exec -- tsc src/sdk/index.ts --outDir dist/sdk --declaration --module NodeNext --target ES2022 --skipLibCheck --strict
     @cp src/sdk/package.json dist/sdk/
+    @awk '/^## Developer quickstart$/ { print "# Dwelt SDK"; sdk=1; next } /^### Aiken$/ { exit } sdk' ../README.md > dist/sdk/README.md
     @npm pack ./dist/sdk --silent --ignore-scripts --pack-destination dist
 
 # Run a Dwelt CLI command and pass its arguments unchanged.

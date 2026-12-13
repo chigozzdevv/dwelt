@@ -20,20 +20,12 @@ Read [tMIN/ADA](https://dwelt.trydepth.xyz/v1/feeds/tMIN-ADA) or [tUSDM/ADA](htt
 
 ### TypeScript
 
-Build the SDK from the repository root with [just](https://just.systems), Node.js 22.12+ and npm.
-
 ```sh
-just -f off-chain/Justfile sdk
-```
-
-Install the package in your app.
-
-```sh
-npm install /path/to/dwelt/off-chain/dist/chigozzdev-dwelt-sdk-0.1.0.tgz
+npm install dwelt-sdk
 ```
 
 ```ts
-import { Dwelt } from "@chigozzdev/dwelt-sdk";
+import { Dwelt } from "dwelt-sdk";
 
 const dwelt = new Dwelt({ network: "preprod" });
 const unsubscribe = dwelt.subscribe("tUSDM/ADA", reading => {
