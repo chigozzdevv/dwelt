@@ -34,15 +34,15 @@ function checkPair(pair: NativePair, feed: NativeFeedDeployment) {
 export async function loadConfig(signal: AbortSignal, pair: NativePair): Promise<DemoConfig> {
   const res = await nativeRequests[pair].config.read(signal);
   if (pair === "tusdm-ada" && res.status === 503 && (await res.json().catch(() => null))?.code === "not_deployed") {
-    throw new PendingDeployment("Waiting for the tUSDM/ADA deployment on Preprod.");
+    throw new PendingDeployment("tUSDM/ADA is coming soon.");
   }
-  if (!res.ok) throw new FeedError("Could not load the feed configuration. Retrying…");
+  if (!res.ok) throw new FeedError("Could not load the feed. Retrying…");
   const config: DemoConfig = await res.json();
   const { feed, deployment, nativeIdentity, network } = config;
   if ((pair && (!feed || network !== "preprod")) || (feed && feed.network !== network) ||
       (nativeIdentity && nativeIdentity.feedName !== feed?.feedName) ||
       (deployment && (deployment.kind !== "lending" || deployment.network !== network || !feed || !sameFeed(deployment.feed, feed)))) {
-    throw new FeedError(`Could not verify the ${nativeRequests[pair].symbol}/ADA feed configuration.`);
+    throw new FeedError(`Could not verify the ${nativeRequests[pair].symbol}/ADA feed.`);
   }
   if (feed) checkPair(pair, feed);
   return config;
@@ -65,7 +65,7 @@ export async function loadSnapshot(signal: AbortSignal, pair: NativePair) {
   const text = await response.text();
   const snapshot = parseSnapshot(text, pair);
   signal.throwIfAborted();
-  try { sessionStorage.setItem(request.snapshotKey, text); } catch { /* Storage is optional. */ }
+  try { sessionStorage.setItem(request.snapshotKey, text); } catch {}
   return snapshot;
 }
 
@@ -204,8 +204,8 @@ export function collateralReading(config: DemoConfig | undefined, snapshot: Feed
   const pin = config?.nativeIdentity;
   let reading: PoolPriceReading | undefined;
   let status: keyof typeof labels = failed || (config && (!feed || !pin)) ? "unavailable" : "loading";
-  let error = config && !feed ? "No native feed is configured for this network."
-    : feed && !pin ? "Could not verify the configured feed identity." : undefined;
+  let error = config && !feed ? "No feed on this network."
+    : feed && !pin ? "Could not verify the feed identity." : undefined;
   const source = snapshot ?? saved;
   if (source && config && feed && pin) {
     const { identity, deployment, reading: candidate } = source;
@@ -217,7 +217,7 @@ export function collateralReading(config: DemoConfig | undefined, snapshot: Feed
       error = "The oracle response belongs to a different feed.";
     } else if (matches && !validReading(candidate, feed)) {
       status = "unavailable";
-      error = "The oracle returned an invalid native price reading.";
+      error = "Price verification failed.";
     } else if (matches) {
       reading = candidate;
       const age = BigInt(now) - reading.lastObservationMs;
@@ -261,7 +261,7 @@ export function useNativeFeed(pair: NativePair = "") {
   const saved = useMemo(() => savedSnapshot(pair), [pair]);
   const now = useClock();
   const result = collateralReading(config.value, snapshot.value, Boolean(snapshot.failed || config.failed), now, saved);
-  const configError = config.failed ? config.reason?.message ?? "Could not refresh the feed configuration. Retrying…" : undefined;
+  const configError = config.failed ? config.reason?.message ?? "Could not refresh the feed. Retrying…" : undefined;
   const feedError = result.reading || !config.value?.nativeIdentity ? result.feedError : snapshot.reason?.message ?? result.feedError;
   return { ...result, config: config.value, pendingDeployment, configError, feedError, now };
 }

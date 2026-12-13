@@ -153,7 +153,7 @@ function PoolFeed({ feed, onSelect }: { feed: MainnetFeed; onSelect: SelectPair 
       </aside>
     </div>
     {(failed || status === "Update delayed" || status === "Unavailable") &&
-      <p className="feed-warning" role="status">{sample ? "Showing the last pool reading. Retrying…" : "Could not verify the latest pool output. Retrying…"}</p>}
+      <p className="feed-warning" role="status">{sample ? "Showing the last verified price." : "Retrying…"}</p>}
   </>;
 }
 
@@ -179,7 +179,6 @@ function NativeFeed({ id, onSelect }: { id: NativePair; onSelect: SelectPair }) 
     </div>
     <section className="panel empty-panel" role="status">
       <h2>Coming soon</h2>
-      <p className="field-note">{configError}</p>
       <a href="/feeds" className="inline-link">View tMIN/ADA →</a>
     </section>
   </>;

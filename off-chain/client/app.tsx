@@ -134,7 +134,7 @@ function WalletMenu({ session, shown, show, onConnect, onDisconnect, busy }: {
             {available?.map(option => <button key={option.id} type="button" onClick={() => connect(option)}>
               {option.icon && <img src={option.icon} alt="" />}{option.name}
             </button>)}
-            {available?.length === 0 && <p role="status">No Cardano wallet detected. Open this page in a browser with a Cardano wallet extension enabled.</p>}
+            {available?.length === 0 && <p role="status">No Cardano wallet detected.</p>}
             {(failure || available?.length === 0) && <button type="button" onClick={() => setScan(n => n + 1)}>Scan again</button>}
           </>}
       </div>
@@ -161,7 +161,7 @@ function FeedDetails({ view }: { view: LendingView }) {
       <span>{status === "loading" ? <LoadingValue /> : <>{basis}{reading && ` · ${relativeTime(reading.lastObservationMs, view.now)}`}</>}</span>
       <a className="inline-link" href={view.pair ? `/feeds?pair=${view.pair}` : "/feeds"}>View feed ↗</a>
     </div>
-    {view.feedError && <p className="field-note" role="status">{view.feedError}</p>}
+    {!view.configError && view.feedError && <p className="field-note" role="status">{view.feedError}</p>}
     {view.feed && reading && <PoolChecks feed={view.feed} reading={reading} nested />}
   </section>;
 }
@@ -214,7 +214,7 @@ function Supplied({ view, session }: TicketProps) {
         : <Metric label="Pool value" loading={loading}>{pool ? adaText(pool.cash + pool.debt) : "—"}</Metric>}
       <Metric label={pool && !view.pool ? "Last share value" : "Share value"} loading={loading}>{pool && pool.shares > 0n ? adaText(quoteWithdrawal(pool, 1_000_000n)) : "—"}</Metric>
     </div>
-    <p className="field-note">Borrow fees accrue to the pool. Bad debt can reduce your supply. Withdrawals use available ADA.</p>
+    {pool && <p className="field-note">Bad debt can reduce your balance. Withdrawals depend on available ADA.</p>}
   </section>;
 }
 
@@ -386,8 +386,8 @@ function LendingMarket({ pair, select, session, setSession, pending, setPending,
         </div>
         {view.error ? <p className="lending-notice" role="status">{view.error}</p>
           : !view.config ? null
-          : !view.config.connected ? <p className="lending-notice" role="status">The chain provider is unavailable.</p>
-          : !preview && !view.config.deployment && <p className="lending-notice" role="status">The lending pool has not been deployed on this network.</p>}
+          : !view.config.connected ? <p className="lending-notice" role="status">Network unavailable.</p>
+          : !preview && !view.config.deployment && <p className="lending-notice" role="status">Lending unavailable on this network.</p>}
         {preview ? <CollateralPreview view={view} onSelect={select}>
           <FeedDetails view={view} />
         </CollateralPreview> : page === "markets" ? <Markets view={view} /> : page === "borrow" ? <>

@@ -54,9 +54,9 @@ it("only reports a pending deployment when the config endpoint explicitly confir
   try {
     const signal = new AbortController().signal;
     nativeRequests["tusdm-ada"].config.preload();
-    await expect(loadConfig(signal, "tusdm-ada")).rejects.toThrow("Waiting for the tUSDM/ADA deployment");
+    await expect(loadConfig(signal, "tusdm-ada")).rejects.toThrow("tUSDM/ADA is coming soon.");
     expect(request).toHaveBeenCalledTimes(1);
-    await expect(loadConfig(signal, "tusdm-ada")).rejects.toThrow("Could not load the feed configuration");
+    await expect(loadConfig(signal, "tusdm-ada")).rejects.toThrow("Could not load the feed. Retrying…");
   } finally { vi.unstubAllGlobals(); }
 });
 

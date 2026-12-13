@@ -90,8 +90,9 @@ export function LoanList(props: TicketProps) {
       <button type="button" aria-pressed={publicView} onClick={() => setPublic(true)}>Liquidations{eligible ? ` (${eligible.length})` : ""}</button>
     </div>
     {!rows?.length ? <p className="empty-panel">
-      {!publicView && !session ? "Connect your wallet to view your loans."
-        : !view.pool ? (view.poolLoading ? <LoadingValue /> : "Loan data unavailable.")
+      {view.poolLoading ? <LoadingValue />
+        : !publicView && !session ? "Connect your wallet to view your loans."
+        : !view.pool ? "Loan data unavailable."
         : !publicView && !view.balances ? view.walletError ?? <LoadingValue />
         : publicView && (view.status === "loading" || view.status === "checking") ? <LoadingValue />
         : publicView && !view.price ? "Liquidations require a fresh collateral price." : publicView ? "No loans eligible for liquidation." : "No open loans."}

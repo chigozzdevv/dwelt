@@ -123,9 +123,11 @@ export function CollateralPreview({ view, onSelect, children }: Pick<TicketProps
       <h2>New loan</h2>
       <div className="amount-field">
         <div className="amount-label">Collateral</div>
-        <div className="amount-input">—<CollateralPicker view={view} onSelect={onSelect} disabled={false} /></div>
+        <div className="amount-input">
+          {view.status === "loading" ? <LoadingValue /> : "—"}
+          <CollateralPicker view={view} onSelect={onSelect} disabled={false} />
+        </div>
       </div>
-      <p className="field-note">USDCx is for price checks only. Select tMIN or tUSDM to borrow ADA.</p>
       <button className="primary-button" disabled>Borrow ADA</button>
     </section>
     {children}
