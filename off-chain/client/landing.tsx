@@ -221,6 +221,38 @@ function Defences() {
   </div>;
 }
 
+function DemoVideo() {
+  const [state, setState] = useState<"preview" | "loading" | "ready">("preview");
+  const player = useRef<HTMLIFrameElement>(null);
+
+  useEffect(() => {
+    if (state !== "loading" || !player.current) return;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    player.current.focus({ preventScroll: true });
+    player.current.scrollIntoView({ block: "nearest", behavior: reducedMotion ? "instant" : "smooth" });
+  }, [state]);
+
+  return <div className="wrap demo-video" aria-busy={state === "loading"}>
+    {state === "preview" ? (
+      <button type="button" aria-label="Play the Dwelt demo" onClick={() => setState("loading")}>
+        <svg viewBox="0 0 40 40" aria-hidden="true">
+          <path d="M16 12.8a1 1 0 0 0-1.5.87v12.66a1 1 0 0 0 1.5.87l11-6.33a1 1 0 0 0 0-1.74z" />
+        </svg>
+      </button>
+    ) : (
+      <iframe
+        ref={player}
+        src="https://www.youtube.com/embed/s0MtlvH5VeU?autoplay=1&playsinline=1"
+        title="Dwelt — A Trust-Minimized TWAP Oracle for Cardano"
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+        referrerPolicy="strict-origin-when-cross-origin"
+        allowFullScreen
+        onLoad={() => setState("ready")}
+      />
+    )}
+  </div>;
+}
+
 function Landing() {
   useEffect(() => {
     document.title = "Dwelt: Trust-minimized TWAP Oracle for Cardano DeFi";
@@ -241,15 +273,7 @@ function Landing() {
         {facts.map(([figure, text]) => <div key={text}><strong>{figure}</strong><p>{text}</p></div>)}
       </section>
 
-      <iframe
-        className="wrap demo-video"
-        src="https://www.youtube.com/embed/s0MtlvH5VeU"
-        title="Dwelt — A Trust-Minimized TWAP Oracle for Cardano"
-        loading="lazy"
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-        referrerPolicy="strict-origin-when-cross-origin"
-        allowFullScreen
-      />
+      <DemoVideo />
 
       <section className="section" id="how">
         <div className="wrap">
