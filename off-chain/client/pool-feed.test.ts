@@ -10,7 +10,7 @@ import { cachedPool, parsePool, prefetchPools } from "./pool-feed";
 
 const stringify = (data: unknown) => JSON.stringify(data, (_, value) => typeof value === "bigint" ? value.toString() : value);
 
-it("groups by network and keeps versioned feed identities selectable", () => {
+it("lists one option per pair and keeps explicit oracle links scoped to the selected asset", () => {
   const picker = (id: string, network?: "devnet") => renderToStaticMarkup(createElement(FeedPicker,
     { id, name: "Pair", network, primary: "TEST/ADA", onSelect() {} }));
   for (const id of ["", "tusdm-ada", "tmin-ada-v2", "tusdm-ada-v2", "usdcx-ada-v2", "usdcx-ada"]) {
@@ -25,8 +25,9 @@ it("groups by network and keeps versioned feed identities selectable", () => {
     expect(groups[1].match(/<option /g)).toHaveLength(12);
     expect(groups[1].indexOf("DJED/ADA")).toBeLessThan(groups[1].indexOf("NIGHT/ADA"));
     expect(html).toContain(`value="${id}" selected=""`);
-    if (id.startsWith("usdcx-")) expect(html).not.toContain("Oracle version");
-    else expect(html).toContain(`aria-pressed="true" title="${id.endsWith("-v2") ? "V2" : "V1"} ·`);
+    expect(html).not.toMatch(/Oracle version|\bV[12]\b/);
+    if (id !== "tmin-ada-v2") expect(groups[0]).toContain('value=""');
+    if (id !== "tusdm-ada-v2") expect(groups[0]).toContain('value="tusdm-ada"');
   }
   expect(picker("", "devnet")).toContain("TEST/ADA");
   expect(picker("", "devnet")).not.toMatch(/Preprod|Oracle version/);
