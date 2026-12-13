@@ -5,7 +5,8 @@ import { LENDING_RISK, maximumDebt, quoteBorrow } from "../src/lending-quotes.js
 import { PRICE_SCALE } from "../src/price-scale.js";
 import type { Connection } from "./lending-client";
 import { units, type DemoNetwork } from "./market";
-import { sameWalletAccount, walletAccount, type Session } from "./wallet";
+import type { Session } from "./wallet";
+import { watchWallet } from "./wallet-refresh";
 import { pollWhileVisible, useNativeFeed, type DemoConfig } from "./native-feed";
 import { nativeRequests, type NativePair } from "./feed-requests";
 
@@ -141,18 +142,7 @@ async function loadPool(market: DweltLending, pair: NativePair, signal: AbortSig
   return snapshot;
 }
 
-async function walletBalances(session: Session | null, connection: Connection) {
-  if (!session) return undefined;
-  if (connection.market) return connection.market.walletBalances();
-  const feed = connection.config.feed;
-  if (!feed) return undefined;
-  const [assets, account] = await Promise.all([session.wallet.getBalance(), walletAccount(session.wallet)]);
-  const unit = feed.source.base.policyId + feed.source.base.tokenName;
-  const quantity = (name: string) => BigInt(assets.find(asset => asset.unit === name)?.quantity ?? "0");
-  return { key: account.paymentKey, keys: account.paymentKeys, lovelace: quantity("lovelace"), collateral: quantity(unit) };
-}
-
-export function useLending(session: Session | null, revision: number, pair: NativePair) {
+export function useLending(session: Session | null, revision: number, pair: NativePair, paused: boolean, recover: (next: Session) => void) {
   const [data, setData] = useState<State>({});
   const native = useNativeFeed(pair, "collateral");
   const { config } = native;
@@ -160,36 +150,10 @@ export function useLending(session: Session | null, revision: number, pair: Nati
   useEffect(() => {
     const { config, session } = scope;
     const abort = new AbortController();
-    let walletTimeout: number;
-    let checkingWallet = false;
     let cached: Connection | undefined;
     setData(previous => ({ scope, snapshot: matchingSnapshot(previous, scope) }));
     if (!config || (pair === "usdcx-ada-v2" && !session)) return;
     const active = config;
-    function walletFailed() {
-      if (!abort.signal.aborted) setData(previous => ({
-        ...previous, balances: undefined, walletError: "Could not refresh the connected wallet.",
-      }));
-    }
-    async function refreshWallet(current: Connection) {
-      if (!session || checkingWallet) return;
-      checkingWallet = true;
-      try {
-        const timeout = new Promise<never>((_, reject) => {
-          walletTimeout = window.setTimeout(() => reject(new Error("Wallet refresh timed out.")), 15_000);
-        });
-        const balances = await Promise.race([walletBalances(session, current), timeout]);
-        if (abort.signal.aborted) return;
-        const wrongAccount = balances && !sameWalletAccount(session.paymentKeys, balances.keys);
-        setData(previous => ({ ...previous, balances: wrongAccount ? undefined : balances,
-          walletError: wrongAccount ? "Wallet account changed. Reconnect to continue." : undefined }));
-      } catch {
-        walletFailed();
-      } finally {
-        window.clearTimeout(walletTimeout);
-        checkingWallet = false;
-      }
-    }
     async function refresh() {
       try {
         if (!cached) {
@@ -200,7 +164,6 @@ export function useLending(session: Session | null, revision: number, pair: Nati
           const saved = active.network === "preprod" && cached.market ? previousPool(cached.market) : undefined;
           setData(previous => ({ ...previous, connection: cached, snapshot: previous.snapshot ?? saved }));
         }
-        void refreshWallet(cached);
         const snapshot = cached.market && await loadPool(cached.market, pair, abort.signal);
         if (abort.signal.aborted || !snapshot) return;
         setData(previous => ({ ...previous, snapshot, verified: true, poolError: undefined }));
@@ -215,15 +178,22 @@ export function useLending(session: Session | null, revision: number, pair: Nati
       await refresh();
       return 6_000;
     }, abort.signal);
-    return () => { abort.abort(); window.clearTimeout(walletTimeout); };
+    return () => abort.abort();
   }, [scope, pair]);
 
   const feed = config?.deployment?.feed ?? config?.feed;
   const nativeIdentity = config?.nativeIdentity ? { ...config.nativeIdentity, network: config.network } : undefined;
   const active = marketState(data, scope, native.configError);
+  const { connection } = active;
+  useEffect(() => {
+    if (!session || !connection || paused) return;
+    return watchWallet(session, connection, (balances, walletError) => {
+      setData(previous => previous.scope === scope ? { ...previous, balances, walletError } : previous);
+    }, recover);
+  }, [session, connection, scope, paused, recover]);
   const ownerKeys = useMemo(() => new Set(active.balances?.keys), [active.balances]);
   const poolLoading = !active.pool && !active.poolError && !native.configError && (!config || config.connected && !!config.deployment);
   return { ...active, ...native, pair, poolLoading, marketKey: scope.marketKey,
-    error: active.poolError ?? active.walletError ?? native.configError, feed, nativeIdentity, ownerKeys,
+    error: active.poolError ?? native.configError, feed, nativeIdentity, ownerKeys,
     token: feed?.baseSymbol ?? nativeRequests[pair].symbol, decimals: feed?.baseDecimals ?? (pair ? 6 : 0) };
 }

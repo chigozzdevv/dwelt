@@ -289,6 +289,10 @@ To publish the frontend, run `firebase deploy --only hosting:app` from the repos
 
 On Preprod, the demo retries transient price and lending read failures through Koios and the primary provider for up to 17 seconds. A rate limit or access denial pauses requests to that provider for one minute. A stale, suspended or invalid reading stops borrowing immediately. The browser can restore recent balances for display while it verifies the current pool.
 
+The browser reads the connected wallet separately from the pool. It stops polling in hidden tabs and during transaction approval and confirmation. Returning to the tab triggers a fresh check. A failed wallet read disables lending actions until balances are verified again.
+
+For temporary failures the browser retries silently after one second, then after three seconds. If both retries fail, it tries to restore the existing connection when the extension still grants access and the account matches. A warning appears only if recovery fails or is unavailable. Background checks continue at increasing intervals up to 30 seconds. A changed account, network mismatch or explicit refusal stops retries immediately and requires a manual reconnect. Wallet recovery never signs or resubmits a transaction.
+
 If system DNS fails, the server can reuse a provider address resolved in the past minute. For the public Koios hostname, it can also retry over DNS over HTTPS. Set `DWELT_CHAIN_DOH=0` in the server environment to disable that fallback.
 
 The [mainnet pool views](../off-chain/src/pool-service.ts) compute prices from pool outputs off-chain. Their 30-minute average requires linked history and at least two reserve changes. They carry no Dwelt feed NFT and cannot authorize Preprod loans.

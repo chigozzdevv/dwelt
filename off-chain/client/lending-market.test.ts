@@ -5,10 +5,11 @@ import { maximumDebt, quoteBorrow } from "../src/lending.js";
 import { PRICE_SCALE } from "../src/price-scale.js";
 import {
   borrowCapacity, borrowExample, borrowPortion, collateralForDebt, decodePool, marketScope, marketState, marketUrl,
-  persistPending, previousPool, restorePending,
+  persistPending, previousPool, restorePending, type LendingView,
 } from "./lending-market";
-import { AmountField, CollateralPicker } from "./lending-ticket";
-import { MarketLoans } from "./loan-list";
+import { AmountField, BorrowTicket, CollateralPicker, SupplyTicket } from "./lending-ticket";
+import { LoanList, MarketLoans } from "./loan-list";
+import type { Session } from "./wallet";
 import { selectedFeed } from "./feed-requests";
 import { ada, amount } from "./market";
 import type { DemoConfig } from "./native-feed";
@@ -32,6 +33,24 @@ const pool = { cash: 80n, shares: 100n, debt: 20n, nextId: 2n, utxo };
 const loans = [{ id: 0n, borrower: policyId, debt: 20n, collateral: 60n, utxo }];
 const receipts = [{ id: 1n, lender: policyId, shares: 100n, utxo }];
 const loaded = { scope, snapshot: { pool, loans, receipts }, verified: true };
+
+it("keeps lending actions disabled without repeating the wallet banner inside tickets and loans", () => {
+  const walletError = "Wallet took too long to respond. Retrying…";
+  const view: LendingView = {
+    ...marketState({ ...loaded, walletError }, scope), config, feed, nativeIdentity: { ...identity, network: config.network },
+    ownerKeys: new Set(), poolLoading: false, marketKey: scope.marketKey, status: "live", statusLabel: "Live", price: PRICE_SCALE,
+    decimals: 0, token: "tMIN", pair: "", now: Date.now(), pendingDeployment: false, reading: undefined,
+    error: undefined, configError: undefined, feedError: undefined,
+  };
+  const props = { view, session: { paymentKey: policyId } as Session, busy: false, submit: vi.fn(), connect: vi.fn() };
+  const html = renderToStaticMarkup(createElement(BorrowTicket, { ...props, preview: false, children: null, onSelect: vi.fn() }))
+    + renderToStaticMarkup(createElement(SupplyTicket, props)) + renderToStaticMarkup(createElement(LoanList, props));
+  expect(html).not.toContain(walletError);
+  expect(html).not.toContain("Reconnect");
+  expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Borrow ADA/);
+  expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Supply ADA/);
+  expect(html).not.toContain("No open loans.");
+});
 
 it("accepts only outputs for the selected network and lending pool and runs the ledger decoder", () => {
   const market = { deployment, poolUnit: policyId + "504f4f4c", decodeSnapshot: vi.fn(() => loaded.snapshot) };

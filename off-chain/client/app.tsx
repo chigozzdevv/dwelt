@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { createRoot } from "react-dom/client";
 import { LENDING_RISK, quoteWithdrawal } from "../src/lending-quotes.js";
 import { explorer, relativeTime, shorten, units } from "./market";
@@ -240,7 +240,10 @@ function useWalletSession() {
     rememberWallet(next?.id ?? null);
     update(next);
   }
-  return { session, setSession, restoring: !!restoreId, cancelRestore: () => setRestoreId(null) };
+  const recover = useCallback((next: Session) => {
+    update(current => current === session ? next : current);
+  }, [session]);
+  return { session, setSession, recover, restoring: !!restoreId, cancelRestore: () => setRestoreId(null) };
 }
 
 function App() {
@@ -287,12 +290,12 @@ function LendingMarket({ pair, select, account, pending, setPending, submitting 
   const [route, setRoute] = useState(currentRoute);
   const preview = pair === "usdcx-ada-v2";
   const page = preview || route === "preview" ? "borrow" : route;
-  const [walletMenu, setWalletMenu] = useState(false);
+  const [walletMenu, setWalletMenu] = useState<"wallet" | "reconnect" | null>(null);
   const [revision, setRevision] = useState(0);
-  const view = useLending(session, revision, pair);
   const [signing, setSigning] = useState(false);
   const complete = useRef<((confirmed: boolean) => void) | undefined>(undefined);
   const busy = signing || pending !== null;
+  const view = useLending(session, revision, pair, busy || !!walletMenu, account.recover);
   const [notice, setNotice] = useState<Notice | undefined>(() => pending
     ? { label: `Checking ${pending.network} transaction confirmation`, hash: pending.hash } : undefined);
   useEffect(() => {
@@ -381,13 +384,14 @@ function LendingMarket({ pair, select, account, pending, setPending, submitting 
 
   function showWallet(open: boolean) {
     if (open) cancelRestore();
-    setWalletMenu(open);
+    setWalletMenu(open ? "wallet" : null);
   }
-  const props: TicketProps = { view, busy: busy || walletMenu, session, submit, connect: () => showWallet(true) };
+  const props: TicketProps = { view, busy: busy || !!walletMenu, session, submit, connect: () => showWallet(true) };
   const network = view.config?.network;
   const txUrl = notice?.hash ? explorer(pending?.network ?? network, notice.hash) ?? apiUrl(`/api/demo/chain/txs/${notice.hash}`) : null;
   return <>
-    <Header nativePair={pair} action={<WalletMenu busy={busy} session={session} restoring={restoring} shown={walletMenu} show={showWallet}
+    <Header nativePair={pair} action={<WalletMenu busy={busy} session={walletMenu === "reconnect" ? null : session}
+      restoring={restoring} shown={!!walletMenu} show={showWallet}
       onConnect={connected => { setSession(connected); setNotice(undefined); }} onDisconnect={() => setSession(null)} />} />
     <div className="wrap lending-layout">
       <LendingNav page={page} preview={preview} />
@@ -402,6 +406,11 @@ function LendingMarket({ pair, select, account, pending, setPending, submitting 
           </div>
         </div>
         {view.error ? <p className="lending-notice" role="status">{view.error}</p>
+          : view.walletError ? <div className="lending-notice wallet-notice" role="status">
+            {view.walletError}
+            <button type="button" className="text-button" disabled={props.busy} aria-haspopup="dialog"
+              onClick={() => setWalletMenu("reconnect")}>Reconnect wallet</button>
+          </div>
           : !view.config ? null
           : !view.config.connected ? <p className="lending-notice" role="status">Network unavailable.</p>
           : !preview && !view.config.deployment && <p className="lending-notice" role="status">Lending unavailable on this network.</p>}

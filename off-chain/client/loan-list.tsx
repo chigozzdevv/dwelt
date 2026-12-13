@@ -93,7 +93,7 @@ export function LoanList(props: TicketProps) {
       {view.poolLoading ? <LoadingValue />
         : !publicView && !session ? "Connect your wallet to view your loans."
         : !view.pool ? "Loan data unavailable."
-        : !publicView && !view.balances ? view.walletError ?? <LoadingValue />
+        : !publicView && !view.balances ? view.walletError ? "Waiting for your wallet." : <LoadingValue />
         : publicView && (view.status === "loading" || view.status === "checking") ? <LoadingValue />
         : publicView && !view.price ? "Liquidations require a fresh collateral price." : publicView ? "No loans eligible for liquidation." : "No open loans."}
     </p> : rows.map(loan => {

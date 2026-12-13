@@ -84,10 +84,10 @@ function Action({ props, reason, action }: { props: TicketProps; reason?: string
   const { pool, poolLoading, balances, walletError, status } = props.view;
   const pending = poolLoading || (pool && !balances && !walletError) ||
     (action === "Borrow" && (status === "loading" || status === "checking"));
-  const blocked = pending ? <LoadingValue /> : !pool ? "Lending pool unavailable" : walletError ?? reason;
+  const blocked = pending ? <LoadingValue /> : !pool ? "Lending pool unavailable" : walletError ? null : reason;
   return <>
     {blocked && <p className="action-note" role="status">{blocked}</p>}
-    <button className="primary-button" type="submit" disabled={props.busy || !!blocked || !balances}>{props.busy ? "Transaction pending" : `${action} ADA`}</button>
+    <button className="primary-button" type="submit" disabled={props.busy || !!blocked || !!walletError || !balances}>{props.busy ? "Transaction pending" : `${action} ADA`}</button>
   </>;
 }
 
