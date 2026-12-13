@@ -39,6 +39,7 @@
 .preview-link { display: inline-flex; min-height: 44px; align-items: center; gap: 9px; color: var(--mint); margin-top: 18px; font-size: 15px; font-weight: 530; letter-spacing: -.02em; }
 .preview-link span { font-size: 20px; transition: transform .2s; }
 .preview-link:hover span { transform: translateX(3px); }
+.lede .preview-link { margin: 0 0 0 5px; min-height: 0; font-size: inherit; }
 .process li { --node: var(--coral); position: relative; padding-left: 32px; }
 .process li:nth-child(2) { --node: var(--blue); }
 .process li:last-child { --node: var(--mint); }

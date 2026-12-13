@@ -23,7 +23,10 @@ if (path === "/feeds" || path === "/demo") {
     }
   }
 }
-const page = path === "/demo" ? import("./app") : path === "/feeds" ? import("./feed-page") : import("./landing");
+const page = path === "/demo" ? import("./app")
+  : path === "/feeds" ? import("./feed-page")
+  : path === "/docs" || path.startsWith("/docs/") ? import("./docs")
+  : import("./landing");
 page.catch(() => {
   const status = document.querySelector(".boot");
   if (!status) return;

@@ -59,7 +59,7 @@ export function webServer(directory: string, origins: string[]) {
     }
     if (req.method !== "GET" && req.method !== "HEAD") return stop(res, 405);
     const asset = assets.get(path);
-    if (!asset && !/^\/(?:demo\/?|feeds\/?)?$/.test(path)) return stop(res, 404);
+    if (!asset && !/^\/(?:(?:demo|feeds|docs(?:\/[a-z-]+)?)\/?)?$/.test(path)) return stop(res, 404);
     const body = asset?.body ?? index;
     res.writeHead(200, {
       "Content-Type": asset?.mime ?? "text/html; charset=utf-8",

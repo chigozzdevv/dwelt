@@ -142,9 +142,9 @@ function ReaderCode() {
         <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="10" rx="2" /><path d="M12 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" /></svg>
       </button>
     </figcaption>
-    <pre ref={code}><code><span className="dim">use</span> reader.{'{'}read{'}'}{"\n\n"}
-      <span className="dim">let</span> reading = <span className="fn">read</span>({"\n"}
-      {"  tx, feed_policy, feed_name,\n  window_ms, max_staleness_ms, warmup,\n"}
+    <pre ref={code}><code><span className="dim">use</span> dwelt{"\n\n"}
+      <span className="dim">let</span> reading = dwelt.<span className="fn">read</span>({"\n"}
+      {"  tx, dwelt.preprod_tmin,\n"}
       ){"\n"}<span className="dim">let</span> price = reading.<span className="fn">twap</span></code></pre>
   </figure>;
 }
@@ -292,7 +292,7 @@ function Landing() {
       <section className="section" id="read">
         <div className="wrap">
           <h2>Read it from your contract.</h2>
-          <p className="lede">One reference input. Nothing to spend.</p>
+          <p className="lede">One reference input. Nothing to spend. <a className="preview-link" href="/docs/aiken">Aiken guide →</a></p>
           <div className="build">
             <ReaderCode />
             <span className="link" aria-hidden="true" />
@@ -325,7 +325,7 @@ function Landing() {
       <nav aria-label="Footer">
         <a href="#how">How it works</a>
         <a href="#guards">Defences</a>
-        <a href="#read">Builders</a>
+        <a href="/docs">Docs</a>
         <GitHub />
       </nav>
     </footer>

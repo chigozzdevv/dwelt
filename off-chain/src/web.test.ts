@@ -29,7 +29,7 @@ afterAll(async () => {
 });
 
 it("serves the same app for every public entry point and keeps hashed assets cacheable", async () => {
-  for (const path of ["/", "/feeds?pair=tusdm-ada", "/demo/", "/demo?pair=usdcx-ada-v2"]) {
+  for (const path of ["/", "/feeds?pair=tusdm-ada", "/demo/", "/demo?pair=usdcx-ada-v2", "/docs", "/docs/self-host/"]) {
     const res = await fetch(base + path);
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-cache");

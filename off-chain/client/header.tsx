@@ -6,7 +6,7 @@ const links = [
   ["/#how", "How it works"],
   ["/feeds", "Feeds"],
   ["/demo", "Demo"],
-  ["/#read", "Builders"],
+  ["/docs", "Docs"],
 ] as const;
 
 function homeLink() {
@@ -35,7 +35,7 @@ export function Header({ action, nativePair }: { action?: ReactNode; nativePair?
     const section = href === "/demo" && nativePair === "usdcx-ada-v2" ? "#borrow" : "";
     return `${href}?pair=${nativePair}${section}`;
   };
-  const [section, setSection] = useState(page);
+  const [section, setSection] = useState(page.startsWith("/docs/") ? "/docs" : page);
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -49,12 +49,9 @@ export function Header({ action, nativePair }: { action?: ReactNode; nativePair?
   useEffect(() => {
     if (page !== "/") return;
     const how = document.getElementById("how");
-    const read = document.getElementById("read");
     const update = () => {
       const y = Math.min(480, window.innerHeight / 2);
-      const atBottom = window.scrollY > 0 && window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1;
-      setSection(read && (read.getBoundingClientRect().top < y || atBottom) ? "/#read"
-        : how && how.getBoundingClientRect().top < y ? "/#how" : "/");
+      setSection(how && how.getBoundingClientRect().top < y ? "/#how" : "/");
     };
     update();
     window.addEventListener("scroll", update, { passive: true });

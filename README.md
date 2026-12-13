@@ -2,7 +2,7 @@
 
 **[Dwelt](https://dwelt.web.app) is a trust-minimized, on-chain price oracle for Cardano native assets.** Its smart contracts derive prices directly from verified liquidity pool reserves. DeFi protocols can use [these prices](https://dwelt.web.app/feeds) to value collateral, verify quotes and settle markets.
 
-[![Quickstart](https://img.shields.io/badge/Quickstart-126B56)](#developer-quickstart)
+[![Quickstart](https://img.shields.io/badge/Quickstart-126B56)](https://dwelt.web.app/docs)
 [![Preprod transactions](https://img.shields.io/badge/Preprod_transactions-343E4A)](#proof-of-execution)
 [![Protocol spec](https://img.shields.io/badge/Protocol_spec-343E4A)](spec/dwelt.md)
 

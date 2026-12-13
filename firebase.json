@@ -7,6 +7,7 @@
     "trailingSlash": false,
     "rewrites": [
       { "source": "/demo", "destination": "/index.html" },
+      { "source": "/docs{,/**}", "destination": "/index.html" },
       { "source": "/feeds", "destination": "/index.html" }
     ],
     "headers": [
@@ -25,7 +26,7 @@
         ]
       },
       {
-        "source": "/{,index.html,demo,feeds}",
+        "source": "/{,index.html,demo,feeds,docs,docs/**}",
         "headers": [
           { "key": "Cache-Control", "value": "no-cache" }
         ]
