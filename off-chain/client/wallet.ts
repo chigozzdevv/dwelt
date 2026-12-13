@@ -25,6 +25,7 @@ export type WalletOption = {
   id: string;
   name: string;
   icon?: string;
+  isEnabled: () => Promise<boolean>;
   enable: () => Promise<BrowserWallet>;
 };
 
@@ -35,10 +36,12 @@ export async function wallets(): Promise<WalletOption[]> {
   const options: WalletOption[] = [];
   for (const id of Object.keys(injected)) {
     try {
-      const provider = injected[id] as { name?: string; icon?: string; enable?: unknown };
+      const provider = injected[id] as { name?: string; icon?: string; enable?: unknown; isEnabled?: () => Promise<boolean> };
       if (typeof provider?.enable !== "function") continue;
       const name = id === "nufiSnap" ? "MetaMask" : provider.name || id;
-      options.push({ id, name, icon: provider.icon, enable: () => BrowserWallet.enable(id) });
+      options.push({ id, name, icon: provider.icon,
+        isEnabled: async () => (await provider.isEnabled?.()) === true,
+        enable: () => BrowserWallet.enable(id) });
     } catch { continue; }
   }
   return options;
@@ -59,7 +62,7 @@ async function request<T>(task: Promise<T>, signal: AbortSignal, ms: number, mes
   }
 }
 
-export async function enableWallet(option: WalletOption, signal: AbortSignal, approved: () => void) {
+export async function enableWallet(option: WalletOption, signal: AbortSignal, approved?: () => void) {
   signal.throwIfAborted();
   const wallet = await request(option.enable().catch(error => {
     const denied = /refus|denied|reject|declin|cancel|"code":-3/i.test(String(error));
@@ -67,13 +70,43 @@ export async function enableWallet(option: WalletOption, signal: AbortSignal, ap
       `Could not open ${option.name}. Unlock the extension and try again.`);
   }), signal, 45_000, `No response from ${option.name}. Open the extension and retry.`);
   signal.throwIfAborted();
-  approved();
+  approved?.();
   const timeout = `${option.name} did not return account details. Unlock it and try again.`;
   const network = await request(wallet.getNetworkId(), signal, 12_000, timeout);
   if (network !== 0) throw new Error("Switch your wallet to Cardano Preprod and try again.");
   signal.throwIfAborted();
   const account = await request(walletAccount(wallet), signal, 12_000, timeout);
-  return { wallet, ...account };
+  signal.throwIfAborted();
+  return { id: option.id, wallet, ...account };
 }
 
 export type Session = Awaited<ReturnType<typeof enableWallet>>;
+
+const preference = "dwelt:wallet";
+
+export function savedWallet() {
+  try { return localStorage.getItem(preference); } catch { return null; }
+}
+
+export function rememberWallet(id: string | null) {
+  try {
+    if (id) localStorage.setItem(preference, id);
+    else localStorage.removeItem(preference);
+  } catch {}
+}
+
+export async function restoreWallet(id: string, signal: AbortSignal) {
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+  for (const delay of [0, 150, 350, 750, 1500]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    deadline.throwIfAborted();
+    const options = await request(wallets(), deadline, 10_000, "Wallet discovery timed out.");
+    const option = options.find(wallet => wallet.id === id);
+    if (!option) continue;
+    deadline.throwIfAborted();
+    if (!await request(option.isEnabled(), deadline, 3_000, "Wallet permission check timed out.")) return null;
+    if (savedWallet() !== id) return null;
+    return enableWallet(option, deadline);
+  }
+  return null;
+}

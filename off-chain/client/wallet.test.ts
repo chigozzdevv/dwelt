@@ -1,7 +1,7 @@
 import { pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
 import { afterEach, expect, it, vi } from "vitest";
 import { amount, markText, units } from "./market";
-import { enableWallet, sameWalletAccount, walletAccount, wallets } from "./wallet";
+import { enableWallet, rememberWallet, restoreWallet, sameWalletAccount, savedWallet, walletAccount, wallets } from "./wallet";
 import { loanToValue } from "./lending-market";
 
 afterEach(() => {
@@ -16,16 +16,67 @@ const connection = {
   getUnusedAddresses: async () => [],
 };
 
-async function injected(enable: () => Promise<unknown>) {
+async function injected(enable: () => Promise<unknown>, isEnabled?: () => Promise<boolean>) {
   vi.stubGlobal("window", { cardano: {
     get broken() { throw new Error("Unloaded extension"); },
     other: { name: "No connector" },
-    test: { name: "Test wallet", enable },
+    test: { name: "Test wallet", enable, isEnabled },
   } });
   const options = await wallets();
   expect(options.map(option => option.id)).toEqual(["test"]);
   return options[0];
 }
+
+function savedExtension() {
+  const values = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  });
+  rememberWallet("test");
+  return values;
+}
+
+it("remembers only the extension, reads the current account on reload and forgets it on disconnect", async () => {
+  const values = savedExtension();
+  const enable = vi.fn(async () => ({ ...connection, getChangeAddress: async () => "60" + "bb".repeat(28) }));
+  await injected(enable, async () => true);
+  const signal = new AbortController().signal;
+  await expect(restoreWallet(savedWallet()!, signal)).resolves.toMatchObject({ id: "test", paymentKey: "bb".repeat(28) });
+  expect([...values.values()]).toEqual(["test"]);
+  rememberWallet(null);
+  expect(savedWallet()).toBeNull();
+  await expect(restoreWallet("test", signal)).resolves.toBeNull();
+  expect(enable).toHaveBeenCalledOnce();
+});
+
+it("waits for a late wallet extension and checks its network again", async () => {
+  savedExtension();
+  vi.stubGlobal("window", {});
+  vi.useFakeTimers();
+  const waiting = expect(restoreWallet("test", new AbortController().signal)).rejects.toThrow("Preprod");
+  await vi.advanceTimersByTimeAsync(200);
+  await injected(async () => ({ ...connection, getNetworkId: async () => 1 }), async () => true);
+  await vi.advanceTimersByTimeAsync(400);
+  await waiting;
+});
+
+it("never prompts during restoration if permission is missing, revoked or times out", async () => {
+  savedExtension();
+  const enable = vi.fn(async () => connection);
+  const restore = () => restoreWallet("test", new AbortController().signal);
+  await injected(enable);
+  await expect(restore()).resolves.toBeNull();
+  await injected(enable, async () => false);
+  await expect(restore()).resolves.toBeNull();
+  await injected(enable, () => new Promise(() => {}));
+  vi.useFakeTimers();
+  const waiting = expect(restore()).rejects.toThrow("permission check timed out");
+  await vi.advanceTimersByTimeAsync(3000);
+  await waiting;
+  expect(enable).not.toHaveBeenCalled();
+});
 
 it("requests access during the click and decodes a testnet account through Mesh", async () => {
   const enable = vi.fn(async () => connection);
