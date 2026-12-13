@@ -3,14 +3,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hasBundledBlueprint } from "./blueprint.js";
 import { feedApi, type FeedSource } from "./feed-api.js";
-import { feedSources } from "./feed-failover.js";
+import { liveSources } from "./feed-failover.js";
 import { nativeChartCache } from "./native-chart.js";
 import { NativeFeedArchive, nativeHistoryIdentity, nativeHistoryProvider } from "./native-history.js";
-import { createProvider, loadEnv, type ProviderConfig } from "./node.js";
+import { createProvider, loadEnv, providerName, type ProviderConfig } from "./node.js";
 import { DweltOracle, type NativeFeedDeployment } from "./oracle.js";
 import { compositeFeeds, feeds, type Feed } from "./sdk/feeds.js";
 
-function source(feed: Feed, file: string, primary: ProviderConfig, backup?: ProviderConfig): FeedSource {
+function source(feed: Feed, file: string, primary: ProviderConfig, fromSource: ReturnType<typeof liveSources<ProviderConfig>>): FeedSource {
   const path = join(fileURLToPath(new URL("../../deployments/", import.meta.url)), file);
   const deployment = JSON.parse(readFileSync(path, "utf8")) as NativeFeedDeployment;
   const { network } = feed;
@@ -22,9 +22,8 @@ function source(feed: Feed, file: string, primary: ProviderConfig, backup?: Prov
       pin.windowMs !== feed.windowMs || pin.maxStalenessMs !== feed.maxStalenessMs || pin.warmup !== feed.warmup ||
       deployment.baseSymbol + "/" + deployment.quoteSymbol !== feed.pair) throw new Error("Preprod manifest and SDK differ");
 
-  const fromSource = feedSources(primary, backup);
-  const read = () => fromSource(async config => {
-    const provider = createProvider(config, AbortSignal.timeout(8_000));
+  const read = () => fromSource(async (config, signal) => {
+    const provider = createProvider(config, signal);
     const oracle = new DweltOracle({ provider, network, deployment });
     return oracle.read({ includePoolSpot: false });
   });
@@ -45,16 +44,19 @@ function start() {
   }
   if (!hasBundledBlueprint()) throw new Error("Build the contracts with just build before starting the API.");
   const primary = config.env.provider;
-  const backup = primary.kind === "blockfrost"
-    ? { kind: "koios" as const, token: process.env.KOIOS_API_TOKEN?.trim() || undefined } : undefined;
+  const providers: ProviderConfig[] = [primary];
+  if (primary.kind === "blockfrost") providers.push({ kind: "koios", token: process.env.KOIOS_API_TOKEN?.trim() || undefined });
+  const fromSource = liveSources(providers, (provider, reason) => {
+    console.warn(`[Dwelt] ${providerName(provider)} read failed (${reason})`);
+  });
   const port = Number(process.env.PORT ?? 8790);
   const host = process.env.HOST || "127.0.0.1";
   const api = feedApi([
-    source(feeds["tMIN/ADA"], "preprod.json", primary, backup),
-    source(feeds["tUSDM/ADA"], "preprod-tusdm.json", primary, backup),
-    source(compositeFeeds["tMIN/ADA"], "preprod-tmin-v2.json", primary, backup),
-    source(compositeFeeds["tUSDM/ADA"], "preprod-tusdm-v2.json", primary, backup),
-    source(compositeFeeds["USDCx/ADA"], "preprod-usdcx-v2.json", primary, backup),
+    source(feeds["tMIN/ADA"], "preprod.json", primary, fromSource),
+    source(feeds["tUSDM/ADA"], "preprod-tusdm.json", primary, fromSource),
+    source(compositeFeeds["tMIN/ADA"], "preprod-tmin-v2.json", primary, fromSource),
+    source(compositeFeeds["tUSDM/ADA"], "preprod-tusdm-v2.json", primary, fromSource),
+    source(compositeFeeds["USDCx/ADA"], "preprod-usdcx-v2.json", primary, fromSource),
   ]);
   process.once("SIGTERM", api.close);
   process.once("SIGINT", api.close);
