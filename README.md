@@ -1,8 +1,6 @@
 # Dwelt
 
-**[Dwelt](https://dwelt.web.app) is an on-chain price oracle for Cardano native assets.** It derives token prices from verified liquidity pool reserves. Smart contracts can read the time-weighted average price (TWAP) in ADA.
-
-In the [Preprod lending demo](https://dwelt.web.app/demo), 100 ADA worth of **tMIN** or **tUSDM** supports a loan of up to 60 ADA. If the price goes stale, new loans stop and borrowers can still repay.
+**[Dwelt](https://dwelt.web.app) is an on-chain price oracle for Cardano native assets.** Its [feeds](https://dwelt.web.app/feeds) let smart contracts value tokens in ADA using verified pool reserves, without relying on a trusted price signer.
 
 [![Quickstart](https://img.shields.io/badge/Quickstart-126B56)](#developer-quickstart)
 [![Preprod transactions](https://img.shields.io/badge/Preprod_transactions-343E4A)](#proof-of-execution)
@@ -10,9 +8,11 @@ In the [Preprod lending demo](https://dwelt.web.app/demo), 100 ADA worth of **tM
 
 ## How it works
 
-1. **Observe.** Anyone can submit an observation. Dwelt verifies the liquidity pool’s identity and reserves on-chain, then calculates the spot price.
+1. **Observe.** Anyone can submit an observation. Dwelt’s validator verifies the liquidity pool and calculates the spot price from its reserves.
 2. **Confirm.** A median filter dampens isolated spikes. After warm-up, the Preprod feeds limit price changes to 0.5% per minute.
-3. **Read.** Contracts can use the TWAP to value collateral or check a signed quote. Both lending markets request a 30-minute average and reject observations older than six minutes at transaction expiry.
+3. **Read.** Smart contracts calculate a time-weighted average price (TWAP) from the feed’s history to value collateral, check a signed quote or settle a market.
+
+The [Preprod lending demo](https://dwelt.web.app/demo) uses a 30-minute TWAP to set borrowing limits for **tMIN** and **tUSDM**. If the latest observation is more than six minutes old at transaction expiry, the contract blocks new loans but still accepts repayments.
 
 ## Developer quickstart
 
@@ -50,13 +50,15 @@ Pin the [feed identity](#preprod-contracts) in your validator and include the fe
 
 ## Proof of execution
 
-On Cardano Preprod, lenders supplied **500 test ADA per pool**. One borrower opened **three loans totaling 77 test ADA**.
+Lenders supplied **3,000 test ADA per pool** on Cardano Preprod. The transactions below trace each market from feed registration through borrowing and full repayment.
 
 | Operation | tMIN/ADA | tUSDM/ADA |
 | --- | --- | --- |
 | Register feed | [0eb58bc3…aea215dc](https://preprod.cardanoscan.io/transaction/0eb58bc3fd8e1f816f07ef8e41404953458a230268abed16cd498451aea215dc) | [3eef5f15…8c2a94a8](https://preprod.cardanoscan.io/transaction/3eef5f15fbc5a2d4e5bb57415b1f06798f2e5e696746bc1cdbcde4ce8c2a94a8) |
 | Publish observation | [c4e1402e…778ecbbc](https://preprod.cardanoscan.io/transaction/c4e1402e2c9304d940b58b5708168149a0a80cf197e01f2303d0d870778ecbbc) | [0bb76a15…57dc148b](https://preprod.cardanoscan.io/transaction/0bb76a15fe0b0fb24beeea8752c9b3c3cedaa539d7b86b07e97228f357dc148b) |
 | Create lending pool | [55402185…d7f73296](https://preprod.cardanoscan.io/transaction/554021850e2bb00acb23f4a3ddcecb1f3a2a04216905aee32fee2a4ed7f73296) | [8828bbc7…bfc18cff](https://preprod.cardanoscan.io/transaction/8828bbc7e10faeac498ba500c3060fd5910c170ba31fe66c65f1660abfc18cff) |
+| Borrow 1.2 ADA | [f5c04bc6…8fca7011](https://preprod.cardanoscan.io/transaction/f5c04bc68bb3c403ddf167b1465b6923ee183f30854b861287dfbbef8fca7011) | [0fa30885…4ff6e157](https://preprod.cardanoscan.io/transaction/0fa3088582925930389d8353fe09c9001bed16d6fc25c6cc74b2dad34ff6e157) |
+| Repay in full | [7b6d60fb…b38c17d6](https://preprod.cardanoscan.io/transaction/7b6d60fb972b3e1cb4f2365fc265debde57706cd1c2345aeadef7647b38c17d6) | [e00059a2…f48d371d](https://preprod.cardanoscan.io/transaction/e00059a2c9c35d42f8c3776624a57a7bd81a655aae86dd42a0ecf384f48d371d) |
 
 | Market | Supplied | Transaction hash |
 | --- | ---: | --- |
