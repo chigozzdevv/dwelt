@@ -39,6 +39,7 @@
     "@fontsource-variable/geist-mono": "5.3.1",
     "@meshsdk/core": "2.0.1",
     "dotenv": "^16.4.0",
+    "dwelt-sdk": "0.1.1",
     "lightweight-charts": "^5.2.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

@@ -145,7 +145,8 @@ function WalletMenu({ session, restoring, shown, show, onConnect, onDisconnect, 
 
 function FeedDetails({ view }: { view: LendingView }) {
   const { reading, status } = view;
-  const amount = reading?.twap ?? (reading?.price || undefined);
+  const observed = "observedAt" in view ? view.observedAt : reading?.lastObservationMs;
+  const amount = view.price ?? (observed === reading?.lastObservationMs ? reading?.twap ?? (reading?.price || undefined) : undefined);
   const price = usePriceDisplay(amount, view.feed);
   const windowLabel = view.feed ? `${view.feed.windowMs / 60_000}m TWAP` : "TWAP";
   const basis = !amount && reading?.sources ? "Observed"
@@ -159,7 +160,7 @@ function FeedDetails({ view }: { view: LendingView }) {
       {view.feed && amount != null && price.unit}
     </div>}
     <div className="quote-footer">
-      <span>{status === "loading" ? <LoadingValue /> : <>{basis}{reading && ` · ${relativeTime(reading.lastObservationMs, view.now)}`}</>}</span>
+      <span>{status === "loading" ? <LoadingValue /> : <>{basis}{observed != null && ` · ${relativeTime(observed, view.now)}`}</>}</span>
       <a className="inline-link" href={view.pair ? `/feeds?pair=${view.pair}` : "/feeds"}>View feed ↗</a>
     </div>
     {!view.configError && view.feedError && <p className="field-note" role="status">{view.feedError}</p>}

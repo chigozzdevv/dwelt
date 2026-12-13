@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { checkExpiry, type Price } from "dwelt-sdk";
+import { useSdkPrice } from "./sdk-price";
 import { PREPROD_MINSWAP_V2 } from "../src/feed-catalog.js";
 import type { LendingDeployment, NativeFeedDeployment, PoolPriceReading } from "../src/index.js";
 import type { DemoNetwork } from "./market";
@@ -259,6 +261,13 @@ export function priceRefreshDelay({ network, reading, deployment }: FeedSnapshot
   return Math.max(5_000, Math.min(20_000, nextCheck - now));
 }
 
+export function sdkQuote(value: Price, now: number) {
+  const current = checkExpiry(value, now);
+  const status = current.observedAtMs > now ? "future" : current.status;
+  const price = status === "live" && current.twap !== null ? BigInt(current.twap) : null;
+  return { price, status, statusLabel: labels[status], observedAt: BigInt(current.observedAtMs) };
+}
+
 export function useNativeFeed(pair: NativePair = "", source: "price" | "collateral" = "price") {
   const config = useFeedConfig(pair);
   const pendingDeployment = config.reason instanceof PendingDeployment;
@@ -269,5 +278,20 @@ export function useNativeFeed(pair: NativePair = "", source: "price" | "collater
   const result = collateralReading(config.value, snapshot.value, Boolean(snapshot.failed || config.failed), now, saved);
   const configError = config.failed ? config.reason?.message ?? "Could not refresh the feed. Retrying…" : undefined;
   const feedError = result.reading || !config.value?.nativeIdentity ? result.feedError : snapshot.reason?.message ?? result.feedError;
-  return { ...result, config: config.value, pendingDeployment, configError, feedError, now };
+  const base = { ...result, config: config.value, pendingDeployment, configError, feedError, now };
+  const publicCollateral = source === "collateral" && config.value?.network === "preprod";
+  const sdk = useSdkPrice(publicCollateral ? config.value : undefined);
+  if (!publicCollateral) return base;
+  if (!sdk.feed || config.failed || sdk.snapshot?.failed || !sdk.snapshot?.value) {
+    const status = !sdk.feed ? "unavailable" : config.failed || sdk.snapshot?.failed ? "offline" : "loading";
+    return { ...base, status, statusLabel: labels[status], price: null, reading: undefined,
+      feedError: !sdk.feed ? "Could not verify the feed identity." : sdk.snapshot?.failed ? "Reconnecting to the feed…" : undefined };
+  }
+  const value = sdk.snapshot.value;
+  const quote = sdkQuote(value, now);
+  const reading = snapshot.value && result.reading;
+  if (reading?.feedOutRef === value.output && reading.status !== "live" && quote.status === "live") {
+    return { ...base, price: null };
+  }
+  return { ...base, ...quote, reading, feedError: undefined };
 }
