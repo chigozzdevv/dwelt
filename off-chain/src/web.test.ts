@@ -14,6 +14,7 @@ beforeAll(async () => {
   await mkdir(join(directory, "assets"));
   await writeFile(join(directory, "index.html"), "<title>Dwelt</title>");
   await writeFile(join(directory, "assets/app.js"), "export {}");
+  await writeFile(join(directory, "assets/demo-cover.webp"), "cover");
   await writeFile(join(directory, "assets/app.js.map"), "private");
   server = webServer(directory, ["https://dwelt.trydepth.xyz", "https://dwelt.web.app"]);
   server.listen(0, "127.0.0.1");
@@ -39,6 +40,10 @@ it("serves the same app for every public entry point and keeps hashed assets cac
   expect(asset.headers.get("content-type")).toBe("text/javascript");
   expect(asset.headers.get("cache-control")).toContain("immutable");
   expect(await asset.text()).toBe("export {}");
+  const cover = await fetch(base + "/assets/demo-cover.webp");
+  expect(cover.headers.get("content-type")).toBe("image/webp");
+  expect(cover.headers.get("cache-control")).toContain("immutable");
+  expect(await cover.text()).toBe("cover");
 });
 
 it("limits public routes and rejects cross-site wallet requests before contacting a provider", async () => {

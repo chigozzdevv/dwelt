@@ -6,7 +6,12 @@ import { fileURLToPath } from "node:url";
 import { hasBundledBlueprint } from "./blueprint.js";
 import { demoApi, startDemo } from "./demo-api.js";
 
-const types = new Map([["js", "text/javascript"], ["css", "text/css"], ["woff2", "font/woff2"]]);
+const types = new Map([
+  ["js", "text/javascript"],
+  ["css", "text/css"],
+  ["woff2", "font/woff2"],
+  ["webp", "image/webp"],
+]);
 
 function stop(res: ServerResponse, status: number) {
   res.writeHead(status, { "Cache-Control": "no-store" });
