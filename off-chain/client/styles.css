@@ -319,7 +319,8 @@ button.price-unit:hover { color: var(--text); }
   font-size: 16px; font-weight: 500; background: var(--panel); color: var(--text);
 }
 .observation-age, .feed-units, .feed-identity dt { color: var(--muted); }
-.observation-age { margin-left: -4px; font-size: 13px; }
+.feed-freshness { display: flex; align-items: center; gap: 9px; }
+.observation-age { font-size: 13px; }
 .feed-units { margin-left: auto; display: flex; align-items: center; gap: 18px; }
 .feed-units .network-label { border-left: 1px solid var(--line); padding-left: 18px; }
 .feed-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(308px, 26vw, 346px); gap: 20px; }
@@ -405,10 +406,11 @@ button.price-unit:hover { color: var(--text); }
 }
 @media (max-width: 720px) {
   .market-identity { gap: 8px 12px; margin-bottom: 16px; }
-  .feed-choice:has(.feed-versions) { width: 100%; justify-content: space-between; }
+  .feed-choice { width: 100%; }
+  .feed-versions { margin-left: auto; }
   .feed-versions button { min-width: 44px; height: 36px; }
-  .feed-units { width: 100%; justify-content: space-between; font-size: 13px; min-height: 24px; }
-  .feed-units .network-label { padding: 0; border: none; }
+  .feed-units { gap: 8px; font-size: 13px; min-height: 24px; }
+  .feed-units .network-label { padding-left: 8px; }
   .feed-prices { padding: 16px; gap: 10px; }
   .feed-prices .metric strong { font-size: clamp(14px, 3.7vw, 18px); }
   .feed-prices .metric:first-child strong { font-size: clamp(17px, 4.8vw, 22px); }
@@ -425,4 +427,8 @@ button.price-unit:hover { color: var(--text); }
   .feed-prices { padding-inline: 12px; gap: 6px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .feed-prices .metric:first-child strong, .feed-prices .metric strong { font-size: 4vw; }
   .feed-prices .metric > span { font-size: 12px; }
+}
+@media (max-width: 360px) {
+  .feed-units { width: 100%; justify-content: space-between; }
+  .feed-units .network-label { border: none; }
 }

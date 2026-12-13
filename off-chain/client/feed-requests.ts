@@ -55,10 +55,11 @@ export function selectedFeed(search: string) {
 
 const poolRequests = new Map<string, ReturnType<typeof resource>>();
 
-export function poolPrice(id: string) {
-  const existing = poolRequests.get(id);
+export function poolPrice(id: string, waitForHistory = false) {
+  const url = "/api/feeds/mainnet/" + encodeURIComponent(id) + (waitForHistory ? "?wait=history" : "");
+  const existing = poolRequests.get(url);
   if (existing) return existing;
-  const request = resource("/api/feeds/mainnet/" + encodeURIComponent(id));
-  poolRequests.set(id, request);
+  const request = resource(url);
+  poolRequests.set(url, request);
   return request;
 }

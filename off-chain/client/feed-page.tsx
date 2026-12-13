@@ -8,7 +8,7 @@ import { PriceChart } from "./price-chart";
 import { Header } from "./header";
 import { FeedPicker } from "./feed-picker";
 import { pairId, POOL_WINDOW_MS, type MainnetFeed } from "../src/feed-catalog.js";
-import { usePool } from "./pool-feed";
+import { prefetchPools, usePool } from "./pool-feed";
 import { participation, PoolChecks, venues } from "./pool-checks";
 import "./styles.css";
 
@@ -69,7 +69,7 @@ function PoolFeed({ feed, onSelect }: { feed: MainnetFeed; onSelect: SelectPair 
   const config = useFeedConfig().value;
   const { data, sample, status, now, failed, retry } = usePool(feed);
   const loading = status === "Loading";
-  const pending = data?.history.status === "loading";
+  const pending = !failed && data?.history.status === "loading";
   const price = usePriceDisplay(sample?.spot, feed);
   const pair = feed.baseSymbol + "/ADA";
   const primary = config?.feed ? config.feed.baseSymbol + "/" + (config.feed.quoteSymbol ?? "ADA") : undefined;
@@ -78,12 +78,15 @@ function PoolFeed({ feed, onSelect }: { feed: MainnetFeed; onSelect: SelectPair 
   return <>
     <div className="market-identity">
       <FeedPicker id={pairId(feed)} name={pair} network={config?.network} primary={primary} onSelect={onSelect} />
-      {loading ? <LoadingValue /> : <span role="status" className={status === "Recent" ? "feed-state live-state" : "feed-state"}>
-        {status === "Recent" ? "Pool updated" : status === "Unavailable" ? "Retrying" : status}
-      </span>}
-      {sample && <span className="observation-age" title={new Date(sample.poolTimeMs).toUTCString()}>
-        <span className="visually-hidden">Last pool output </span>{relativeTime(BigInt(sample.poolTimeMs), now)}
-      </span>}
+      <div className="feed-freshness">
+        {loading ? <LoadingValue /> : <span role="status" className={status === "Recent" ? "feed-state live-state" :
+          status === "Checking" ? "observation-age" : "feed-state"}>
+          {status === "Recent" ? "Pool updated" : status === "Unavailable" ? "Retrying" : status}
+        </span>}
+        {sample && <span className="observation-age" title={new Date(sample.poolTimeMs).toUTCString()}>
+          <span className="visually-hidden">Last pool output </span>{relativeTime(BigInt(sample.poolTimeMs), now)}
+        </span>}
+      </div>
       <div className="feed-units">{price.unit}<span className="network-label">Mainnet</span></div>
     </div>
     <div className="feed-layout">
@@ -134,6 +137,7 @@ function PoolFeed({ feed, onSelect }: { feed: MainnetFeed; onSelect: SelectPair 
 
 function NativeFeed({ id, onSelect }: { id: NativePair; onSelect: SelectPair }) {
   const { config, configError, pendingDeployment, reading, status, statusLabel, feedError, now } = useNativeFeed(id);
+  useEffect(() => { void prefetchPools(); }, []);
   const deployment = config?.feed;
   const identity = config?.nativeIdentity;
   const configuring = !config && !configError;
@@ -177,12 +181,14 @@ function NativeFeed({ id, onSelect }: { id: NativePair; onSelect: SelectPair }) 
   return <>
     <div className="market-identity">
       <FeedPicker id={id} name={pair} network={config?.network} primary={pair} onSelect={onSelect} />
-      {loading ? <LoadingValue /> : <span role="status" className={status === "live" ? "feed-state live-state" : "feed-state"}>
-        <span className="visually-hidden">Status </span>{warming ?? (status === "unavailable" ? "Awaiting verification" : statusLabel)}
-      </span>}
-      {reading && <span className="observation-age" title={new Date(Number(reading.lastObservationMs)).toUTCString()}>
-        <span className="visually-hidden">Last observation </span>{relativeTime(reading.lastObservationMs, now)}
-      </span>}
+      <div className="feed-freshness">
+        {loading ? <LoadingValue /> : <span role="status" className={status === "live" ? "feed-state live-state" : "feed-state"}>
+          <span className="visually-hidden">Status </span>{warming ?? (status === "unavailable" ? "Awaiting verification" : statusLabel)}
+        </span>}
+        {reading && <span className="observation-age" title={new Date(Number(reading.lastObservationMs)).toUTCString()}>
+          <span className="visually-hidden">Last observation </span>{relativeTime(reading.lastObservationMs, now)}
+        </span>}
+      </div>
       <div className="feed-units">
         {loading ? <LoadingValue /> : deployment && price.unit}
         <span className="network-label">{configuring ? <LoadingValue /> : config?.network === "devnet" ? "Local devnet" : config?.network}</span>

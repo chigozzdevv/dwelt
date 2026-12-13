@@ -1,12 +1,12 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { MAINNET_FEEDS, pairId, POOLS } from "../src/feed-catalog.js";
 import { poolService } from "../src/pool-service.js";
 import { displayPrice } from "../src/price-scale.js";
 import { selectedFeed } from "./feed-requests";
 import { FeedPicker } from "./feed-picker";
-import { parsePool } from "./pool-feed";
+import { cachedPool, parsePool, prefetchPools } from "./pool-feed";
 
 const stringify = (data: unknown) => JSON.stringify(data, (_, value) => typeof value === "bigint" ? value.toString() : value);
 
@@ -61,4 +61,36 @@ it("pins pool data to the selected market and prevents mismatched history", asyn
     { history: { ...data.history, points: [point, point] } }, { poolTwap: 1000n },
     { sample: { ...sample, spot: 0n } }, { sample: { ...sample, poolTimeMs: now - 1 } },
   ]) expect(() => parsePool(stringify({ ...data, ...changes }), POOLS.MIN)).toThrow();
+});
+
+it("prefetches quotes in one batch and only reuses a chart for the same pool output", async () => {
+  let now = Date.now() - 10_000;
+  const sample = { poolTimeMs: now, tipTimeMs: now, blockHeight: 100, depth: 90_000_000_000n,
+    poolOutRef: "a".repeat(64) + "#1", spot: 500_000_000_000n };
+  const point = { spot: sample.spot, timeMs: now, depth: sample.depth, output: sample.poolOutRef, twap: null };
+  const service = poolService(async () => new Map([["NIGHT", sample], ["LQ", sample]]), async () => [point], () => now);
+  const stored = await service.detail(POOLS.NIGHT, true);
+  const getItem = vi.fn(() => stringify(stored));
+  vi.stubGlobal("sessionStorage", { getItem });
+  try {
+    expect(cachedPool(POOLS.NIGHT, now)?.history.status).toBe("ready");
+    expect(cachedPool(POOLS.LQ, now)).toBeUndefined();
+    expect(cachedPool(POOLS.NIGHT, now - 1)).toBeUndefined();
+    now += 5_000;
+    const rows = (await service.list()).map(row => ({ ...row, checkedAtMs: now }));
+    const request = vi.fn(async () => new Response(stringify(rows)));
+    vi.stubGlobal("fetch", request);
+    await Promise.all([prefetchPools(), prefetchPools()]);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith("/api/feeds/mainnet", expect.anything());
+    expect(cachedPool(POOLS.LQ, now)).toMatchObject({ sample, poolTwap: null, history: { points: [] } });
+    expect(cachedPool(POOLS.NIGHT, now)?.history.points).toEqual([point]);
+    const output = "b".repeat(64) + "#1";
+    getItem.mockReturnValue(stringify({ ...stored, sample: { ...sample, poolOutRef: output },
+      history: { ...stored.history, points: [{ ...point, output }] } }));
+    expect(cachedPool(POOLS.NIGHT, now)?.history.points).toEqual([]);
+    expect(cachedPool(POOLS.NIGHT, now + 600_000)).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

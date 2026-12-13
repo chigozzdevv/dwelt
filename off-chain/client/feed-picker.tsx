@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { MAINNET_FEEDS, pairId } from "../src/feed-catalog.js";
 import { nativeRequests, type NativePair } from "./feed-requests";
 import type { DemoNetwork } from "./market";
+import { prefetchPools } from "./pool-feed";
 
 const oracles: { v1?: NativePair; v2: NativePair }[] = [
   { v1: "", v2: "tmin-ada-v2" },
@@ -26,7 +27,8 @@ export function FeedPicker({ id, name, network = "preprod", primary = "tMIN/ADA"
       {name}
       <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor"
         strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m5 8 5 5 5-5" /></svg>
-      <select aria-label="Select price feed" value={id} onChange={event => onSelect(event.target.value)}>
+      <select aria-label="Select price feed" value={id} onFocus={prefetchPools} onPointerEnter={prefetchPools}
+        onChange={event => onSelect(event.target.value)}>
         {id === "unknown" && <option disabled value={id}>Select a feed</option>}
         {network === "preprod" ? <optgroup label="Preprod · Dwelt oracles">
           {oracles.map(row => <option key={row.v2} value={v2 ? row.v2 : row.v1 ?? row.v2}>
