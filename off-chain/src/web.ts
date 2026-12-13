@@ -13,7 +13,12 @@ function stop(res: ServerResponse, status: number) {
   res.end();
 }
 
-export function webServer(directory: string, origin: string) {
+export function webServer(directory: string, origins: string[]) {
+  const allowed = new Set(origins.map(value => {
+    const url = new URL(value);
+    if (url.origin !== value || !["https:", "http:"].includes(url.protocol)) throw new Error("Invalid Dwelt origin");
+    return value;
+  }));
   const index = readFileSync(join(directory, "index.html"));
   const assets = new Map<string, { body: Buffer; mime: string }>();
   for (const file of readdirSync(join(directory, "assets"))) {
@@ -31,8 +36,20 @@ export function webServer(directory: string, origin: string) {
     if (!url.startsWith("/") || url.startsWith("//") || url.includes("\\")) return stop(res, 400);
     const path = url.split("?")[0];
     if (path.startsWith("/api/")) {
-      if (req.headers["sec-fetch-site"] === "cross-site") return stop(res, 403);
-      if (req.method === "POST" && req.headers.origin !== origin) return stop(res, 403);
+      const origin = req.headers.origin;
+      res.setHeader("Vary", "Origin");
+      if (origin !== undefined) {
+        if (!allowed.has(origin)) return stop(res, 403);
+        res.setHeader("Access-Control-Allow-Origin", origin);
+      } else if (req.headers["sec-fetch-site"] === "cross-site" || req.method !== "GET") {
+        return stop(res, 403);
+      }
+      if (req.method === "OPTIONS") {
+        res.setHeader("Access-Control-Allow-Methods", "GET, POST");
+        res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+        res.setHeader("Access-Control-Max-Age", "600");
+        return stop(res, 204);
+      }
       if (path.startsWith("/api/demo/chain/")) {
         const now = Date.now();
         if (now >= reset) { reset = now + 1_000; remaining = 10; }
@@ -59,8 +76,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.env.CARDANO_NETWORK !== "preprod" || process.env.INDEXER_URL || !hasBundledBlueprint()) {
     throw new Error("The hosted demo requires Preprod and a bundled blueprint.");
   }
-  const origin = new URL(process.env.DWELT_ORIGIN ?? "https://dwelt.trydepth.xyz").origin;
-  const server = webServer(fileURLToPath(new URL("./client/", import.meta.url)), origin);
+  const origins = (process.env.DWELT_ORIGIN ?? "https://dwelt.trydepth.xyz").split(",").map(value => value.trim());
+  const server = webServer(fileURLToPath(new URL("./client/", import.meta.url)), origins);
   server.once("close", startDemo(tmpdir()));
   const shutdown = () => server.close();
   process.once("SIGTERM", shutdown);

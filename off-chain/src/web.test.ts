@@ -15,7 +15,7 @@ beforeAll(async () => {
   await writeFile(join(directory, "index.html"), "<title>Dwelt</title>");
   await writeFile(join(directory, "assets/app.js"), "export {}");
   await writeFile(join(directory, "assets/app.js.map"), "private");
-  server = webServer(directory, "https://dwelt.trydepth.xyz");
+  server = webServer(directory, ["https://dwelt.trydepth.xyz", "https://dwelt.web.app"]);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -49,4 +49,28 @@ it("limits public routes and rejects cross-site wallet requests before contactin
     method: "POST", headers: { origin: "https://example.org" },
   })).status).toBe(403);
   expect((await fetch(base + "/api/demo/lending-config?pair=unknown")).status).toBe(400);
+});
+
+it("allows the hosted frontend to read markets and preflight wallet requests", async () => {
+  const origin = "https://dwelt.web.app";
+  const url = base + "/api/demo/chain/tx/submit";
+  const read = await fetch(base + "/api/demo/lending-config?pair=unknown", { headers: { origin } });
+  expect(read.status).toBe(400);
+  expect(read.headers.get("access-control-allow-origin")).toBe(origin);
+  expect(read.headers.get("vary")).toContain("Origin");
+  const preflight = await fetch(url, {
+    method: "OPTIONS",
+    headers: { origin, "access-control-request-method": "POST", "access-control-request-headers": "content-type" },
+  });
+  expect(preflight.status).toBe(204);
+  expect(preflight.headers.get("access-control-allow-origin")).toBe(origin);
+  expect(preflight.headers.get("access-control-allow-methods")).toContain("POST");
+  expect(preflight.headers.get("access-control-allow-headers")).toMatch(/content-type/i);
+  expect(preflight.headers.has("access-control-allow-credentials")).toBe(false);
+  for (const method of ["GET", "OPTIONS", "POST"]) {
+    const response = await fetch(url, { method, headers: { origin: origin + ".example.com" } });
+    expect(response.status).toBe(403);
+    expect(response.headers.has("access-control-allow-origin")).toBe(false);
+  }
+  expect((await fetch(url, { method: "POST" })).status).toBe(403);
 });
