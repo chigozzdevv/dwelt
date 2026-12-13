@@ -46,7 +46,7 @@ function submissionError(error: unknown) {
   if (code === "MISSING_SUBMITTER") return "Couldn’t reach Cardano. Nothing was submitted.";
   if (code !== "REJECTED") return;
   const text = reason(error);
-  if (/OutsideValidityInterval|ExpiredUTxO/i.test(text)) return "The transaction is outside its signing window. Check your device clock and try again.";
+  if (/OutsideValidityInterval|ExpiredUTxO/i.test(text)) return "Cardano rejected the signing window. Review the updated amounts and try again.";
   if (/MissingVKeyWitnesses|InvalidWitnesses/i.test(text)) return "Cardano rejected the signature. Reconnect your wallet and try again.";
   if (/InsufficientCollateral|NoCollateralInputs|CollateralContainsNonADA/i.test(text)) return "Check your wallet’s ADA collateral settings and try again.";
   if (/FeeTooSmallUTxO/i.test(text)) return "Cardano rejected the network fee. Review the updated quote and try again.";

@@ -7,7 +7,7 @@ import {
 
 import { scriptFromBlueprint } from "./blueprint.js";
 import { asBytes, asInt, constructorOf, decodeData, fieldsOf } from "./data.js";
-import { activeSigner, type MarketInput, type Signer, validityAtTip } from "./ledger.js";
+import { activeSigner, lendingValidity, type MarketInput, type Signer } from "./ledger.js";
 import { LENDING_RISK, maximumDebt, quoteBorrow, quoteLiquidation, quoteSupply, quoteWithdrawal } from "./lending-quotes.js";
 import { DweltOracle, type NativeFeedDeployment } from "./oracle.js";
 import { ADA, assetData, sameAsset } from "./pool.js";
@@ -17,7 +17,6 @@ export * from "./lending-quotes.js";
 
 const ID_LIMIT = 1n << 64n;
 const POOL_NAME = "504f4f4c";
-const VALIDITY_MS = 90_000;
 const keyHash = /^[0-9a-f]{56}$/;
 const hash = /^[0-9a-f]{64}$/;
 const tokenName = /^(?:[0-9a-f]{2}){0,32}$/;
@@ -300,7 +299,7 @@ export class DweltLending {
   private async transition(signer: Signer, pool: LendingPool, updated: PoolState, redeemer: (index: Index) => Data,
     parts: TxPart[], companion?: Companion) {
     const bounds = parts.some(part => part.kind === "validity") ? undefined
-      : validity(await validityAtTip(this.input, VALIDITY_MS));
+      : validity(await lendingValidity(this.input));
     return this.builder.build([
       guard.pubKey({ keyHash: signer.key }), bounds,
       spend.plutus({ utxo: pool.utxo, script: this.script, redeemer: { data: tx => redeemer(label => tx.output(label)) } }),
@@ -364,7 +363,7 @@ export class DweltLending {
     const payer = await this.builder.readPayer(signer.wallet);
     const input = payer.utxos.find(utxo => utxo.txHash === seed.txHash && utxo.outputIndex === seed.outputIndex);
     if (!input) throw new Error("The saved lending bootstrap seed is no longer in this wallet.");
-    const range = await validityAtTip(this.input, VALIDITY_MS);
+    const range = await lendingValidity(this.input);
     return this.builder.build([
       spend.pubKey({ utxo: input }), guard.pubKey({ keyHash: signer.key }), validity(range),
       mint.plutus({ script: this.script, assets: { [POOL_NAME]: 1n },

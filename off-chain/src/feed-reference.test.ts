@@ -5,7 +5,7 @@ import {
 } from "@meshsdk/core";
 import { expect, it } from "vitest";
 import { hasBundledBlueprint } from "./blueprint.js";
-import { type ChainAccess, validityAtTip } from "./ledger.js";
+import { type ChainAccess, lendingValidity, validityAtTip } from "./ledger.js";
 import { buildFeedReference, DweltOracle, fixtureMarketConfig, registerNativeFeed } from "./oracle.js";
 import { bootstrapFixture } from "./pool.js";
 import { FIXTURE_PARAMS, launchSettings } from "./settings.js";
@@ -15,12 +15,14 @@ it("preserves the signing window between blocks without extending a price beyond
   const slot = 99_000_000;
   const block = slotToBeginUnixTime(slot, networkConfig(network).slotConfig);
   const provider = { get: async () => ({ slot, time: block / 1000 }) } as unknown as ChainAccess;
-  const input = { network, provider, notBeforeMs: () => block + 47_200 } as const;
-  await expect(validityAtTip(input, 90_000)).resolves.toEqual({ from: block + 48_000, until: block + 138_000 });
-  await expect(validityAtTip(input, 90_000, block + 59_999)).resolves.toEqual({ from: block + 48_000, until: block + 59_000 });
-  await expect(validityAtTip(input, 90_000, block + 48_800)).rejects.toThrow("no full slot");
+  const input = { network, provider, signingClock: () => block + 114_200 } as const;
+  await expect(lendingValidity(input)).resolves.toEqual({ from: block, until: block + 204_000 });
+  await expect(lendingValidity(input, block + 139_999)).resolves.toEqual({ from: block, until: block + 139_000 });
+  await expect(lendingValidity(input, block + 114_100)).rejects.toThrow("no full slot");
+  await expect(lendingValidity(input, block + 800)).rejects.toThrow("no full slot");
+  await expect(lendingValidity({ network, provider })).resolves.toEqual({ from: block, until: block + 90_000 });
   await expect(validityAtTip(input, 90_000, undefined, block + 70_000)).resolves.toMatchObject({ from: block + 70_000 });
-  await expect(validityAtTip({ network, provider }, 90_000)).resolves.toEqual({ from: block, until: block + 90_000 });
+  await expect(validityAtTip(input, 15_000)).resolves.toEqual({ from: block, until: block + 15_000 });
 });
 
 it.runIf(hasBundledBlueprint())("evaluates the same native observation at lower cost using the keeper's exact script", async () => {

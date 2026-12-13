@@ -14,7 +14,7 @@ import {
 } from "@meshsdk/core";
 
 export type ChainAccess = IFetcher & ISubmitter;
-export type MarketInput = { provider: ChainAccess; network: NetworkInput; wallet?: TxWallet; notBeforeMs?: () => number };
+export type MarketInput = { provider: ChainAccess; network: NetworkInput; wallet?: TxWallet; signingClock?: () => number };
 export type Signer = { key: string; address: string; wallet: TxWallet };
 export type Validity = { from: number; until: number };
 
@@ -68,14 +68,13 @@ export async function resolveDevnetNetwork(provider: Pick<IFetcher, "get">): Pro
 }
 
 export async function validityAtTip(
-  input: Pick<MarketInput, "network" | "provider" | "notBeforeMs">,
-  maxWidth: number,
+  input: Pick<MarketInput, "network" | "provider">,
+  window: number | { signingMs: number; now: () => number },
   expiresAt = Number.MAX_SAFE_INTEGER,
   notBefore = 0,
 ): Promise<Validity> {
   const { slotConfig } = networkConfig(input.network);
   const tip = await chainTip(input.provider);
-  notBefore = Math.max(notBefore, input.notBeforeMs?.() ?? 0);
   if (!Number.isSafeInteger(notBefore)) throw new Error("Invalid transaction start time.");
   let from = slotToBeginUnixTime(tip.slot, slotConfig);
   if (from < notBefore) {
@@ -84,10 +83,19 @@ export async function validityAtTip(
     if (from < notBefore) from = slotToBeginUnixTime(slot + 1, slotConfig);
     if (from > Date.now()) throw new Error("The first eligible slot has not started.");
   }
-  const limit = Math.min(from + maxWidth, expiresAt);
+  const signingStart = typeof window === "number" ? from : window.now();
+  const deadline = signingStart + (typeof window === "number" ? window : window.signingMs);
+  if (!Number.isSafeInteger(deadline)) throw new Error("Invalid transaction deadline.");
+  const limit = Math.min(deadline, expiresAt);
   const until = slotToBeginUnixTime(unixTimeToEnclosingSlot(limit, slotConfig), slotConfig);
-  if (until <= from) throw new Error("There is no full slot left in the permitted validity window.");
+  if (until <= Math.max(from, signingStart)) throw new Error("There is no full slot left in the permitted validity window.");
   return { from, until };
+}
+
+export function lendingValidity(input: MarketInput, expiresAt?: number) {
+  const signingMs = 90_000;
+  const window = input.signingClock ? { signingMs, now: input.signingClock } : signingMs;
+  return validityAtTip(input, window, expiresAt);
 }
 
 export async function signAndSubmit(built: BuiltTx): Promise<string> {

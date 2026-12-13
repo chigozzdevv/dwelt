@@ -28,7 +28,7 @@ import { scriptFromBlueprint } from "./blueprint.js";
 import { asBytes, asInt, decodeData, fieldsOf, type PlutusData } from "./data.js";
 import { type FxOracle, fxReportStatus, readFxOracle } from "./fx.js";
 import type { DirectPriceReading } from "./direct-oracle.js";
-import { chainTime, hasAsset, lovelace, type MarketInput, outRef, type Validity, validityAtTip } from "./ledger.js";
+import { chainTime, hasAsset, lendingValidity, lovelace, type MarketInput, outRef, type Validity, validityAtTip } from "./ledger.js";
 import { type AssetId, assetData, decodeAsset, type FixtureDeployment, poolSample, type PoolSource, poolSourceData,
   PRICE_SCALE, readPool, sameAsset, samplePoolReserves } from "./pool.js";
 import { anchorOk, costToMove, type MarketPricing, readUsdPrice, stablePriceToUsd, type UsdConfig, type UsdReading } from "./pricing.js";
@@ -519,7 +519,7 @@ export class DweltOracle {
     }
     const feedExpiry = fxExpiresAt !== undefined && fxExpiresAt < feedExpiresAt ? fxExpiresAt : feedExpiresAt;
     const expiresAt = maxUntilMs !== undefined && maxUntilMs < feedExpiry ? maxUntilMs : feedExpiry;
-    const range = await validityAtTip(this.input, 90_000, Number(expiresAt));
+    const range = await lendingValidity(this.input, Number(expiresAt));
     const lower = BigInt(range.from);
     const upper = BigInt(range.until);
     const twap = readTwap(datum, deployment, lower, upper);
