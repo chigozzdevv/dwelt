@@ -1,6 +1,7 @@
 import { BlockfrostProvider, YaciProvider } from "@meshsdk/core";
 import { DweltLending } from "../src/lending.js";
 import { resolveDevnetNetwork } from "../src/ledger.js";
+import { apiUrl } from "./feed-requests";
 import type { DemoConfig } from "./native-feed";
 import type { Session } from "./wallet";
 
@@ -13,7 +14,7 @@ export type Connection = {
 };
 
 export async function connectMarket(config: DemoConfig, session: Session | null): Promise<Connection> {
-  const url = new URL("/api/demo/chain/", window.location.origin).href;
+  const url = new URL(apiUrl("/api/demo/chain/"), window.location.origin).href;
   const provider = config.kind === "yaci" ? new YaciProvider(url) : new BlockfrostProvider(url);
   if (!config.connected || !(config.deployment || config.feed)) return { config, provider };
   const network = config.network === "devnet" ? await resolveDevnetNetwork(provider) : config.network;

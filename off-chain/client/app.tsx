@@ -8,7 +8,7 @@ import {
   type LendingView, type PendingTx, type Submit, type TicketProps,
 } from "./lending-market";
 import { BorrowTicket, CollateralPicker, CollateralPreview, SupplyTicket } from "./lending-ticket";
-import { selectedFeed, type NativePair } from "./feed-requests";
+import { apiUrl, selectedFeed, type NativePair } from "./feed-requests";
 import { LoanList, MarketLoans } from "./loan-list";
 import { PoolChecks } from "./pool-checks";
 import { PriceChart } from "./price-chart";
@@ -300,7 +300,7 @@ function LendingMarket({ pair, select, session, setSession, pending, setPending,
 
     async function check() {
       try {
-        const record = await fetch(`/api/demo/chain/txs/${tx.hash}`, {
+        const record = await fetch(apiUrl(`/api/demo/chain/txs/${tx.hash}`), {
           signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]), cache: "no-store",
         });
         if (record.ok) {
@@ -368,7 +368,7 @@ function LendingMarket({ pair, select, session, setSession, pending, setPending,
 
   const props: TicketProps = { view, busy: busy || walletMenu, session, submit, connect: () => setWalletMenu(true) };
   const network = view.config?.network;
-  const txUrl = notice?.hash ? explorer(pending?.network ?? network, notice.hash) ?? `/api/demo/chain/txs/${notice.hash}` : null;
+  const txUrl = notice?.hash ? explorer(pending?.network ?? network, notice.hash) ?? apiUrl(`/api/demo/chain/txs/${notice.hash}`) : null;
   return <>
     <Header nativePair={pair} action={<WalletMenu busy={busy} session={session} shown={walletMenu} show={setWalletMenu}
       onConnect={connected => { setSession(connected); setNotice(undefined); }} onDisconnect={() => setSession(null)} />} />

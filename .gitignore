@@ -2,6 +2,8 @@
 /target/
 build/
 dist/
+/.firebase/
+/firebase-debug*.log
 # Generated code (e.g. blueprint bundled into the off-chain library)
 *.generated.ts
 /blueprint/plutus.json

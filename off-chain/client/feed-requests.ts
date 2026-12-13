@@ -1,8 +1,14 @@
 import { MAINNET_FEEDS, pairId, isNativePair, nativeSymbols, type NativePair } from "../src/feed-catalog.js";
 
+const apiOrigin = import.meta.env.VITE_API_ORIGIN ? new URL(import.meta.env.VITE_API_ORIGIN).origin : "";
+
+export function apiUrl(path: string) {
+  return apiOrigin + path;
+}
+
 function resource(url: string) {
   let initial: { started: number; response: Promise<Response | null> } | undefined;
-  const fetchNow = (signal: AbortSignal) => fetch(url, { signal, cache: "no-store" });
+  const fetchNow = (signal: AbortSignal) => fetch(apiUrl(url), { signal, cache: "no-store" });
   return {
     preload() {
       initial ??= { started: Date.now(), response: fetchNow(AbortSignal.timeout(20_000)).catch(() => null) };

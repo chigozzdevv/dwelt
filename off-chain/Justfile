@@ -22,6 +22,11 @@ frontend: _install
     @npm run --silent bundle-blueprint
     @npm exec -- vite --config client/vite.config.ts --host 127.0.0.1
 
+hosting: _install
+    @npm run --silent bundle-blueprint
+    @npm exec -- tsc --project client/tsconfig.json
+    @VITE_API_ORIGIN=https://dwelt.trydepth.xyz npm exec -- vite build --config client/vite.config.ts --outDir ../dist/hosting
+
 api: _install
     @npm run --silent bundle-blueprint
     @node --import tsx src/api.ts

@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef } from "react";
 import { MAINNET_FEEDS, pairId, POOL_WINDOW_MS, type MainnetFeed } from "../src/feed-catalog.js";
 import type { PoolDetail } from "../src/pool-service.js";
 import { matchesSample, parsePool } from "../src/pool-data.js";
-import { poolPrice } from "./feed-requests";
+import { apiUrl, poolPrice } from "./feed-requests";
 import { useClock, useRead } from "./native-feed";
 
 const saved = new Map<string, PoolDetail>();
@@ -33,7 +33,7 @@ export async function prefetchPools() {
   if (Date.now() < nextPreload) return;
   nextPreload = Date.now() + 30_000;
   try {
-    const response = await fetch("/api/feeds/mainnet?history=cached", {
+    const response = await fetch(apiUrl("/api/feeds/mainnet?history=cached"), {
       cache: "no-store", priority: "low", signal: AbortSignal.timeout(20_000),
     });
     if (!response.ok) return;

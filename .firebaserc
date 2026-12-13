@@ -1,0 +1,12 @@
+{
+  "projects": {
+    "default": "dwelt-oracle"
+  },
+  "targets": {
+    "dwelt-oracle": {
+      "hosting": {
+        "app": ["dwelt"]
+      }
+    }
+  }
+}
