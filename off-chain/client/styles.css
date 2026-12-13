@@ -355,6 +355,10 @@ button.price-unit:hover { color: var(--text); }
 .feed-metrics h2 { margin-bottom: 18px; }
 .feed-metrics .detail-rows + .detail-rows { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 .collateral-preview { align-items: start; }
+.collateral-preview .lending-ticket { container-type: inline-size; }
+@container (max-width: 335px) {
+  .collateral-preview .action-note { min-height: 2lh; text-wrap: balance; }
+}
 .feed-method { border-top: 1px solid var(--line); margin: 18px 0 10px; }
 .feed-method summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 530; padding-top: 15px; }
 .feed-method summary::-webkit-details-marker { display: none; }

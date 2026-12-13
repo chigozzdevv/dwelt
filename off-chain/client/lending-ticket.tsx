@@ -118,16 +118,20 @@ const emptyBorrow = { qty: "", debtInput: "" };
 export function CollateralPreview({ view, onSelect, children }: Pick<TicketProps, "view"> & {
   onSelect: SelectMarket; children: ReactNode;
 }) {
+  const pending = view.status === "loading" || view.status === "checking";
   return <div className="lending-columns borrow-columns collateral-preview">
     <section className="lending-ticket">
       <h2>New loan</h2>
       <div className="amount-field">
         <div className="amount-label">Collateral</div>
         <div className="amount-input">
-          {view.status === "loading" ? <LoadingValue /> : "—"}
+          {pending ? <LoadingValue /> : "—"}
           <CollateralPicker view={view} onSelect={onSelect} disabled={false} />
         </div>
       </div>
+      {(pending || view.status === "suspended") && <p className="action-note" role="status">
+        {pending ? <LoadingValue /> : "Borrowing is not available. The oracle feed is suspended."}
+      </p>}
       <button className="primary-button" disabled>Borrow ADA</button>
     </section>
     {children}
