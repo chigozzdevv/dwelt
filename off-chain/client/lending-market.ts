@@ -110,6 +110,38 @@ export function marketState(data: State, scope: Scope, configError?: string) {
     pool, lastPool: snapshot?.pool, loans: snapshot?.loans, receipts: snapshot?.receipts };
 }
 
+type PoolReader = Pick<DweltLending, "deployment" | "poolUnit" | "decodeSnapshot">;
+const poolKey = (market: PoolReader) => `dwelt:pool:${market.deployment.network}:${market.poolUnit}`;
+
+export function decodePool(market: PoolReader, text: string) {
+  const data = JSON.parse(text);
+  if (data.network !== market.deployment.network || data.poolUnit !== market.poolUnit || !Array.isArray(data.outputs)) {
+    throw new Error("The pool response does not match the selected market.");
+  }
+  return market.decodeSnapshot(data.outputs);
+}
+
+export function previousPool(market: PoolReader) {
+  try {
+    const text = sessionStorage.getItem(poolKey(market));
+    if (!text) return;
+    const { at, body } = JSON.parse(text);
+    const age = Date.now() - at;
+    if (Number.isSafeInteger(at) && age >= 0 && age < 120_000) return decodePool(market, body);
+  } catch {}
+}
+
+async function loadPool(market: DweltLending, pair: NativePair, signal: AbortSignal) {
+  if (market.deployment.network !== "preprod") return market.snapshot();
+  const response = await nativeRequests[pair].pool.read(AbortSignal.any([signal, AbortSignal.timeout(20_000)]));
+  if (!response.ok) throw new Error("Could not refresh the lending pool.");
+  const body = await response.text();
+  signal.throwIfAborted();
+  const snapshot = decodePool(market, body);
+  try { sessionStorage.setItem(poolKey(market), JSON.stringify({ at: Date.now(), body })); } catch {}
+  return snapshot;
+}
+
 async function walletBalances(session: Session | null, connection: Connection) {
   if (!session) return undefined;
   if (connection.market) return connection.market.walletBalances();
@@ -123,7 +155,7 @@ async function walletBalances(session: Session | null, connection: Connection) {
 
 export function useLending(session: Session | null, revision: number, pair: NativePair) {
   const [data, setData] = useState<State>({});
-  const native = useNativeFeed(pair);
+  const native = useNativeFeed(pair, "collateral");
   const { config } = native;
   const scope = useMemo(() => marketScope(config, session, revision), [config, session, revision]);
   useEffect(() => {
@@ -167,10 +199,11 @@ export function useLending(session: Session | null, revision: number, pair: Nati
           if (abort.signal.aborted) return;
           cached = await connectMarket(active, session);
           if (abort.signal.aborted) return;
-          setData(previous => ({ ...previous, connection: cached }));
+          const saved = active.network === "preprod" && cached.market ? previousPool(cached.market) : undefined;
+          setData(previous => ({ ...previous, connection: cached, snapshot: previous.snapshot ?? saved }));
         }
         void refreshWallet(cached);
-        const snapshot = await cached.market?.snapshot();
+        const snapshot = cached.market && await loadPool(cached.market, pair, abort.signal);
         if (abort.signal.aborted || !snapshot) return;
         setData(previous => ({ ...previous, snapshot, verified: true, poolError: undefined }));
       } catch {

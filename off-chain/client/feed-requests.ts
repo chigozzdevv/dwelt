@@ -26,6 +26,8 @@ function nativeFeed(id: string, symbol: string) {
     symbol,
     config: resource("/api/demo/lending-config" + query),
     price: resource("/api/feeds" + query),
+    collateral: resource("/api/demo/collateral" + query),
+    pool: resource("/api/demo/lending-pool" + query),
     history: resource("/api/demo/native-history" + query),
     snapshotKey: "dwelt:public-price" + query,
   };

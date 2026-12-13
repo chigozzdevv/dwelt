@@ -13,8 +13,12 @@ if (path === "/feeds" || path === "/demo") {
   if (feed?.native !== undefined) {
     const requests = nativeRequests[feed.native];
     requests.config.preload();
+    if (path === "/demo") {
+      requests.collateral.preload();
+      if (!feed.native || feed.native === "tusdm-ada") requests.pool.preload();
+    }
     if (!feed.native) {
-      requests.price.preload();
+      if (path === "/feeds") requests.price.preload();
       if (path === "/feeds" || !["#borrow", "#preview", "#supply", "#lp"].includes(location.hash)) requests.history.preload();
     }
   }

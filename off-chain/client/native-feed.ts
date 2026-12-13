@@ -58,9 +58,9 @@ function parseSnapshot(text: string, pair: NativePair): FeedSnapshot {
   return snapshot;
 }
 
-export async function loadSnapshot(signal: AbortSignal, pair: NativePair) {
+export async function loadSnapshot(signal: AbortSignal, pair: NativePair, source: "price" | "collateral" = "price") {
   const request = nativeRequests[pair];
-  const response = await request.price.read(signal);
+  const response = await request[source].read(signal);
   if (!response.ok) throw new FeedError("Could not verify the latest on-chain price. Retrying…");
   const text = await response.text();
   const snapshot = parseSnapshot(text, pair);
@@ -253,10 +253,10 @@ export function priceRefreshDelay({ network, reading, deployment }: FeedSnapshot
   return Math.max(5_000, Math.min(20_000, nextCheck - now));
 }
 
-export function useNativeFeed(pair: NativePair = "") {
+export function useNativeFeed(pair: NativePair = "", source: "price" | "collateral" = "price") {
   const config = useFeedConfig(pair);
   const pendingDeployment = config.reason instanceof PendingDeployment;
-  const load = useCallback((signal: AbortSignal) => loadSnapshot(signal, pair), [pair]);
+  const load = useCallback((signal: AbortSignal) => loadSnapshot(signal, pair, source), [pair, source]);
   const snapshot = useRead(pair && (!config.value || pendingDeployment) ? undefined : load, priceRefreshDelay);
   const saved = useMemo(() => savedSnapshot(pair), [pair]);
   const now = useClock();

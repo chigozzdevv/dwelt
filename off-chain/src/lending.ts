@@ -209,7 +209,10 @@ export class DweltLending {
   }
 
   async snapshot(): Promise<LendingSnapshot> {
-    const raw = await this.input.provider.fetchAddressUTxOs(this.address);
+    return this.decodeSnapshot(await this.input.provider.fetchAddressUTxOs(this.address));
+  }
+
+  decodeSnapshot(raw: readonly UTxO[]): LendingSnapshot {
     const states = raw.flatMap(utxo => this.decode(utxo) ?? []);
     const pools = states.flatMap(entry => entry.kind === "pool" ? [entry.state] : []);
     if (pools.length !== 1) throw new Error("Expected one authenticated lending pool output.");

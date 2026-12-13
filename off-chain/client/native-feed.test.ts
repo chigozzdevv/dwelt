@@ -26,6 +26,19 @@ const snapshot: FeedSnapshot = {
 const now = Number(observed) + 1;
 const feedPrice = nativeRequests[""].price;
 
+it("uses the preloaded collateral reading without a separate pool spot lookup", async () => {
+  const price = { ...snapshot, reading: { ...snapshot.reading, spot: null } };
+  const body = JSON.stringify(price, (_, value) => typeof value === "bigint" ? String(value) : value);
+  const request = vi.fn(async (_path: string) => new Response(body));
+  vi.stubGlobal("fetch", request);
+  try {
+    nativeRequests[""].collateral.preload();
+    expect(await loadSnapshot(new AbortController().signal, "", "collateral")).toEqual(price);
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0][0]).toBe("/api/demo/collateral");
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it("refreshes sooner around the next observation and backs off during a prolonged outage", () => {
   const due = Number(snapshot.reading.nextObservationMs);
   const expiry = Number(observed) + deployment.maxStalenessMs;

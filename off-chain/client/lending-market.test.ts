@@ -4,7 +4,8 @@ import { expect, it, vi } from "vitest";
 import { maximumDebt, quoteBorrow } from "../src/lending.js";
 import { PRICE_SCALE } from "../src/price-scale.js";
 import {
-  borrowCapacity, borrowExample, borrowPortion, collateralForDebt, marketScope, marketState, marketUrl, persistPending, restorePending,
+  borrowCapacity, borrowExample, borrowPortion, collateralForDebt, decodePool, marketScope, marketState, marketUrl,
+  persistPending, previousPool, restorePending,
 } from "./lending-market";
 import { AmountField, CollateralPicker } from "./lending-ticket";
 import { MarketLoans } from "./loan-list";
@@ -31,6 +32,35 @@ const pool = { cash: 80n, shares: 100n, debt: 20n, nextId: 2n, utxo };
 const loans = [{ id: 0n, borrower: policyId, debt: 20n, collateral: 60n, utxo }];
 const receipts = [{ id: 1n, lender: policyId, shares: 100n, utxo }];
 const loaded = { scope, snapshot: { pool, loans, receipts }, verified: true };
+
+it("accepts only outputs for the selected network and lending pool and runs the ledger decoder", () => {
+  const market = { deployment, poolUnit: policyId + "504f4f4c", decodeSnapshot: vi.fn(() => loaded.snapshot) };
+  const response = { network: deployment.network, poolUnit: market.poolUnit, outputs: [utxo] };
+  for (const change of [{ network: "preview" }, { poolUnit: "other" }, { outputs: null }]) {
+    expect(() => decodePool(market, JSON.stringify({ ...response, ...change }))).toThrow("selected market");
+  }
+  expect(market.decodeSnapshot).not.toHaveBeenCalled();
+  expect(decodePool(market, JSON.stringify(response))).toBe(loaded.snapshot);
+  expect(market.decodeSnapshot).toHaveBeenCalledWith([utxo]);
+});
+
+it("restores recent balances for display only and ignores expired or mismatched entries", () => {
+  const market = { deployment, poolUnit: policyId + "504f4f4c", decodeSnapshot: () => loaded.snapshot };
+  const body = JSON.stringify({ network: deployment.network, poolUnit: market.poolUnit, outputs: [utxo] });
+  const at = Date.now();
+  const getItem = vi.fn(() => JSON.stringify({ at, body }));
+  vi.stubGlobal("sessionStorage", { getItem });
+  try {
+    const snapshot = previousPool(market);
+    expect(getItem).toHaveBeenCalledWith("dwelt:pool:preprod:" + market.poolUnit);
+    expect(marketState({ scope, snapshot }, scope)).toMatchObject({ lastPool: pool, pool: undefined });
+    expect(previousPool({ ...market, poolUnit: "other" })).toBeUndefined();
+    for (const time of [at - 120_000, at + 60_000]) {
+      getItem.mockReturnValueOnce(JSON.stringify({ at: time, body }));
+      expect(previousPool(market)).toBeUndefined();
+    }
+  } finally { vi.unstubAllGlobals(); }
+});
 
 it("shows public loan evidence without a wallet and only reports health for a verified pool and price", () => {
   const view = { config, loans, pool, price: PRICE_SCALE, decimals: 0, token: "tMIN" };

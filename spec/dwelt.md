@@ -265,15 +265,19 @@ curl -N https://dwelt.trydepth.xyz/v1/feeds/tUSDM-ADA/stream
 
 ### Demo API
 
-[Start the frontend](../README.md#run-locally) to run the application server. The first three endpoints default to tMIN. Append `?pair=tusdm-ada` for tUSDM.
+[Start the frontend](../README.md#run-locally) to run the application server. Preprod routes default to tMIN. Append `?pair=tusdm-ada` for tUSDM.
 
 | GET route | Response |
 | --- | --- |
 | `/api/feeds` | Network, manifest, feed identity and current reading |
 | `/api/demo/native-history` | Verified price series, synchronization status and gaps |
 | `/api/demo/lending-config` | Lending deployment and native feed identity |
+| `/api/demo/lending-pool` | Verified Preprod pool, receipt and loan outputs for the selected market |
+| `/api/demo/collateral` | Current oracle reading without the separate DEX spot comparison |
 | `/api/feeds/mainnet` | Read-only pool catalogue with price, depth and status. Add `?history=cached` to include the charts the server has already prepared. |
 | `/api/feeds/mainnet/night-ada` | Spot price, depth and linked reserve history. If history is loading, repeat with `?wait=history` to wait up to eight seconds for it. |
+
+On Preprod, the server retries price and lending reads through Koios if the primary provider fails. A stale or suspended feed still blocks borrowing. The browser can restore recent balances for display while it verifies the current pool.
 
 The [mainnet pool views](../off-chain/src/pool-service.ts) compute prices from pool outputs off-chain. Their 30-minute average requires linked history and at least two reserve changes. They carry no Dwelt feed NFT and cannot authorize Preprod loans.
 

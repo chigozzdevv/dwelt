@@ -9,7 +9,7 @@ import { MAINNET_FEEDS, pairId } from "../src/feed-catalog.js";
 import { poolService } from "../src/pool-service.js";
 import { feedSources, shareFeedRead } from "../src/feed-failover.js";
 import { resolveDevnetNetwork } from "../src/ledger.js";
-import { parseLendingDeployment, type LendingDeployment } from "../src/lending.js";
+import { DweltLending, parseLendingDeployment, type LendingDeployment } from "../src/lending.js";
 import { nativeChartCache } from "../src/native-chart.js";
 import { nativeHistoryIdentity, nativeHistoryProvider } from "../src/native-history.js";
 import { createProvider, loadDeployment, publicProvider, type ProviderConfig } from "../src/node.js";
@@ -22,8 +22,11 @@ const mainnetPath = "/api/feeds/mainnet";
 const pools = poolService();
 const nativeHistoryPath = "/api/demo/native-history";
 const lendingConfigPath = "/api/demo/lending-config";
+const lendingPoolPath = "/api/demo/lending-pool";
+const collateralPath = "/api/demo/collateral";
 const histories = new Map<NativePair, { key: string; ready: Promise<ReturnType<typeof nativeChartCache>> }>();
-const readers = new Map<NativePair, { key: string; read: ReturnType<typeof buildFeedReader> }>();
+const readers = new Map<string, { key: string; read: ReturnType<typeof buildFeedReader> }>();
+const marketReaders = new Map<NativePair, { key: string; read: ReturnType<typeof buildMarketReader> }>();
 const pins = new Map<NativePair, { key: string; identity: ReturnType<typeof nativeFeedIdentity> }>();
 
 function readFile(path: string): string {
@@ -57,7 +60,7 @@ function readProviders(active: Connection): ProviderConfig[] {
 }
 
 function readProvider(config: ProviderConfig, signal?: AbortSignal) {
-  const provider = createProvider(config);
+  const provider = createProvider(config, signal);
   const transport = Object.getOwnPropertyDescriptor(provider, "_axiosInstance")?.value;
   if (transport?.defaults) {
     transport.defaults.timeout = 8_000;
@@ -66,14 +69,25 @@ function readProvider(config: ProviderConfig, signal?: AbortSignal) {
   return provider;
 }
 
-function buildFeedReader(network: Connection["network"], deployment: NativeFeedDeployment, configs: ProviderConfig[]) {
+function buildFeedReader(network: Connection["network"], deployment: NativeFeedDeployment, configs: ProviderConfig[], includePoolSpot: boolean) {
   const fromSource = feedSources(configs[0], configs[1]);
   return shareFeedRead(() => fromSource(async config => {
     const provider = readProvider(config, AbortSignal.timeout(8_000));
     const oracle = new DweltOracle({ provider, deployment,
       network: network === "devnet" ? await resolveDevnetNetwork(provider) : network });
     return { network, deployment, identity: { address: oracle.address, policyId: oracle.policyId, tokenName: deployment.feedName },
-      reading: await oracle.read() };
+      reading: await oracle.read({ includePoolSpot }) };
+  }));
+}
+
+function buildMarketReader(deployment: LendingDeployment, configs: ProviderConfig[]) {
+  const fromSource = feedSources(configs[0], configs[1]);
+  return shareFeedRead(() => fromSource(async config => {
+    const provider = readProvider(config, AbortSignal.timeout(8_000));
+    const market = new DweltLending({ provider, network: "preprod", deployment });
+    const { pool, receipts, loans } = await market.snapshot();
+    return { network: deployment.network, poolUnit: market.poolUnit,
+      outputs: [pool, ...receipts, ...loans].map(state => state.utxo) };
   }));
 }
 
@@ -159,7 +173,7 @@ const chainWrite = /^(?:tx\/submit|utils\/txs\/evaluate(?:\/utxos)?)$/;
 const demoApi: Connect.NextHandleFunction = (req, res, next) => {
   const path = new URL(req.url ?? "/", "http://localhost");
   const mainnet = path.pathname === mainnetPath || path.pathname.startsWith(mainnetPath + "/");
-  if (!mainnet && path.pathname !== "/api/feeds" &&
+  if (!mainnet && path.pathname !== "/api/feeds" && path.pathname !== collateralPath && path.pathname !== lendingPoolPath &&
       path.pathname !== nativeHistoryPath && path.pathname !== lendingConfigPath && !path.pathname.startsWith(chainPrefix)) return next();
 
   void (async () => {
@@ -200,7 +214,27 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
       return json(res, 200, { network: active.network, kind: active.kind, connected: Boolean(active.url),
         feed, nativeIdentity: pinnedIdentity(pair, feed), deployment: lendingDeployment(active.network, feed, pair) });
     }
-    if (path.pathname === "/api/feeds") {
+    if (path.pathname === lendingPoolPath) {
+      if (req.method !== "GET") {
+        res.setHeader("Allow", "GET");
+        return json(res, 405, { message: "Use GET for lending balances." });
+      }
+      const deployment = lendingDeployment(active.network, nativeDeployment(active.network, pair), pair);
+      if (!deployment || active.network !== "preprod") return json(res, 404, { message: "Unknown Preprod market." });
+      const configs = readProviders(active);
+      const key = JSON.stringify([deployment, configs]);
+      let reader = marketReaders.get(pair);
+      if (reader?.key !== key) {
+        reader = { key, read: buildMarketReader(deployment, configs) };
+        marketReaders.set(pair, reader);
+      }
+      try {
+        return json(res, 200, await reader.read());
+      } catch {
+        return json(res, 503, { message: "Could not verify the lending pool." });
+      }
+    }
+    if (path.pathname === "/api/feeds" || path.pathname === collateralPath) {
       if (req.method !== "GET") {
         res.setHeader("Allow", "GET");
         return json(res, 405, { message: "Use GET to read the feed." });
@@ -211,10 +245,11 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
       if (!configs.length) return json(res, 503, { message: "Configure a Cardano provider to read this feed." });
       const key = JSON.stringify([deployment, configs]);
       try {
-        let feedReader = readers.get(pair);
+        const id = path.pathname + ":" + pair;
+        let feedReader = readers.get(id);
         if (feedReader?.key !== key) {
-          feedReader = { key, read: buildFeedReader(active.network, deployment, configs) };
-          readers.set(pair, feedReader);
+          feedReader = { key, read: buildFeedReader(active.network, deployment, configs, path.pathname === "/api/feeds") };
+          readers.set(id, feedReader);
         }
         return json(res, 200, await feedReader.read());
       } catch {
