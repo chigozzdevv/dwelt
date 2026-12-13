@@ -6,5 +6,11 @@
 !dist/*.js
 !dist/sdk/
 !dist/sdk/*.js
+!dist/client/
+!dist/client/index.html
+!dist/client/assets/
+!dist/client/assets/*.js
+!dist/client/assets/*.css
+!dist/client/assets/*.woff2
 !scripts/
 !scripts/*.mjs

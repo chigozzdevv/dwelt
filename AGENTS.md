@@ -12,7 +12,7 @@ Dwelt is a Cardano oracle. The Preprod feeds verify Minswap V2 and SundaeSwap V3
 | Feed transactions | [Oracle](off-chain/src/oracle.ts), [Settings](off-chain/src/settings.ts), [native CLI](off-chain/src/native-cli.ts), [keeper](off-chain/src/native-keeper.ts) |
 | Lending | [Validator](on-chain/validators/lending.ak), [transaction builder](off-chain/src/lending.ts), [quotes](off-chain/src/lending-quotes.ts), [commands](off-chain/src/lending-cli.ts) |
 | History and availability | [Archive](off-chain/src/native-history.ts), [chart](off-chain/src/native-chart.ts), [failover](off-chain/src/feed-failover.ts), [workers](off-chain/scripts) |
-| Web | [Landing](off-chain/client/landing.tsx), [feeds](off-chain/client/feed-page.tsx), [lending](off-chain/client/app.tsx), [shared navigation](off-chain/client/header.tsx), [API](off-chain/client/vite.config.ts) |
+| Web | [Landing](off-chain/client/landing.tsx), [feeds](off-chain/client/feed-page.tsx), [lending](off-chain/client/app.tsx), [shared navigation](off-chain/client/header.tsx), [demo API](off-chain/src/demo-api.ts), [web server](off-chain/src/web.ts) |
 | Infrastructure | [Build targets](Justfile), [Yaci lifecycle](devnet/scripts/devnet-test.sh), [services](off-chain/compose.yaml), [public deployments](deployments) |
 
 ## Component boundaries

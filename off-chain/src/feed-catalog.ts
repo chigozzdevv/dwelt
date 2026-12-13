@@ -1,5 +1,15 @@
 import type { PoolSource } from "./pool.js";
 
+export const nativeSymbols = {
+  "": "tMIN", "tusdm-ada": "tUSDM",
+  "tmin-ada-v2": "tMIN", "tusdm-ada-v2": "tUSDM", "usdcx-ada-v2": "USDCx",
+} as const;
+export type NativePair = keyof typeof nativeSymbols;
+
+export function isNativePair(id: string): id is NativePair {
+  return Object.hasOwn(nativeSymbols, id);
+}
+
 export const POOL_WINDOW_MS = 30 * 60_000;
 export const PREPROD_MINSWAP_V2 = {
   poolScriptHash: "d6ba9b7509eac866288ff5072d2a18205ac56f744bc82dcd808cb8fe",

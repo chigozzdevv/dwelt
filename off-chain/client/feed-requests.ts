@@ -1,4 +1,4 @@
-import { MAINNET_FEEDS, pairId } from "../src/feed-catalog.js";
+import { MAINNET_FEEDS, pairId, isNativePair, nativeSymbols, type NativePair } from "../src/feed-catalog.js";
 
 function resource(url: string) {
   let initial: { started: number; response: Promise<Response | null> } | undefined;
@@ -27,10 +27,10 @@ function resource(url: string) {
   };
 }
 
-function nativeFeed(id: string, symbol: string) {
+function nativeFeed(id: NativePair) {
   const query = id ? "?pair=" + encodeURIComponent(id) : "";
   return {
-    symbol,
+    symbol: nativeSymbols[id],
     config: resource("/api/demo/lending-config" + query),
     price: resource("/api/feeds" + query),
     collateral: resource("/api/demo/collateral" + query),
@@ -40,17 +40,11 @@ function nativeFeed(id: string, symbol: string) {
   };
 }
 
-export const nativeRequests = {
-  "": nativeFeed("", "tMIN"), "tusdm-ada": nativeFeed("tusdm-ada", "tUSDM"),
-  "tmin-ada-v2": nativeFeed("tmin-ada-v2", "tMIN"),
-  "tusdm-ada-v2": nativeFeed("tusdm-ada-v2", "tUSDM"),
-  "usdcx-ada-v2": nativeFeed("usdcx-ada-v2", "USDCx"),
-};
-export type NativePair = keyof typeof nativeRequests;
+export { isNativePair, type NativePair };
 
-export function isNativePair(id: string): id is NativePair {
-  return Object.hasOwn(nativeRequests, id);
-}
+export const nativeRequests = Object.fromEntries(
+  (Object.keys(nativeSymbols) as NativePair[]).map(id => [id, nativeFeed(id)]),
+) as Record<NativePair, ReturnType<typeof nativeFeed>>;
 
 export function selectedFeed(search: string) {
   const pairs = new URLSearchParams(search).getAll("pair");

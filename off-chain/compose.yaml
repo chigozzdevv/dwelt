@@ -24,13 +24,13 @@ x-market: &market
   mem_limit: 512m
 
 services:
-  api:
+  api: &api
     <<: *runtime
     profiles: [api]
     image: dwelt-api:preprod
     build: .
     command: [node, /app/dist/api.js]
-    environment:
+    environment: &api-env
       HOST: 0.0.0.0
       CARDANO_NETWORK: preprod
       DEMETER_API_KEY: ${DEMETER_API_KEY:-}
@@ -42,6 +42,20 @@ services:
       - api-history:/tmp
     cpus: 0.5
     mem_limit: 512m
+
+  web:
+    <<: *api
+    profiles: [web]
+    command: [node, /app/dist/web.js]
+    environment:
+      <<: *api-env
+      DWELT_ORIGIN: ${DWELT_ORIGIN:-http://127.0.0.1:8791}
+    ports: ["127.0.0.1:8791:8791"]
+    volumes:
+      - ../deployments:/deployments:ro
+    tmpfs: ["/tmp:size=128m,mode=1777"]
+    cpus: 1
+    mem_limit: 768m
 
   lending-keeper: &lending
     <<: *runtime

@@ -1,0 +1,69 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { createServer, type ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { hasBundledBlueprint } from "./blueprint.js";
+import { demoApi, startDemo } from "./demo-api.js";
+
+const types = new Map([["js", "text/javascript"], ["css", "text/css"], ["woff2", "font/woff2"]]);
+
+function stop(res: ServerResponse, status: number) {
+  res.writeHead(status, { "Cache-Control": "no-store" });
+  res.end();
+}
+
+export function webServer(directory: string, origin: string) {
+  const index = readFileSync(join(directory, "index.html"));
+  const assets = new Map<string, { body: Buffer; mime: string }>();
+  for (const file of readdirSync(join(directory, "assets"))) {
+    const mime = types.get(file.split(".").pop()!);
+    if (mime) assets.set("/assets/" + file, { body: readFileSync(join(directory, "assets", file)), mime });
+  }
+
+  let reset = 0;
+  let remaining = 0;
+  const server = createServer((req, res) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'none'; object-src 'none'");
+    res.setHeader("Referrer-Policy", "same-origin");
+    const url = req.url ?? "/";
+    if (!url.startsWith("/") || url.startsWith("//") || url.includes("\\")) return stop(res, 400);
+    const path = url.split("?")[0];
+    if (path.startsWith("/api/")) {
+      if (req.headers["sec-fetch-site"] === "cross-site") return stop(res, 403);
+      if (req.method === "POST" && req.headers.origin !== origin) return stop(res, 403);
+      if (path.startsWith("/api/demo/chain/")) {
+        const now = Date.now();
+        if (now >= reset) { reset = now + 1_000; remaining = 10; }
+        if (remaining-- <= 0) return stop(res, 429);
+      }
+      return demoApi(req, res, () => stop(res, 404));
+    }
+    if (req.method !== "GET" && req.method !== "HEAD") return stop(res, 405);
+    const asset = assets.get(path);
+    if (!asset && !/^\/(?:demo\/?|feeds\/?)?$/.test(path)) return stop(res, 404);
+    const body = asset?.body ?? index;
+    res.writeHead(200, {
+      "Content-Type": asset?.mime ?? "text/html; charset=utf-8",
+      "Content-Length": body.byteLength,
+      "Cache-Control": asset ? "public, max-age=31536000, immutable" : "no-cache",
+    });
+    res.end(req.method === "HEAD" ? undefined : body);
+  });
+  server.maxConnections = 512;
+  return server;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (process.env.CARDANO_NETWORK !== "preprod" || process.env.INDEXER_URL || !hasBundledBlueprint()) {
+    throw new Error("The hosted demo requires Preprod and a bundled blueprint.");
+  }
+  const origin = new URL(process.env.DWELT_ORIGIN ?? "https://dwelt.trydepth.xyz").origin;
+  const server = webServer(fileURLToPath(new URL("./client/", import.meta.url)), origin);
+  server.once("close", startDemo(tmpdir()));
+  const shutdown = () => server.close();
+  process.once("SIGTERM", shutdown);
+  process.once("SIGINT", shutdown);
+  server.listen(Number(process.env.PORT || 8791), process.env.HOST || "127.0.0.1");
+}
