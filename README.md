@@ -1,8 +1,8 @@
 # Dwelt
 
-**Dwelt is an on-chain price oracle for Cardano native assets.** It derives token prices from verified liquidity pool reserves. Smart contracts can read the time-weighted average price (TWAP) in ADA.
+**[Dwelt](https://dwelt.web.app) is an on-chain price oracle for Cardano native assets.** It derives token prices from verified liquidity pool reserves. Smart contracts can read the time-weighted average price (TWAP) in ADA.
 
-In the [Preprod lending demo](https://dwelt.trydepth.xyz/demo), 100 ADA worth of **tMIN** or **tUSDM** supports a loan of up to 60 ADA. If the price goes stale, new loans stop and borrowers can still repay.
+In the [Preprod lending demo](https://dwelt.web.app/demo), 100 ADA worth of **tMIN** or **tUSDM** supports a loan of up to 60 ADA. If the price goes stale, new loans stop and borrowers can still repay.
 
 [![Quickstart](https://img.shields.io/badge/Quickstart-126B56)](#developer-quickstart)
 [![Preprod transactions](https://img.shields.io/badge/Preprod_transactions-343E4A)](#proof-of-execution)

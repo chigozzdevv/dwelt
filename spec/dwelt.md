@@ -265,13 +265,15 @@ curl -N https://dwelt.trydepth.xyz/v1/feeds/tUSDM-ADA/stream
 
 ### Demo API
 
-The [feed explorer](https://dwelt.trydepth.xyz/feeds) and [lending demo](https://dwelt.trydepth.xyz/demo) use the same application server. Preprod routes default to tMIN. Append `?pair=tusdm-ada` for tUSDM.
+The [feed explorer](https://dwelt.web.app/feeds) and [lending demo](https://dwelt.web.app/demo) read from `https://dwelt.trydepth.xyz/api`. Preprod routes default to tMIN. Append `?pair=tusdm-ada` for tUSDM.
 
-[Run locally](../README.md#run-locally) or start the web service after `just build`. For a public deployment, set `DWELT_ORIGIN` to the site's HTTPS origin in `.env`. Route `/v1/*`, `/v2/*` and `/health` to the developer API on port 8790 and all other paths to the web service on port 8791.
+[Run locally](../README.md#run-locally) or start the web service after `just build`. Set `DWELT_ORIGIN` in `.env` to a comma-separated list of trusted HTTPS origins. Route `/v1/*`, `/v2/*` and `/health` to the developer API on port 8790 and all other paths to the web service on port 8791.
 
 ```sh
 docker compose --env-file .env -f off-chain/compose.yaml up --build -d --no-deps web
 ```
+
+To publish the frontend, run `firebase deploy --only hosting:app` from the repository root. The [Hosting build](../off-chain/Justfile) sets `VITE_API_ORIGIN` to the public server and writes the static site to `off-chain/dist/hosting`. Local builds use the current origin.
 
 | GET route | Response |
 | --- | --- |
