@@ -63,8 +63,10 @@ On Cardano Preprod, lenders supplied **500 test ADA per pool**. One borrower ope
 | tMIN/ADA | 60 ADA | [c1369302…839f0781](https://preprod.cardanoscan.io/transaction/c136930266ce8eb02d2a37ca2fb976c39cf8242568e13a1066064cc3839f0781) |
 | tMIN/ADA | 60 ADA | [9f79f8de…b804be38](https://preprod.cardanoscan.io/transaction/9f79f8de5cc73a0e4cc2d6c9eddaa3d8da8b4fd6f6f65f2e182ab796b804be38) |
 | tMIN/ADA | 380 ADA | [5650a4d9…d2e8d9c2](https://preprod.cardanoscan.io/transaction/5650a4d9ca6fae11d0a61436270c4f1d2c8a01e749abe0609cb2ce38d2e8d9c2) |
+| tMIN/ADA | 2,500 ADA | [e3b4fcbb…ae12cfc8](https://preprod.cardanoscan.io/transaction/e3b4fcbb0edcca94c55523b5677025d9da6fccf10efcf3ba7c978041ae12cfc8) |
 | tUSDM/ADA | 120 ADA | [d3fc65e8…b5723cbf](https://preprod.cardanoscan.io/transaction/d3fc65e819f49f1803855ef4496632864ff4fa992fe459fd7ddcce28b5723cbf) |
 | tUSDM/ADA | 380 ADA | [8faa6c0f…61b242e4](https://preprod.cardanoscan.io/transaction/8faa6c0f79a3bc6981bdea1db82f1ff2f4eea434f354df076938eb6561b242e4) |
+| tUSDM/ADA | 2,500 ADA | [0e9a6f3f…23e6e782](https://preprod.cardanoscan.io/transaction/0e9a6f3fee51fef56b60c8b2596e1c8190d4ce04aad67f8fdadb1ad223e6e782) |
 
 | Collateral | Borrowed | Transaction hash |
 | --- | ---: | --- |
