@@ -107,10 +107,20 @@ export function poolService(load = readMainnetPools, backfill = readPoolHistory,
       await refresh();
       return MAINNET_FEEDS.map(snapshot);
     },
-    async detail(feed: MainnetFeed) {
+    async detail(feed: MainnetFeed, waitForHistory = false) {
       await refresh(feed.baseSymbol);
-      const data = snapshot(feed);
-      const entry = data.sample ? archive(feed, data.sample) : undefined;
+      let data = snapshot(feed);
+      let entry = data.sample ? archive(feed, data.sample) : undefined;
+      if (waitForHistory && entry?.ready) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([entry.ready, new Promise<void>(resolve => { timer = setTimeout(resolve, 8_000); })]);
+        } finally {
+          clearTimeout(timer);
+        }
+        data = snapshot(feed);
+        entry = data.sample ? archive(feed, data.sample) : undefined;
+      }
       const status = !entry || entry.retryAt ? "unavailable" : entry.ready ? "loading" : "ready";
       const points = entry?.points ?? [];
       const last = points.at(-1);

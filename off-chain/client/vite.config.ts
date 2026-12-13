@@ -168,14 +168,15 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
         res.setHeader("Allow", "GET");
         return json(res, 405, { message: "Pool prices are read-only." });
       }
-      if (path.search) return json(res, 400, { message: "Use a listed pool identifier." });
+      const waitForHistory = path.pathname !== mainnetPath && path.search === "?wait=history";
+      if (path.search && !waitForHistory) return json(res, 400, { message: "Use a listed pool identifier." });
       if (path.pathname === mainnetPath) {
         const prices = await pools.list();
         return json(res, prices.some(price => price.sample) ? 200 : 503, prices);
       }
       const feed = MAINNET_FEEDS.find(item => path.pathname === mainnetPath + "/" + pairId(item));
       if (!feed) return json(res, 404, { message: "Unknown pool." });
-      const result = await pools.detail(feed);
+      const result = await pools.detail(feed, waitForHistory);
       return json(res, result.sample ? 200 : 503, result);
     }
     const active = connection();

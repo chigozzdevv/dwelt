@@ -101,6 +101,51 @@ it("shares batch reads, isolates histories and expires cached data during outage
   expect(await service.detail(feed)).toMatchObject({ status: "unavailable", sample: null, history: { points: [] } });
 });
 
+it("returns the spot immediately and wakes history readers together when the shared backfill finishes", async () => {
+  const start = Promise.withResolvers<void>();
+  const history = vi.fn(async () => {
+    await start.promise;
+    return poolHistory(feed, current, transactions);
+  });
+  const service = poolService(async () => new Map([[feed.baseSymbol, current]]), history, () => poolTimeMs);
+  const first = await service.detail(feed);
+  expect(first.sample).toEqual(current);
+  expect(first.history.status).toBe("loading");
+  const readers = Promise.all([service.detail(feed, true), service.detail(feed, true)]);
+  expect((await service.detail(feed)).history.status).toBe("loading");
+  start.resolve();
+  for (const result of await readers) {
+    expect(result.history.status).toBe("ready");
+    expect(result.poolTwap).toBe(PRICE_SCALE * 3n / 2n);
+  }
+  expect(history).toHaveBeenCalledTimes(1);
+});
+
+it("bounds a slow history wait and rechecks the pool before returning the result", async () => {
+  vi.useFakeTimers();
+  try {
+    let now = poolTimeMs;
+    const start = Promise.withResolvers<void>();
+    const samples = new Map([[feed.baseSymbol, current]]);
+    const service = poolService(async () => samples, async () => {
+      await start.promise;
+      return poolHistory(feed, current, transactions);
+    }, () => now);
+    const slow = service.detail(feed, true);
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect((await slow).history.status).toBe("loading");
+    const retry = service.detail(feed, true);
+    await vi.advanceTimersByTimeAsync(1);
+    now += 31_000;
+    samples.clear();
+    await service.list();
+    start.resolve();
+    expect(await retry).toMatchObject({ sample: null, poolTwap: null, history: { status: "unavailable", points: [] } });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("never presents the previous average as the current price while history catches up", async () => {
   let now = poolTimeMs;
   const samples = new Map([[feed.baseSymbol, current]]);
