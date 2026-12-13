@@ -83,6 +83,27 @@ function savedSnapshot(pair: NativePair) {
   } catch { return; }
 }
 
+export function pollWhileVisible(read: () => Promise<number>, signal: AbortSignal) {
+  let timer: number;
+  let pending = false;
+  async function refresh() {
+    if (signal.aborted || document.hidden || pending) return;
+    pending = true;
+    window.clearTimeout(timer);
+    try {
+      const delay = await read();
+      if (!signal.aborted) timer = window.setTimeout(refresh, delay);
+    } finally {
+      pending = false;
+    }
+  }
+  document.addEventListener("visibilitychange", refresh, { signal });
+  window.addEventListener("online", refresh, { signal });
+  window.addEventListener("pageshow", refresh, { signal });
+  signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
+  void refresh();
+}
+
 export function useRead<T>(load: ((signal: AbortSignal) => Promise<T>) | undefined,
   interval: number | ((value: T) => number), equal?: (a: T, b: T) => boolean) {
   const [state, setState] = useState<{ value?: T; failed?: boolean; reason?: FeedError }>({});
@@ -90,15 +111,7 @@ export function useRead<T>(load: ((signal: AbortSignal) => Promise<T>) | undefin
   useEffect(() => {
     if (!load) return;
     const controller = new AbortController();
-    let timer: number;
-    let pending = false;
-    function refresh() {
-      if (!document.hidden) void read();
-    }
-    const read = async () => {
-      if (pending || controller.signal.aborted) return;
-      pending = true;
-      window.clearTimeout(timer);
+    pollWhileVisible(async () => {
       let delay = 5_000;
       try {
         const value = await load(AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]));
@@ -111,16 +124,9 @@ export function useRead<T>(load: ((signal: AbortSignal) => Promise<T>) | undefin
         if (reason instanceof PendingDeployment) delay = 30_000;
         if (!controller.signal.aborted) setState(previous => ({ ...previous, failed: true, reason }));
       }
-      pending = false;
-      if (!controller.signal.aborted) timer = window.setTimeout(refresh, delay);
-    };
-    void read();
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
+      return delay;
+    }, controller.signal);
+    return () => controller.abort();
   }, [load, interval, equal, attempt]);
   return { ...state, retry: () => setAttempt(n => n + 1) };
 }

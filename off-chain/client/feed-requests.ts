@@ -15,7 +15,14 @@ function resource(url: string) {
         signal.throwIfAborted();
         if (response) return response;
       }
-      return fetchNow(signal);
+      try {
+        return await fetchNow(signal);
+      } catch (error) {
+        if (signal.aborted || !(error instanceof TypeError)) throw error;
+        await new Promise(resolve => setTimeout(resolve, 500));
+        signal.throwIfAborted();
+        return fetchNow(signal);
+      }
     },
   };
 }

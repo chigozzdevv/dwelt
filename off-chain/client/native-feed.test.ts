@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { PREPROD_MINSWAP_V2 } from "../src/feed-catalog.js";
 import { nativeRequests, selectedFeed } from "./feed-requests";
-import { collateralReading, loadConfig, loadSnapshot, poolLiquidity, priceRefreshDelay, type DemoConfig, type FeedSnapshot } from "./native-feed";
+import { collateralReading, loadConfig, loadSnapshot, pollWhileVisible, poolLiquidity, priceRefreshDelay, type DemoConfig, type FeedSnapshot } from "./native-feed";
 
 const seed = { txHash: "a".repeat(64), outputIndex: 0 };
 const feedName = "b".repeat(56), policyId = "c".repeat(56), address = "addr_test_oracle";
@@ -25,6 +25,65 @@ const snapshot: FeedSnapshot = {
 };
 const now = Number(observed) + 1;
 const feedPrice = nativeRequests[""].price;
+
+it("retries a dropped GET once but never retries rejected data or an abandoned market", async () => {
+  vi.useFakeTimers();
+  const fetch = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValueOnce(new Response("current")).mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    const controller = new AbortController();
+    const pool = nativeRequests[""].pool;
+    const read = pool.read(controller.signal);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await (await read).text()).toBe("current");
+    expect((await pool.read(controller.signal)).status).toBe(503);
+    const cancelled = expect(pool.read(controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(1);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(500);
+    await cancelled;
+    expect(fetch).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it("resumes immediately on reconnect or tab return without overlapping reads or polling a hidden market", async () => {
+  vi.useFakeTimers();
+  const tab = Object.assign(new EventTarget(), { hidden: false });
+  const browser = Object.assign(new EventTarget(), { setTimeout, clearTimeout });
+  vi.stubGlobal("document", tab);
+  vi.stubGlobal("window", browser);
+  const controller = new AbortController();
+  const read = vi.fn(async () => 6_000);
+  try {
+    pollWhileVisible(read, controller.signal);
+    browser.dispatchEvent(new Event("online"));
+    expect(read).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(100);
+    browser.dispatchEvent(new Event("online"));
+    expect(read).toHaveBeenCalledTimes(2);
+    tab.hidden = true;
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    tab.hidden = false;
+    tab.dispatchEvent(new Event("visibilitychange"));
+    expect(read).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(read).toHaveBeenCalledTimes(4);
+    controller.abort();
+    browser.dispatchEvent(new Event("pageshow"));
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(read).toHaveBeenCalledTimes(4);
+  } finally {
+    controller.abort();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
 
 it("uses the preloaded collateral reading without a separate pool spot lookup", async () => {
   const price = { ...snapshot, reading: { ...snapshot.reading, spot: null } };

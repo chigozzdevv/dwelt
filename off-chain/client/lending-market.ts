@@ -6,7 +6,7 @@ import { PRICE_SCALE } from "../src/price-scale.js";
 import type { Connection } from "./lending-client";
 import { units, type DemoNetwork } from "./market";
 import { sameWalletAccount, walletAccount, type Session } from "./wallet";
-import { useNativeFeed, type DemoConfig } from "./native-feed";
+import { pollWhileVisible, useNativeFeed, type DemoConfig } from "./native-feed";
 import { nativeRequests, type NativePair } from "./feed-requests";
 
 type Scope = { config?: DemoConfig; session: Session | null; revision: number; marketKey?: string };
@@ -161,7 +161,6 @@ export function useLending(session: Session | null, revision: number, pair: Nati
   useEffect(() => {
     const { config, session } = scope;
     const abort = new AbortController();
-    let timer: number;
     let walletTimeout: number;
     let checkingWallet = false;
     let cached: Connection | undefined;
@@ -211,12 +210,13 @@ export function useLending(session: Session | null, revision: number, pair: Nati
           poolError: !previous.connection ? "Could not connect to the lending pool."
             : previous.snapshot ? "Could not refresh the lending pool. Showing the last verified balances."
             : "Could not refresh the lending pool." }));
-      } finally {
-        if (!abort.signal.aborted) timer = window.setTimeout(refresh, 6_000);
       }
     }
-    void refresh();
-    return () => { abort.abort(); window.clearTimeout(timer); window.clearTimeout(walletTimeout); };
+    pollWhileVisible(async () => {
+      await refresh();
+      return 6_000;
+    }, abort.signal);
+    return () => { abort.abort(); window.clearTimeout(walletTimeout); };
   }, [scope, pair]);
 
   const feed = config?.deployment?.feed ?? config?.feed;
