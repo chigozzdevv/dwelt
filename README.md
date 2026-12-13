@@ -6,6 +6,11 @@
 [![Preprod transactions](https://img.shields.io/badge/Preprod_transactions-343E4A)](#proof-of-execution)
 [![Protocol spec](https://img.shields.io/badge/Protocol_spec-343E4A)](spec/dwelt.md)
 
+- [Watch the video demo](https://www.youtube.com/watch?v=s0MtlvH5VeU)
+- [Try the app](https://dwelt.web.app/demo)
+- [Read the docs](https://dwelt.web.app/docs)
+- [View the presentation](https://docs.google.com/presentation/d/1godJ0TZ8-WKy8CeoiCNPRx9tvWOPZFrNVAmJThJmX9A/edit?usp=drivesdk)
+
 ## How it works
 
 1. **Observe.** Anyone can submit an observation. The smart contract independently verifies the pool reserves and calculates the price on-chain.
