@@ -4,6 +4,8 @@ import { publisherDnsLookup } from "./venue-fetch.js";
 
 const REQUEST_TIMEOUT_MS = 8_000;
 const KOIOS_HOST = "preprod.koios.rest";
+let retrySystemDnsAt = 0;
+let koiosAgent: Agent | undefined;
 
 type AddressOutput = {
   tx_hash: string;
@@ -40,7 +42,7 @@ function addressOutput(address: string, entry: AddressOutput): UTxO {
 }
 
 export class KoiosPreprodProvider extends KoiosProvider {
-  constructor(token?: string) {
+  constructor(token?: string, signal?: AbortSignal) {
     if (token) super("preprod", token);
     else super("preprod");
     // Mesh 2.0.1 does not expose request options for its Koios transport.
@@ -49,9 +51,10 @@ export class KoiosPreprodProvider extends KoiosProvider {
       throw new Error("This Mesh version cannot configure Koios request deadlines.");
     }
     transport.defaults.timeout = REQUEST_TIMEOUT_MS;
-    if (process.env.DWELT_CHAIN_DOH === "1") {
+    const autoDns = signal && !process.env.DWELT_CHAIN_DOH;
+    if (process.env.DWELT_CHAIN_DOH === "1" || (autoDns && Date.now() < retrySystemDnsAt)) {
       const lookup = publisherDnsLookup();
-      transport.defaults.httpsAgent = new Agent({
+      koiosAgent ??= new Agent({
         keepAlive: true, rejectUnauthorized: true,
         lookup(hostname, options, callback) {
           if (hostname !== KOIOS_HOST) {
@@ -61,14 +64,18 @@ export class KoiosPreprodProvider extends KoiosProvider {
           lookup(hostname, options, callback);
         },
       });
+      transport.defaults.httpsAgent = koiosAgent;
       transport.defaults.maxRedirects = 0;
     }
     transport.interceptors.request.use((request: { signal?: AbortSignal }) => {
-      request.signal ??= AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+      request.signal ??= signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS);
       return request;
     });
     // Mesh's browser-only error formatting can obscure Node transport errors.
     transport.interceptors.response.use(undefined, (error: RequestFailure) => {
+      if (autoDns && (error.code === "ENOTFOUND" || error.code === "EAI_AGAIN")) {
+        retrySystemDnsAt = transport.defaults.httpsAgent ? 0 : Date.now() + 60_000;
+      }
       throw { code: error.code, message: error.message, status: error.response?.status, data: error.response?.data };
     });
   }

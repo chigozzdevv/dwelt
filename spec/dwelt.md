@@ -277,7 +277,9 @@ curl -N https://dwelt.trydepth.xyz/v1/feeds/tUSDM-ADA/stream
 | `/api/feeds/mainnet` | Read-only pool catalogue with price, depth and status. Add `?history=cached` to include the charts the server has already prepared. |
 | `/api/feeds/mainnet/night-ada` | Spot price, depth and linked reserve history. If history is loading, repeat with `?wait=history` to wait up to eight seconds for it. |
 
-On Preprod, the server retries price and lending reads through Koios if the primary provider fails. A stale or suspended feed still blocks borrowing. The browser can restore recent balances for display while it verifies the current pool.
+On Preprod, the demo retries transient price and lending read failures through Koios and the primary provider for up to 17 seconds. A rate limit or access denial pauses requests to that provider for one minute. A stale, suspended or invalid reading stops borrowing immediately. The browser can restore recent balances for display while it verifies the current pool.
+
+If system DNS fails, the server can reuse a provider address resolved in the past minute. For the public Koios hostname, it can also retry over DNS over HTTPS. Set `DWELT_CHAIN_DOH=0` in the server environment to disable that fallback.
 
 The [mainnet pool views](../off-chain/src/pool-service.ts) compute prices from pool outputs off-chain. Their 30-minute average requires linked history and at least two reserve changes. They carry no Dwelt feed NFT and cannot authorize Preprod loans.
 

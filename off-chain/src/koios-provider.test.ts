@@ -2,12 +2,67 @@ import { KoiosProvider } from "@meshsdk/core";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { KoiosPreprodProvider } from "./koios-provider.js";
-import { feedSources } from "./feed-failover.js";
-import { createProvider, loadEnv, providerError, providerName, publicProvider } from "./node.js";
+import { feedSources, providerFailure } from "./feed-failover.js";
+import { createProvider, loadEnv, providerError, providerLookup, providerName, publicProvider } from "./node.js";
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+});
+
+it("only reuses recent DNS answers on a lookup failure for the same provider and address family", async () => {
+  vi.useFakeTimers();
+  const addresses = [{ address: "192.0.2.4", family: 4 }];
+  const resolve = vi.fn().mockImplementationOnce((_, __, done) => done(null, addresses))
+    .mockImplementation((_, __, done) => done({ code: "EAI_AGAIN" }));
+  const lookup = providerLookup(resolve);
+  const query = (host = "primary.test", family = 4) => new Promise((resolve, reject) => {
+    lookup(host, { family, all: true }, (error, value) => error ? reject(error) : resolve(value));
+  });
+  await expect(query()).resolves.toEqual(addresses);
+  await expect(query("other.test")).rejects.toMatchObject({ code: "EAI_AGAIN" });
+  await expect(query("primary.test", 6)).rejects.toMatchObject({ code: "EAI_AGAIN" });
+  vi.advanceTimersByTime(59_000);
+  await expect(query()).resolves.toEqual(addresses);
+  vi.advanceTimersByTime(1_000);
+  await expect(query()).rejects.toMatchObject({ code: "EAI_AGAIN" });
+});
+
+it("preserves Demeter connection errors without exposing the provider URL", async () => {
+  const signal = new AbortController().signal;
+  const provider = createProvider({ kind: "blockfrost", url: "https://example.test/api/v0" }, signal);
+  const transport = Object.getOwnPropertyDescriptor(provider, "_axiosInstance")!.value;
+  expect(transport.defaults.httpsAgent.options).toMatchObject({ keepAlive: true, rejectUnauthorized: true });
+  expect(transport.defaults.maxRedirects).toBe(0);
+  transport.defaults.adapter = async (request: { signal: AbortSignal }) => {
+    expect(request.signal).toBe(signal);
+    throw { isAxiosError: true, code: "ENETUNREACH", request: {}, message: "private URL" };
+  };
+  const failure = await provider.fetchAddressUTxOs("addr_test").catch(error => error);
+  expect(providerFailure(failure)).toBe("ENETUNREACH");
+  expect(String(failure)).not.toContain("private URL");
+});
+
+it("uses alternate DNS for Koios after a lookup fails and returns to system DNS automatically", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("DWELT_CHAIN_DOH", "");
+  const signal = new AbortController().signal;
+  const transport = (p = new KoiosPreprodProvider(undefined, signal)) =>
+    Object.getOwnPropertyDescriptor(p, "_axiosInstance")!.value;
+  const provider = new KoiosPreprodProvider(undefined, signal);
+  transport(provider).defaults.adapter = async (request: { signal: AbortSignal }) => {
+    expect(request.signal).toBe(signal);
+    throw { code: "ENOTFOUND" };
+  };
+  await expect(provider.fetchAddressUTxOs("addr_test")).rejects.toContain("ENOTFOUND");
+  expect(transport().defaults.httpsAgent?.options.rejectUnauthorized).toBe(true);
+  expect(transport().defaults.maxRedirects).toBe(0);
+  vi.stubEnv("DWELT_CHAIN_DOH", "0");
+  expect(transport().defaults.httpsAgent).toBeUndefined();
+  vi.stubEnv("DWELT_CHAIN_DOH", "");
+  vi.advanceTimersByTime(60_000);
+  expect(transport().defaults.httpsAgent).toBeUndefined();
 });
 
 it("retries a failed Blockfrost address read on Koios but preserves an actual empty address", async () => {

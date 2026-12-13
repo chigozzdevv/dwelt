@@ -7,12 +7,12 @@ import { nodePolyfills } from "vite-plugin-node-polyfills";
 import { hasBundledBlueprint } from "../src/blueprint.js";
 import { MAINNET_FEEDS, pairId } from "../src/feed-catalog.js";
 import { poolService } from "../src/pool-service.js";
-import { feedSources, shareFeedRead } from "../src/feed-failover.js";
+import { feedSources, liveSources, shareFeedRead } from "../src/feed-failover.js";
 import { resolveDevnetNetwork } from "../src/ledger.js";
 import { DweltLending, parseLendingDeployment, type LendingDeployment } from "../src/lending.js";
 import { nativeChartCache } from "../src/native-chart.js";
 import { nativeHistoryIdentity, nativeHistoryProvider } from "../src/native-history.js";
-import { createProvider, loadDeployment, publicProvider, type ProviderConfig } from "../src/node.js";
+import { createProvider, loadDeployment, providerName, publicProvider, type ProviderConfig } from "../src/node.js";
 import { DweltOracle, isDirectMarket, nativeFeedIdentity, type NativeFeedDeployment } from "../src/oracle.js";
 import { isNativePair, nativeRequests, type NativePair } from "./feed-requests";
 
@@ -59,20 +59,29 @@ function readProviders(active: Connection): ProviderConfig[] {
   return configs;
 }
 
-function readProvider(config: ProviderConfig, signal?: AbortSignal) {
-  const provider = createProvider(config, signal);
+function historyProvider(config: ProviderConfig) {
+  const provider = createProvider(config);
   const transport = Object.getOwnPropertyDescriptor(provider, "_axiosInstance")?.value;
-  if (transport?.defaults) {
-    transport.defaults.timeout = 8_000;
-    if (signal) transport.defaults.signal = signal;
-  }
+  if (transport?.defaults) transport.defaults.timeout = 8_000;
   return provider;
 }
 
+let live: { key: string; read: ReturnType<typeof liveSources<ProviderConfig>> } | undefined;
+
+function currentSources(configs: ProviderConfig[]) {
+  const key = JSON.stringify(configs);
+  if (live?.key !== key) {
+    live = { key, read: liveSources(configs, (source, reason) => {
+      console.warn(`[Dwelt] ${providerName(source)} read failed (${reason})`);
+    }) };
+  }
+  return live.read;
+}
+
 function buildFeedReader(network: Connection["network"], deployment: NativeFeedDeployment, configs: ProviderConfig[], includePoolSpot: boolean) {
-  const fromSource = feedSources(configs[0], configs[1]);
-  return shareFeedRead(() => fromSource(async config => {
-    const provider = readProvider(config, AbortSignal.timeout(8_000));
+  const fromSource = currentSources(configs);
+  return shareFeedRead(() => fromSource(async (config, signal) => {
+    const provider = createProvider(config, signal);
     const oracle = new DweltOracle({ provider, deployment,
       network: network === "devnet" ? await resolveDevnetNetwork(provider) : network });
     return { network, deployment, identity: { address: oracle.address, policyId: oracle.policyId, tokenName: deployment.feedName },
@@ -81,9 +90,9 @@ function buildFeedReader(network: Connection["network"], deployment: NativeFeedD
 }
 
 function buildMarketReader(deployment: LendingDeployment, configs: ProviderConfig[]) {
-  const fromSource = feedSources(configs[0], configs[1]);
-  return shareFeedRead(() => fromSource(async config => {
-    const provider = readProvider(config, AbortSignal.timeout(8_000));
+  const fromSource = currentSources(configs);
+  return shareFeedRead(() => fromSource(async (config, signal) => {
+    const provider = createProvider(config, signal);
     const market = new DweltLending({ provider, network: "preprod", deployment });
     const { pool, receipts, loans } = await market.snapshot();
     return { network: deployment.network, poolUnit: market.poolUnit,
@@ -271,7 +280,7 @@ const demoApi: Connect.NextHandleFunction = (req, res, next) => {
       if (entry?.key !== cacheKey) {
         if (entry) void entry.ready.then(cache => cache.close(), () => {});
         const ready = (async () => {
-          const providers = configs.map(config => ({ provider: readProvider(config), kind: config.kind }));
+          const providers = configs.map(config => ({ provider: historyProvider(config), kind: config.kind }));
           const { provider } = providers[0];
           const network = active.network === "devnet" ? await resolveDevnetNetwork(provider) : active.network;
           const identity = nativeHistoryIdentity({ network, provider }, deployment);

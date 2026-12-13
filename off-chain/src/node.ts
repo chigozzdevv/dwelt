@@ -1,4 +1,7 @@
+import { lookup, type LookupAddress, type LookupOptions } from "node:dns";
 import { existsSync, readFileSync } from "node:fs";
+import { Agent } from "node:https";
+import type { LookupFunction } from "node:net";
 
 import { config as loadDotenv } from "dotenv";
 import {
@@ -114,6 +117,28 @@ export function loadEnv(
   };
 }
 
+export function providerLookup(resolve = lookup): LookupFunction {
+  let recent: { host: string; family: LookupOptions["family"]; addresses: LookupAddress[]; until: number } | undefined;
+  return (host, options, done) => {
+    resolve(host, { ...options, all: true }, (error, addresses) => {
+      if (error) {
+        if (!recent || recent.host !== host || recent.family !== options.family || recent.until <= Date.now() ||
+            (error.code !== "ENOTFOUND" && error.code !== "EAI_AGAIN")) return done(error, "");
+        addresses = recent.addresses;
+      } else if (addresses.length) {
+        recent = { host, family: options.family, addresses, until: Date.now() + 60_000 };
+      }
+      if (!addresses.length) return done(Object.assign(new Error("No provider address"), { code: "ENOTFOUND" }), "");
+      if (options.all) done(null, addresses);
+      else done(null, addresses[0].address, addresses[0].family);
+    });
+  };
+}
+
+const readAgent = new Agent({
+  keepAlive: true, timeout: 30_000, maxFreeSockets: 8, rejectUnauthorized: true, lookup: providerLookup(),
+});
+
 class BlockfrostReader extends BlockfrostProvider {
   // Mesh's address reader returns [] on transport errors, hiding failures from the backup provider.
   override async fetchAddressUTxOs(address: string, asset?: string): Promise<UTxO[]> {
@@ -129,7 +154,7 @@ class BlockfrostReader extends BlockfrostProvider {
 }
 
 export function createProvider(config: ProviderConfig, signal?: AbortSignal): ChainProvider {
-  if (config.kind === "koios") return new KoiosPreprodProvider(config.token);
+  if (config.kind === "koios") return new KoiosPreprodProvider(config.token, signal);
   if (config.kind === "yaci") {
     return config.adminUrl
       ? new YaciProvider(config.url, config.adminUrl)
@@ -143,6 +168,13 @@ export function createProvider(config: ProviderConfig, signal?: AbortSignal): Ch
       throw new Error("This Mesh version cannot configure provider request deadlines.");
     }
     transport.defaults.timeout = 8_000;
+    if (signal) {
+      transport.defaults.httpsAgent = readAgent;
+      transport.defaults.maxRedirects = 0;
+      transport.interceptors.response.use(undefined, (error: { response?: { status?: number }; code?: string }) => {
+        throw { status: error.response?.status, code: error.code };
+      });
+    }
     transport.interceptors.request.use((request: { signal?: AbortSignal }) => {
       request.signal ??= signal ?? AbortSignal.timeout(8_000);
       return request;
