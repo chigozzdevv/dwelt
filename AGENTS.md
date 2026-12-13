@@ -55,7 +55,7 @@ Run from the repository root.
 
 Use [Yaci DevKit](https://devkit.yaci.xyz/getting-started/npm) 0.12.0. Without `CARDANO_INIT_REQUIRE_DEVNET=1` the runner can skip missing devnet tooling. Check the integration test results before reporting full coverage. The runner checks for an existing node and busy ports, starts a temporary ledger and tears it down on exit.
 
-For a persistent local session, run `just -f devnet/Justfile dev`. In a second terminal, use a dedicated local wallet in `off-chain/.env.local`. Run `just -f off-chain/Justfile cli feed-register fixture` and then `just -f off-chain/Justfile cli feed-keeper`. Use another terminal for `just -f off-chain/Justfile cli lending-init native-feed.json lending-pool.json` and `just frontend`. Stop the local processes before returning to Preprod.
+For a persistent local session, set `DEVNET_MNEMONIC` in `off-chain/.env.local` to a dedicated local wallet. Run `just -f devnet/Justfile dev`. In a second terminal, run `just -f off-chain/Justfile cli feed-register fixture` and then `just -f off-chain/Justfile cli feed-keeper`. Use another terminal for `just -f off-chain/Justfile cli lending-init native-feed.json lending-pool.json` and `just frontend`. Stop the local processes before returning to Preprod.
 
 ## Credentials and operations
 

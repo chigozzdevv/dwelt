@@ -232,7 +232,7 @@ After [local setup](../README.md#run-locally), run `just -f off-chain/Justfile a
 For Docker, run the following from the repository root after `just build`. This starts only the API and persists history in a Docker volume.
 
 ```sh
-docker compose --env-file off-chain/.env.local -f off-chain/compose.yaml up --build -d --no-deps api
+docker compose --env-file .env -f off-chain/compose.yaml up --build -d --no-deps api
 ```
 
 For a shared host, put the service behind HTTPS, disable proxy buffering for streams, and set the proxy read timeout above 30 seconds. For a local server use `new Dwelt({ network: "preprod", baseUrl: "http://127.0.0.1:8790" })`.
@@ -291,7 +291,7 @@ The exchange publisher requires at least two fresh venues within 50 basis points
 
 The pool publishers use a 15-minute average ending at the latest eligible reserve change. Their validators recompute the average from signed evidence. The USDCx calculation excludes protocol fees from ADA reserves and divides USD per ADA by USDCx per ADA. Pool reports use 12 decimals per whole base token. Polling an unchanged pool cannot extend expiry.
 
-After `just build`, read a signed report from the repository root with `node --env-file-if-exists=off-chain/.env.local off-chain/scripts/read-feed.mjs ADA/USD`. Verify the report identity and expiry before using its value.
+After `just build`, read a signed report from the repository root with `node --env-file-if-exists=.env off-chain/scripts/read-feed.mjs ADA/USD`. Verify the report identity and expiry before using its value.
 
 ## Operating a feed
 

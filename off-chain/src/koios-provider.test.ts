@@ -2,7 +2,7 @@ import { KoiosProvider } from "@meshsdk/core";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { KoiosPreprodProvider } from "./koios-provider.js";
-import { loadEnv, providerName, publicProvider } from "./node.js";
+import { loadEnv, providerError, providerName, publicProvider } from "./node.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -61,6 +61,19 @@ it("restricts the optional TLS transport to the official Koios Preprod hostname"
     defaults.httpsAgent.options.lookup("example.com", { family: 4 }, resolve);
   });
   expect(rejected.code).toBe("ENOTFOUND");
+});
+
+it("keeps the local fixture wallet separate from the Preprod signer", () => {
+  vi.stubEnv("CARDANO_NETWORK", "preprod");
+  vi.stubEnv("CARDANO_PROVIDER", "demeter");
+  vi.stubEnv("DEMETER_API_KEY", "test-port");
+  vi.stubEnv("MNEMONIC", "public test wallet");
+  vi.stubEnv("DEVNET_MNEMONIC", "local test wallet");
+  vi.stubEnv("INDEXER_URL", "");
+  expect(loadEnv([])).toMatchObject({ env: { mnemonic: ["public", "test", "wallet"] } });
+  vi.stubEnv("INDEXER_URL", "http://localhost:8080");
+  expect(loadEnv([])).toMatchObject({ env: { mnemonic: ["local", "test", "wallet"] } });
+  expect(providerError("local test wallet / public test wallet")).toBe("[redacted] / [redacted]");
 });
 
 it("defaults to Demeter on Preprod for reads and keepers even with a direct Blockfrost project", () => {

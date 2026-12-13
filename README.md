@@ -134,10 +134,10 @@ Install [just](https://just.systems), [Aiken 1.1.24](https://aiken-lang.org) and
 
 ```sh
 just build
-cp -n off-chain/.env.example off-chain/.env.local
+cp -n off-chain/.env.example .env
 ```
 
-In `off-chain/.env.local`, keep `CARDANO_NETWORK=preprod` and set either `DEMETER_API_KEY` or `BLOCKFROST_PROJECT_ID` for Preprod. Demeter takes priority. Leave `MNEMONIC` blank. Stop any local Yaci devnet first because its endpoint takes precedence.
+Set `DEMETER_API_KEY` or `BLOCKFROST_PROJECT_ID` in the root `.env` for Preprod. Demeter takes priority. Leave `MNEMONIC` blank for the demo. Stop any running Yaci devnet before switching to Preprod.
 
 ```sh
 just frontend

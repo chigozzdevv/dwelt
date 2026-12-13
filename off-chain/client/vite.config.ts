@@ -36,7 +36,7 @@ function readFile(path: string): string {
 }
 
 function connection() {
-  const env = { ...parse(readFile("../../.env")), ...parse(readFile("../.env.local")), ...process.env };
+  const env = { ...parse(readFile("../.env.local")), ...parse(readFile("../../.env")), ...process.env };
   const indexer = env.INDEXER_URL?.trim();
   if (indexer) return { network: "devnet", kind: "yaci", url: indexer, key: undefined, koiosToken: undefined } as const;
 
@@ -69,7 +69,6 @@ function readProvider(config: ProviderConfig, signal?: AbortSignal) {
 function buildFeedReader(network: Connection["network"], deployment: NativeFeedDeployment, configs: ProviderConfig[]) {
   const fromSource = feedSources(configs[0], configs[1]);
   return shareFeedRead(() => fromSource(async config => {
-    // Mesh may paginate a single read. Bound the whole attempt before trying the backup.
     const provider = readProvider(config, AbortSignal.timeout(8_000));
     const oracle = new DweltOracle({ provider, deployment,
       network: network === "devnet" ? await resolveDevnetNetwork(provider) : network });

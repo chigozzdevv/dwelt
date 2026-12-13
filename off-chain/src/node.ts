@@ -44,7 +44,7 @@ export function providerName(config: ProviderConfig) {
 
 export function providerError(error: unknown, env = process.env): string {
   let message = error instanceof Error ? error.message : String(error);
-  for (const raw of [env.DEMETER_API_KEY, env.BLOCKFROST_PROJECT_ID, env.KOIOS_API_TOKEN, env.MNEMONIC]) {
+  for (const raw of [env.DEMETER_API_KEY, env.BLOCKFROST_PROJECT_ID, env.KOIOS_API_TOKEN, env.MNEMONIC, env.DEVNET_MNEMONIC]) {
     const key = raw?.trim();
     if (key) message = message.replaceAll(key, "[redacted]").replaceAll(key.toLowerCase(), "[redacted]");
   }
@@ -72,8 +72,8 @@ export function loadEnv(
   }
 
   const network = (process.env.CARDANO_NETWORK?.trim() || defaultNetwork) as Network;
-  const mnemonicRaw = process.env.MNEMONIC ?? "";
   const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
+  const mnemonicRaw = (indexerUrl && process.env.DEVNET_MNEMONIC?.trim()) || process.env.MNEMONIC || "";
 
   const missing: string[] = [];
   const knownNetwork = Object.hasOwn(NETWORK_IDS, network);
@@ -158,10 +158,7 @@ export async function createWalletFromEnv(env: DweltEnv): Promise<{
   wallet: MeshWallet;
   provider: ChainProvider;
 }> {
-  // The wallet and the contracts share this one provider object on purpose:
-  // MeshWallet reads its UTxOs through the provider's shared cache (kept for
-  // 10 s), and a submit clears that cache, so the next build sees the UTxOs
-  // the last one spent as gone.
+  // Submissions invalidate the shared wallet UTxO cache.
   const provider = createProvider(env.provider);
   const wallet = new MeshWallet({
     networkId: env.networkId,
@@ -175,13 +172,7 @@ export async function createWalletFromEnv(env: DweltEnv): Promise<{
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/**
- * Wait until a submitted tx is on chain (its outputs are queryable). Indexers
- * return 404 for a not-yet-included tx, so errors are retried. With `address`,
- * also wait until that address lists the tx's outputs: a public indexer can
- * serve a tx before its address index catches up, and the next command would
- * see a stale wallet.
- */
+// The address index can lag behind transaction confirmation.
 export async function waitForTx(
   provider: ChainProvider,
   txHash: string,
@@ -197,9 +188,7 @@ export async function waitForTx(
           (await provider.fetchAddressUTxOs(address)).some((u) => u.input.txHash === txHash))
       )
         return;
-    } catch {
-      // not indexed yet
-    }
+    } catch {}
     await wait(2000);
   }
   throw new Error(`tx ${txHash} was not confirmed in time`);
@@ -246,10 +235,6 @@ export function watchAdaPublication(built: Pick<BuiltTx, "txHash" | "validity" |
   };
 }
 
-/**
- * Wait until the chain (its latest block) reaches `time` (POSIX ms), so a
- * validity range starting there is accepted.
- */
 export async function waitUntil(
   provider: ChainProvider,
   time: number,
@@ -264,14 +249,6 @@ export async function waitUntil(
   }
 }
 
-/**
- * On a local Yaci devnet, fund an address from the built-in faucet so a fresh
- * wallet has something to spend. No-op on public networks (use a pre-funded wallet
- * there). Requires YACI_ADMIN_URL to have been published to ../.env by the
- * devnet's `just dev`.
- *
- * `ada` is the amount in **ADA** (Yaci's topup unit), not lovelace.
- */
 export async function topupOnDevnet(
   provider: ChainProvider,
   address: string,
