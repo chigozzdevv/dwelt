@@ -32,10 +32,10 @@
   min-height: 200px;
   margin-top: clamp(40px, 5vw, 72px);
   border-radius: 14px;
-  background: #000504 url("./demo-cover.webp") center / contain no-repeat;
+  background: #000;
   box-shadow: 0 0 0 1px var(--line);
 }
-.demo-video button, .demo-video iframe {
+.demo-video::before, .demo-video button, .demo-video iframe {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -45,9 +45,14 @@
   border-radius: inherit;
   background: transparent;
 }
-.demo-video iframe { transition: opacity .2s; }
-.demo-video[aria-busy="true"] iframe { opacity: 0; }
-.demo-video svg, .demo-video[aria-busy="true"]::before {
+.demo-video::before {
+  content: "";
+  background: #000504 url("./demo-cover.webp") center / contain no-repeat;
+  transition: opacity .35s;
+}
+.demo-video:has(iframe)::before { opacity: .18; }
+.demo-video iframe { z-index: 1; }
+.demo-video svg, .demo-video[aria-busy="true"]::after {
   position: absolute;
   top: 50%;
   left: 56%;
@@ -59,7 +64,7 @@
 .demo-video svg { fill: var(--page); background: var(--mint); transition: scale .18s, background .18s; }
 .demo-video button:is(:hover, :focus-visible) svg { scale: 1.07; background: #97edcf; }
 .demo-video button:active svg { scale: .96; }
-.demo-video[aria-busy="true"]::before {
+.demo-video[aria-busy="true"]::after {
   content: "";
   border: 3px solid #76e7be38;
   border-top-color: var(--mint);
@@ -373,7 +378,7 @@
 @media (max-width: 565px) {
   .hero h1 { font-size: clamp(30px, 9.35vw, 44px); }
   .hero h1 span { display: block; }
-  .demo-video svg, .demo-video[aria-busy="true"]::before { top: 47%; width: clamp(32px, 9.5vw, 44px); }
+  .demo-video svg, .demo-video[aria-busy="true"]::after { top: 47%; width: clamp(32px, 9.5vw, 44px); }
   .foot { gap: 12px; }
 }
 @media (max-width: 370px) {
