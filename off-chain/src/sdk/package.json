@@ -1,7 +1,7 @@
 {
   "name": "dwelt-sdk",
-  "version": "0.1.0",
-  "description": "Read price history and subscribe to Dwelt oracle feeds on Cardano Preprod",
+  "version": "0.1.1",
+  "description": "TypeScript SDK for Dwelt, an on-chain price oracle for Cardano native assets",
   "keywords": ["cardano", "oracle", "twap", "dwelt"],
   "type": "module",
   "exports": {

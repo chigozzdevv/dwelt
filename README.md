@@ -1,6 +1,6 @@
 # Dwelt
 
-**[Dwelt](https://dwelt.web.app) is an on-chain price oracle for Cardano native assets.** Its [feeds](https://dwelt.web.app/feeds) let smart contracts value tokens in ADA using verified pool reserves, without relying on a trusted price signer.
+**[Dwelt](https://dwelt.web.app) is an on-chain price oracle for Cardano native assets.** Its validators calculate prices in ADA directly from liquidity pool reserves. Smart contracts can use Dwelt’s [feeds](https://dwelt.web.app/feeds) to value collateral, check trade quotes or settle markets.
 
 [![Quickstart](https://img.shields.io/badge/Quickstart-126B56)](#developer-quickstart)
 [![Preprod transactions](https://img.shields.io/badge/Preprod_transactions-343E4A)](#proof-of-execution)
@@ -8,15 +8,15 @@
 
 ## How it works
 
-1. **Observe.** Anyone can submit an observation. Dwelt’s validator verifies the liquidity pool and calculates the spot price from its reserves.
+1. **Observe.** Anyone can submit an update. Dwelt verifies the pool’s identity, the assets it holds and the reserves available for trading.
 2. **Confirm.** A median filter dampens isolated spikes. After warm-up, the Preprod feeds limit price changes to 0.5% per minute.
-3. **Read.** Smart contracts calculate a time-weighted average price (TWAP) from the feed’s history to value collateral, check a signed quote or settle a market.
+3. **Read.** A smart contract checks the feed’s freshness and calculates the time-weighted average price (TWAP) in ADA within the same transaction.
 
-The [Preprod lending demo](https://dwelt.web.app/demo) uses a 30-minute TWAP to set borrowing limits for **tMIN** and **tUSDM**. If the latest observation is more than six minutes old at transaction expiry, the contract blocks new loans but still accepts repayments.
+The [lending demo](https://dwelt.web.app/demo) uses Dwelt’s 30-minute TWAP to set borrowing limits on Cardano Preprod. A stale feed blocks new loans while repayments stay open.
 
 ## Developer quickstart
 
-Read [tMIN/ADA](https://dwelt.trydepth.xyz/v1/feeds/tMIN-ADA) or [tUSDM/ADA](https://dwelt.trydepth.xyz/v1/feeds/tUSDM-ADA) on Preprod without a wallet or API key. Use `price` only when `status` is `live`.
+Use the Dwelt SDK to read current prices, subscribe to updates and query price history for Cardano native assets. You can access the Preprod feeds without a wallet or API key.
 
 ### TypeScript
 
@@ -28,13 +28,17 @@ npm install dwelt-sdk
 import { Dwelt } from "dwelt-sdk";
 
 const dwelt = new Dwelt({ network: "preprod" });
-const unsubscribe = dwelt.subscribe("tUSDM/ADA", reading => {
-  if (reading.status === "live") console.log(reading.price, "ADA per tUSDM");
-  else console.log(reading.status);
+const pair = "tUSDM/ADA";
+
+const unsubscribe = dwelt.subscribe(pair, reading => {
+  if (reading.status === "live") console.log(pair, reading.price);
+  else console.log(pair, reading.status);
 }, { onError: console.error });
 ```
 
-The subscription sends the current reading first. Call `unsubscribe()` to stop. Use `dwelt.getPrice("tUSDM/ADA")` for one reading or `dwelt.getHistory("tUSDM/ADA")` for up to 100 confirmed observations.
+The subscription sends the current reading first. Call `unsubscribe()` to stop. Use `dwelt.getPrice(pair)` for a single reading or `dwelt.getHistory(pair, 100)` for up to 100 confirmed observations.
+
+The SDK defaults to [native feeds](https://dwelt.trydepth.xyz/v1/feeds). For [composite feeds](https://dwelt.trydepth.xyz/v2/feeds), set `version: "v2"` in the constructor. Each reading includes the liquidity and status of every source pool.
 
 ### Aiken
 
