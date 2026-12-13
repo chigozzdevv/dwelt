@@ -63,7 +63,6 @@ function drawSeries(api: IChartApi, tracks: readonly Track[], relative: boolean,
   let reuse = true;
   function plot(style: string, data: readonly ChartPoint[], create: () => ChartSeries) {
     const old = previous[plotted.length];
-    // Reuse the matching prefix so new series keep their intended layer order.
     reuse &&= old?.style === style;
     const series = reuse ? old.series : create();
     if (reuse && old.precision !== precision) series.applyOptions(common);

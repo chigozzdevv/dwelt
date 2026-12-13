@@ -1,10 +1,3 @@
-// Inlines the on-chain blueprint into a generated TypeScript module so the
-// built library carries the validators with it — consumers importing the
-// package from a frontend or backend don't have to supply plutus.json.
-//
-// Runs automatically before build/test/start (npm "pre" hooks). Reads
-// ../blueprint/plutus.json if present; otherwise emits a null placeholder so
-// the sources still type-check before the on-chain component has been built.
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

@@ -1,25 +1,13 @@
-// Publishes (or clears) the Yaci devnet connection details in the project's
-// shared ../.env, so off-chain/devnet consumers find them at the standard
-// keys defined by the cardano-init interface contract.
-//
-//   node scripts/set-env.mjs            # write the devnet connection details
-//   node scripts/set-env.mjs --clear    # blank them out again (used by `clean`)
-//
-// Updating the devnet keys leaves unrelated configuration in place.
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// This script lives at devnet/scripts/; the project root is two levels up.
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const envPath = resolve(projectRoot, ".env");
 
 const clear = process.argv.includes("--clear");
 
-// Standard local Yaci DevKit endpoints (see ./README.md and the devkit docs).
-// INDEXER_URL / INDEXER_PORT are the contract's connection keys; YACI_ADMIN_URL
-// is an extra key Yaci adds for its faucet/topup admin API.
 const SET = {
   INDEXER_URL: "http://localhost:8080/api/v1/",
   INDEXER_PORT: "8080",

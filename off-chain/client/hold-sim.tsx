@@ -49,7 +49,6 @@ export function illustration(mode: Scenario, drop = releaseAt) {
     const held = i >= start && mode !== "spike" && (mode === "sustain" || i < drop);
     const spot = spike ? 1.50 : held ? raised[i - start] : base;
     const target = [confirmed, pending, spot].sort((a, b) => a - b)[1];
-    // The latest checkpoint at least 30 minutes old alternates between 30 and 33 minutes.
     const span = windowSize + i % checkpointEvery;
     const twap = prices.slice(-span).reduce((sum, price) => sum + price, 0) / span;
     const step = confirmed * .005 * minutes;

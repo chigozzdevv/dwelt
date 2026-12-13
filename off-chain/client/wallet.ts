@@ -39,9 +39,7 @@ export async function wallets(): Promise<WalletOption[]> {
       if (typeof provider?.enable !== "function") continue;
       const name = id === "nufiSnap" ? "MetaMask" : provider.name || id;
       options.push({ id, name, icon: provider.icon, enable: () => BrowserWallet.enable(id) });
-    } catch {
-      // A broken extension must not hide other wallets.
-    }
+    } catch { continue; }
   }
   return options;
 }

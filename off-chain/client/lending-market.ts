@@ -86,7 +86,6 @@ export function borrowExample(price: bigint | null, cash: bigint | undefined, de
   const debt = cash >= 80_000_000n ? 80_000_000n : cash / 2n;
   if (quoteBorrow(debt).received <= 0n) return null;
 
-  // Target 50% LTV and round collateral up to two significant digits for readable inputs.
   const minimum = collateralForDebt(debt, price, 5_000);
   const step = 10n ** BigInt(Math.max(0, minimum.toString().length - 2));
   const collateral = (minimum + step - 1n) / step * step;
