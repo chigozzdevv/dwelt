@@ -18,7 +18,8 @@ export async function connectMarket(config: DemoConfig, session: Session | null)
   const provider = config.kind === "yaci" ? new YaciProvider(url) : new BlockfrostProvider(url);
   if (!config.connected || !(config.deployment || config.feed)) return { config, provider };
   const network = config.network === "devnet" ? await resolveDevnetNetwork(provider) : config.network;
-  const input = { provider, network, wallet: session?.wallet };
+  const notBeforeMs = network === "preprod" ? () => Date.now() - 5_000 : undefined;
+  const input = { provider, network, wallet: session?.wallet, notBeforeMs };
   const deployed = config.deployment;
   const market = deployed ? new DweltLending({ ...input, deployment: deployed }) : undefined;
   const pin = config.nativeIdentity;

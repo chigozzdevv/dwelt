@@ -173,6 +173,8 @@ Bootstrap consumes the seed and initializes all counters at zero. Receipts and l
 
 Each action spends the current pool and, where applicable, the affected receipt or loan. The validator checks the exact asset bundles, inline data, mint or burn, recipient payments and successor states. Competing submissions may need to rebuild against a newer pool output. Output deposits are separate from pool value. Closing a position returns its 2 ADA deposit to its owner.
 
+The Preprod app starts the validity interval at the later of the latest block and the first slot at or after five seconds before the current time. The interval lasts at most 90 seconds. Actions that require a price must also end by the feed’s expiry.
+
 ### Supply and withdrawal
 
 Pool value is cash plus outstanding principal. Let `V` be that value and `S` the outstanding shares before an action. ADA amounts in the calculations below are in lovelace.

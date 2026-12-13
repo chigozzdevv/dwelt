@@ -10,6 +10,19 @@ import { buildFeedReference, DweltOracle, fixtureMarketConfig, registerNativeFee
 import { bootstrapFixture } from "./pool.js";
 import { FIXTURE_PARAMS, launchSettings } from "./settings.js";
 
+it("preserves the signing window between blocks without extending a price beyond expiry", async () => {
+  const network = "preprod";
+  const slot = 99_000_000;
+  const block = slotToBeginUnixTime(slot, networkConfig(network).slotConfig);
+  const provider = { get: async () => ({ slot, time: block / 1000 }) } as unknown as ChainAccess;
+  const input = { network, provider, notBeforeMs: () => block + 47_200 } as const;
+  await expect(validityAtTip(input, 90_000)).resolves.toEqual({ from: block + 48_000, until: block + 138_000 });
+  await expect(validityAtTip(input, 90_000, block + 59_999)).resolves.toEqual({ from: block + 48_000, until: block + 59_000 });
+  await expect(validityAtTip(input, 90_000, block + 48_800)).rejects.toThrow("no full slot");
+  await expect(validityAtTip(input, 90_000, undefined, block + 70_000)).resolves.toMatchObject({ from: block + 70_000 });
+  await expect(validityAtTip({ network, provider }, 90_000)).resolves.toEqual({ from: block, until: block + 90_000 });
+});
+
 it.runIf(hasBundledBlueprint())("evaluates the same native observation at lower cost using the keeper's exact script", async () => {
   const keeper = serializeAddressObj(pubKeyAddress("11".repeat(28)), 0);
   let slot = 99_000_000;

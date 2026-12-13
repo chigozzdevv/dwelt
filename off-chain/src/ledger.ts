@@ -14,7 +14,7 @@ import {
 } from "@meshsdk/core";
 
 export type ChainAccess = IFetcher & ISubmitter;
-export type MarketInput = { provider: ChainAccess; network: NetworkInput; wallet?: TxWallet };
+export type MarketInput = { provider: ChainAccess; network: NetworkInput; wallet?: TxWallet; notBeforeMs?: () => number };
 export type Signer = { key: string; address: string; wallet: TxWallet };
 export type Validity = { from: number; until: number };
 
@@ -68,13 +68,15 @@ export async function resolveDevnetNetwork(provider: Pick<IFetcher, "get">): Pro
 }
 
 export async function validityAtTip(
-  input: Pick<MarketInput, "network" | "provider">,
+  input: Pick<MarketInput, "network" | "provider" | "notBeforeMs">,
   maxWidth: number,
   expiresAt = Number.MAX_SAFE_INTEGER,
   notBefore = 0,
 ): Promise<Validity> {
   const { slotConfig } = networkConfig(input.network);
   const tip = await chainTip(input.provider);
+  notBefore = Math.max(notBefore, input.notBeforeMs?.() ?? 0);
+  if (!Number.isSafeInteger(notBefore)) throw new Error("Invalid transaction start time.");
   let from = slotToBeginUnixTime(tip.slot, slotConfig);
   if (from < notBefore) {
     const slot = unixTimeToEnclosingSlot(notBefore, slotConfig);
