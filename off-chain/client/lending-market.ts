@@ -6,7 +6,7 @@ import { PRICE_SCALE } from "../src/price-scale.js";
 import type { Connection } from "./lending-client";
 import { units, type DemoNetwork } from "./market";
 import type { Session } from "./wallet";
-import { watchWallet } from "./wallet-refresh";
+import { watchWallet, type SessionChange } from "./wallet-refresh";
 import { pollWhileVisible, useNativeFeed, type DemoConfig } from "./native-feed";
 import { nativeRequests, type NativePair } from "./feed-requests";
 
@@ -142,7 +142,7 @@ async function loadPool(market: DweltLending, pair: NativePair, signal: AbortSig
   return snapshot;
 }
 
-export function useLending(session: Session | null, revision: number, pair: NativePair, paused: boolean, recover: (next: Session) => void) {
+export function useLending(session: Session | null, revision: number, pair: NativePair, paused: boolean, onSession: (change: SessionChange) => void) {
   const [data, setData] = useState<State>({});
   const native = useNativeFeed(pair, "collateral");
   const { config } = native;
@@ -189,8 +189,8 @@ export function useLending(session: Session | null, revision: number, pair: Nati
     if (!session || !connection || paused) return;
     return watchWallet(session, connection, (balances, walletError) => {
       setData(previous => previous.scope === scope ? { ...previous, balances, walletError } : previous);
-    }, recover);
-  }, [session, connection, scope, paused, recover]);
+    }, onSession);
+  }, [session, connection, scope, paused, onSession]);
   const ownerKeys = useMemo(() => new Set(active.balances?.keys), [active.balances]);
   const poolLoading = !active.pool && !active.poolError && !native.configError && (!config || config.connected && !!config.deployment);
   return { ...active, ...native, pair, poolLoading, marketKey: scope.marketKey,

@@ -69,7 +69,7 @@ it("never prompts during restoration if permission is missing, revoked or times 
   await injected(enable);
   await expect(restore()).resolves.toBeNull();
   await injected(enable, async () => false);
-  await expect(restore()).resolves.toBeNull();
+  await expect(restore()).rejects.toThrow("revoked");
   await injected(enable, () => new Promise(() => {}));
   vi.useFakeTimers();
   const waiting = expect(restore()).rejects.toThrow("permission check timed out");

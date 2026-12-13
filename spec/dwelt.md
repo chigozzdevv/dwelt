@@ -291,7 +291,9 @@ On Preprod, the demo retries transient price and lending read failures through K
 
 The browser reads the connected wallet separately from the pool. It stops polling in hidden tabs and during transaction approval and confirmation. Returning to the tab triggers a fresh check. A failed wallet read disables lending actions until balances are verified again.
 
-For temporary failures the browser retries silently after one second, then after three seconds. If both retries fail, it tries to restore the existing connection when the extension still grants access and the account matches. A warning appears only if recovery fails or is unavailable. Background checks continue at increasing intervals up to 30 seconds. A changed account, network mismatch or explicit refusal stops retries immediately and requires a manual reconnect. Wallet recovery never signs or resubmits a transaction.
+For temporary failures the browser retries silently after one second, then after three seconds. If both retries fail, it tries to restore the existing connection when the extension still grants access and the account matches. A warning appears only if recovery fails or is unavailable. Background checks continue at increasing intervals up to 30 seconds.
+
+A changed account, network mismatch or explicit refusal clears the session and its saved connection. The user must reconnect before Dwelt reads balances again, even after a reload or a change of market. Wallet recovery never signs or resubmits a transaction.
 
 If system DNS fails, the server can reuse a provider address resolved in the past minute. For the public Koios hostname, it can also retry over DNS over HTTPS. Set `DWELT_CHAIN_DOH=0` in the server environment to disable that fallback.
 

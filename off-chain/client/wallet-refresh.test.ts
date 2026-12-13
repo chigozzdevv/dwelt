@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { connectMarket, type Connection } from "./lending-client";
 import { watchWallet } from "./wallet-refresh";
-import type { Session } from "./wallet";
+import { rememberWallet, savedWallet, type Session } from "./wallet";
 
 vi.mock("./lending-client", async original => ({
   ...await original<typeof import("./lending-client")>(), connectMarket: vi.fn(),
@@ -25,16 +25,22 @@ function setup() {
   const browser = Object.assign(new EventTarget(), { setTimeout, clearTimeout, cardano: { lace } });
   vi.stubGlobal("document", tab);
   vi.stubGlobal("window", browser);
-  vi.stubGlobal("localStorage", { getItem: () => "lace" });
+  const values = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  });
+  rememberWallet("lace");
   const read = vi.fn(async () => funds);
   const publish = vi.fn();
-  const recover = vi.fn();
+  const onSession = vi.fn();
   function hide(hidden: boolean) {
     tab.hidden = hidden;
     tab.dispatchEvent(new Event("visibilitychange"));
   }
-  const start = () => watchWallet(session, connection(read), publish, recover);
-  return { api, lace, browser, read, publish, recover, hide, start };
+  const start = () => watchWallet(session, connection(read), publish, onSession);
+  return { api, lace, browser, read, publish, onSession, hide, start };
 }
 
 afterEach(() => {
@@ -127,11 +133,12 @@ it("recovers on the second retry without a warning or reopening the connector", 
 });
 
 it("stops the silent retries immediately if access is denied during a retry", async () => {
-  const { read, publish, start, lace } = setup();
+  const { read, onSession, start, lace } = setup();
   read.mockRejectedValueOnce({ code: -2 }).mockRejectedValueOnce({ code: -3 });
   const stop = start();
   await vi.advanceTimersByTimeAsync(1_000);
-  expect(publish).toHaveBeenLastCalledWith(undefined, expect.stringMatching(/denied/));
+  expect(onSession).toHaveBeenCalledWith({ session: null, error: expect.stringMatching(/denied/) });
+  expect(savedWallet()).toBeNull();
   await vi.advanceTimersByTimeAsync(60_000);
   expect(read).toHaveBeenCalledTimes(2);
   expect(lace.isEnabled).not.toHaveBeenCalled();
@@ -156,7 +163,7 @@ it("only reports timeouts after silent retries and the permission check fail, th
 });
 
 it("reopens a previously authorized connector only after verifying the same account and fresh balances", async () => {
-  const { read, start, recover, lace, publish } = setup();
+  const { read, start, onSession, lace, publish } = setup();
   read.mockRejectedValue({ code: -2 });
   const fresh = Promise.withResolvers<typeof funds>();
   vi.mocked(connectMarket).mockResolvedValue(connection(() => fresh.promise));
@@ -164,24 +171,41 @@ it("reopens a previously authorized connector only after verifying the same acco
   await vi.advanceTimersByTimeAsync(4_010);
   expect(lace.isEnabled).toHaveBeenCalledOnce();
   expect(lace.enable).toHaveBeenCalledOnce();
-  expect(recover).not.toHaveBeenCalled();
+  expect(onSession).not.toHaveBeenCalled();
   expect(publish).not.toHaveBeenCalledWith(undefined, expect.any(String));
   fresh.resolve(funds);
   await vi.advanceTimersByTimeAsync(1);
-  expect(recover).toHaveBeenCalledWith(expect.objectContaining({ id: "lace", paymentKeys: [key] }));
+  expect(onSession).toHaveBeenCalledWith({ session: expect.objectContaining({ id: "lace", paymentKeys: [key] }) });
   expect(publish).not.toHaveBeenCalledWith(undefined, expect.any(String));
   stop();
 });
 
-it("never requests new permission in the background and sanitizes persistent failures", async () => {
-  const { read, publish, start, lace, recover } = setup();
+it("stops using the old connector when the extension revokes its grant", async () => {
+  const { read, start, lace, onSession, hide } = setup();
   lace.isEnabled.mockResolvedValue(false);
+  read.mockRejectedValue({ code: -2 });
+  const stop = start();
+  await vi.advanceTimersByTimeAsync(4_020);
+  expect(onSession).toHaveBeenCalledWith({ session: null, error: expect.stringMatching(/revoked/) });
+  expect(savedWallet()).toBeNull();
+  read.mockResolvedValue(funds);
+  hide(true);
+  hide(false);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(lace.enable).not.toHaveBeenCalled();
+  stop();
+});
+
+it("never requests new permission in the background and sanitizes persistent failures", async () => {
+  const { read, publish, start, lace, onSession } = setup();
+  lace.isEnabled.mockRejectedValue({ code: -2 });
   read.mockRejectedValue(new Error("private extension details"));
   const stop = start();
   await vi.advanceTimersByTimeAsync(4_020);
   expect(lace.isEnabled).toHaveBeenCalledOnce();
   expect(lace.enable).not.toHaveBeenCalled();
-  expect(recover).not.toHaveBeenCalled();
+  expect(onSession).not.toHaveBeenCalled();
   expect(publish).toHaveBeenLastCalledWith(undefined, "Couldn’t read wallet balances. Retrying…");
   read.mockResolvedValue(funds);
   await vi.advanceTimersByTimeAsync(5_000);
@@ -191,7 +215,7 @@ it("never requests new permission in the background and sanitizes persistent fai
 
 it("gives a returning tab fresh retries without repeatedly reopening the extension", async () => {
   const { read, start, hide, publish, lace } = setup();
-  lace.isEnabled.mockResolvedValue(false);
+  lace.isEnabled.mockRejectedValue({ code: -2 });
   read.mockRejectedValue({ code: -2 });
   const stop = start();
   await vi.advanceTimersByTimeAsync(4_050);
@@ -208,7 +232,7 @@ it("gives a returning tab fresh retries without repeatedly reopening the extensi
 });
 
 it("cancels recovery if a market is closed while the wallet checks permission", async () => {
-  const { read, publish, start, lace, recover } = setup();
+  const { read, publish, start, lace, onSession } = setup();
   const permission = Promise.withResolvers<boolean>();
   lace.isEnabled.mockReturnValueOnce(permission.promise);
   read.mockRejectedValue({ code: -2 });
@@ -220,7 +244,7 @@ it("cancels recovery if a market is closed while the wallet checks permission", 
   permission.resolve(true);
   await vi.advanceTimersByTimeAsync(60_000);
   expect(lace.enable).not.toHaveBeenCalled();
-  expect(recover).not.toHaveBeenCalled();
+  expect(onSession).not.toHaveBeenCalled();
   expect(publish).not.toHaveBeenCalled();
 });
 
@@ -243,22 +267,35 @@ it("backs off repeated failures and keeps retrying when the permission check tim
 
 it.each([
   [{ code: "WALLET_FAILED", details: { walletCode: -3 } }, /denied/],
+  [{ code: "WALLET_FAILED", cause: new Error('{"code":-3,"info":"access refused"}') }, /denied/],
   [{ code: "WALLET_FAILED", cause: { code: -4 } }, /account changed/],
   [{ code: "NETWORK_MISMATCH" }, /Preprod/],
 ] as const)("requires an explicit reconnect for access and network errors %j", async (error, reason) => {
-  const { read, publish, start, lace, browser } = setup();
+  const { read, onSession, start, lace, browser } = setup();
   read.mockRejectedValue(error);
   const stop = start();
   await vi.advanceTimersByTimeAsync(30_000);
   browser.dispatchEvent(new Event("focus"));
-  expect(publish).toHaveBeenLastCalledWith(undefined, expect.stringMatching(reason));
+  expect(onSession).toHaveBeenCalledWith({ session: null, error: expect.stringMatching(reason) });
+  expect(savedWallet()).toBeNull();
   expect(read).toHaveBeenCalledOnce();
   expect(lace.enable).not.toHaveBeenCalled();
   stop();
 });
 
+it("preserves a newer wallet choice when an older session loses access", async () => {
+  const { read, start, onSession } = setup();
+  read.mockRejectedValueOnce({ code: -3 });
+  const stop = start();
+  rememberWallet("typhon");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(onSession).toHaveBeenCalledWith({ session: null, error: expect.stringMatching(/denied/) });
+  expect(savedWallet()).toBe("typhon");
+  stop();
+});
+
 it.each(["read", "renewal", "verification"])("rejects a different account at %s", async stage => {
-  const { read, publish, start, api, recover } = setup();
+  const { read, start, api, onSession } = setup();
   const wrong = { ...funds, key: other, keys: [other] };
   if (stage === "read") read.mockResolvedValue(wrong);
   else read.mockRejectedValue({ code: -2 });
@@ -266,7 +303,7 @@ it.each(["read", "renewal", "verification"])("rejects a different account at %s"
   vi.mocked(connectMarket).mockResolvedValue(connection(async () => wrong));
   const stop = start();
   await vi.advanceTimersByTimeAsync(4_050);
-  expect(publish).toHaveBeenLastCalledWith(undefined, expect.stringMatching(/account changed/));
-  expect(recover).not.toHaveBeenCalled();
+  expect(onSession).toHaveBeenCalledWith({ session: null, error: expect.stringMatching(/account changed/) });
+  expect(savedWallet()).toBeNull();
   stop();
 });

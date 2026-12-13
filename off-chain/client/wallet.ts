@@ -9,8 +9,9 @@ function failureCode(error: unknown) {
   const failure = error as { code?: unknown; details?: { walletCode?: unknown; reason?: unknown }; cause?: { code?: unknown } };
   if (failure?.details?.reason === "accountChanged") return -4;
   const code = failure?.details?.walletCode ?? failure?.cause?.code ?? failure?.code;
-  if (code === undefined && error instanceof Error) {
-    const embedded = /"code"\s*:\s*(-3|-4)\b/.exec(error.message);
+  if (code === undefined || code === "WALLET_FAILED") {
+    const wrapped = failure?.cause instanceof Error ? failure.cause : error;
+    const embedded = wrapped instanceof Error && /"code"\s*:\s*(-3|-4)\b/.exec(wrapped.message);
     if (embedded) return Number(embedded[1]);
   }
   return code;
@@ -69,7 +70,7 @@ export type WalletOption = {
   id: string;
   name: string;
   icon?: string;
-  isEnabled: () => Promise<boolean>;
+  isEnabled: () => Promise<boolean | undefined>;
   enable: () => Promise<BrowserWallet>;
 };
 
@@ -84,7 +85,7 @@ export async function wallets(): Promise<WalletOption[]> {
       if (typeof provider?.enable !== "function") continue;
       const name = id === "nufiSnap" ? "MetaMask" : provider.name || id;
       options.push({ id, name, icon: provider.icon,
-        isEnabled: async () => (await provider.isEnabled?.()) === true,
+        isEnabled: async () => provider.isEnabled?.(),
         enable: () => BrowserWallet.enable(id) });
     } catch { continue; }
   }
@@ -143,6 +144,10 @@ export function rememberWallet(id: string | null) {
   } catch {}
 }
 
+export function forgetWallet(id: string) {
+  if (savedWallet() === id) rememberWallet(null);
+}
+
 export async function restoreWallet(id: string, signal: AbortSignal) {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
   for (const delay of [0, 150, 350, 750, 1500]) {
@@ -152,8 +157,10 @@ export async function restoreWallet(id: string, signal: AbortSignal) {
     const option = options.find(wallet => wallet.id === id);
     if (!option) continue;
     deadline.throwIfAborted();
-    if (!await walletRequest(option.isEnabled(), deadline, 3_000, "Wallet permission check timed out.")) return null;
+    const enabled = await walletRequest(option.isEnabled(), deadline, 3_000, "Wallet permission check timed out.");
     if (savedWallet() !== id) return null;
+    if (enabled === false) throw new WalletAccessError("Wallet access was revoked.");
+    if (enabled !== true) return null;
     return enableWallet(option, deadline);
   }
   return null;

@@ -2,7 +2,11 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { createRoot } from "react-dom/client";
 import { LENDING_RISK, quoteWithdrawal } from "../src/lending-quotes.js";
 import { explorer, relativeTime, shorten, units } from "./market";
-import { enableWallet, rememberWallet, restoreWallet, sameWalletAccount, savedWallet, walletMessage, wallets, type Session, type WalletOption } from "./wallet";
+import {
+  enableWallet, forgetWallet, rememberWallet, restoreWallet, sameWalletAccount, savedWallet,
+  walletAccessError, walletMessage, wallets, type Session, type WalletOption,
+} from "./wallet";
+import type { SessionChange } from "./wallet-refresh";
 import {
   adaText, marketUrl, persistPending, ratio, restorePending, useLending,
   type LendingView, type PendingTx, type Submit, type TicketProps,
@@ -221,15 +225,20 @@ function Supplied({ view, session }: TicketProps) {
 }
 
 function useWalletSession() {
-  const [session, update] = useState<Session | null>(null);
+  const [{ session, error }, update] = useState<{ session: Session | null; error?: string }>({ session: null });
   const [restoreId, setRestoreId] = useState(savedWallet);
   useEffect(() => {
     if (!restoreId) return;
     const controller = new AbortController();
     const { signal } = controller;
     void restoreWallet(restoreId, signal).then(connected => {
-      if (!signal.aborted && savedWallet() === restoreId) update(connected);
-    }).catch(() => {}).finally(() => {
+      if (!signal.aborted && savedWallet() === restoreId) update({ session: connected });
+    }).catch(cause => {
+      const error = walletAccessError(cause);
+      if (signal.aborted || !error || savedWallet() !== restoreId) return;
+      forgetWallet(restoreId);
+      update({ session: null, error });
+    }).finally(() => {
       if (!signal.aborted) setRestoreId(null);
     });
     return () => controller.abort();
@@ -238,12 +247,12 @@ function useWalletSession() {
   function setSession(next: Session | null) {
     setRestoreId(null);
     rememberWallet(next?.id ?? null);
-    update(next);
+    update({ session: next });
   }
-  const recover = useCallback((next: Session) => {
-    update(current => current === session ? next : current);
+  const onSession = useCallback((change: SessionChange) => {
+    update(current => current.session === session ? change : current);
   }, [session]);
-  return { session, setSession, recover, restoring: !!restoreId, cancelRestore: () => setRestoreId(null) };
+  return { session, error, setSession, onSession, restoring: !!restoreId, cancelRestore: () => setRestoreId(null) };
 }
 
 function App() {
@@ -295,7 +304,8 @@ function LendingMarket({ pair, select, account, pending, setPending, submitting 
   const [signing, setSigning] = useState(false);
   const complete = useRef<((confirmed: boolean) => void) | undefined>(undefined);
   const busy = signing || pending !== null;
-  const view = useLending(session, revision, pair, busy || !!walletMenu, account.recover);
+  const view = useLending(session, revision, pair, busy || !!walletMenu, account.onSession);
+  const walletError = account.error ?? view.walletError;
   const [notice, setNotice] = useState<Notice | undefined>(() => pending
     ? { label: `Checking ${pending.network} transaction confirmation`, hash: pending.hash } : undefined);
   useEffect(() => {
@@ -406,8 +416,8 @@ function LendingMarket({ pair, select, account, pending, setPending, submitting 
           </div>
         </div>
         {view.error ? <p className="lending-notice" role="status">{view.error}</p>
-          : view.walletError ? <div className="lending-notice wallet-notice" role="status">
-            {view.walletError}
+          : walletError ? <div className="lending-notice wallet-notice" role="status">
+            {walletError}
             <button type="button" className="text-button" disabled={props.busy} aria-haspopup="dialog"
               onClick={() => setWalletMenu("reconnect")}>Reconnect wallet</button>
           </div>

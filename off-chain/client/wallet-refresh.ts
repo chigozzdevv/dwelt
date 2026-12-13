@@ -1,11 +1,12 @@
 import type { DweltLending } from "../src/lending.js";
 import type { Connection } from "./lending-client";
 import {
-  checkWalletAccount, checkWalletNetwork, restoreWallet, savedWallet, walletAccessError, walletAccount, walletRequest, type Session,
+  checkWalletAccount, checkWalletNetwork, forgetWallet, restoreWallet, savedWallet, walletAccessError, walletAccount, walletRequest, type Session,
 } from "./wallet";
 
 type Balances = Awaited<ReturnType<DweltLending["walletBalances"]>>;
 type Publish = (balances?: Balances, error?: string) => void;
+export type SessionChange = { session: Session } | { session: null; error: string };
 const readTimeout = 12_000;
 const silentRetryDelays = [1_000, 3_000];
 const retryTimeout = 4_000;
@@ -38,7 +39,7 @@ async function renewSession(session: Session, connection: Connection, signal: Ab
   return next;
 }
 
-export function watchWallet(session: Session, connection: Connection, publish: Publish, recover: (next: Session) => void) {
+export function watchWallet(session: Session, connection: Connection, publish: Publish, onSession: (change: SessionChange) => void) {
   const lifetime = new AbortController();
   let pending: AbortController | undefined;
   let timer: number | undefined;
@@ -54,7 +55,8 @@ export function watchWallet(session: Session, connection: Connection, publish: P
 
   function requireReconnect(message: string) {
     lifetime.abort();
-    publish(undefined, message);
+    forgetWallet(session.id);
+    onSession({ session: null, error: message });
   }
 
   async function refresh() {
@@ -84,7 +86,6 @@ export function watchWallet(session: Session, connection: Connection, publish: P
         return;
       }
 
-      // An idle extension can leave a dead API object behind. Only restore an existing grant.
       if (savedWallet() === session.id && Date.now() - lastRenewal >= 60_000) {
         lastRenewal = Date.now();
         try {
@@ -93,7 +94,7 @@ export function watchWallet(session: Session, connection: Connection, publish: P
           if (signal.aborted) return;
           if (next && savedWallet() === session.id) {
             lifetime.abort();
-            recover(next);
+            onSession({ session: next });
             return;
           }
         } catch (cause) {
