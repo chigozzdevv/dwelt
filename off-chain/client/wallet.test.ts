@@ -1,7 +1,7 @@
 import { pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
 import { afterEach, expect, it, vi } from "vitest";
 import { amount, markText, units } from "./market";
-import { enableWallet, rememberWallet, restoreWallet, sameWalletAccount, savedWallet, walletAccount, wallets } from "./wallet";
+import { enableWallet, rememberWallet, restoreWallet, sameWalletAccount, savedWallet, walletAccount, walletMessage, wallets } from "./wallet";
 import { loanToValue } from "./lending-market";
 
 afterEach(() => {
@@ -86,6 +86,15 @@ it("requests access during the click and decodes a testnet account through Mesh"
   expect(enable).toHaveBeenCalledOnce();
   expect((await session).paymentKey).toBe("aa".repeat(28));
   expect(approved).toHaveBeenCalledOnce();
+});
+
+it("keeps extension details private on connection and account lookup failures", async () => {
+  const error = { code: -2, info: "internal extension detail" };
+  const option = await injected(async () => { throw error; });
+  const signal = new AbortController().signal;
+  await expect(enableWallet(option, signal)).rejects.toThrow("Couldn’t connect to your wallet. Try again.");
+  const broken = await injected(async () => ({ ...connection, getNetworkId: async () => { throw error; } }));
+  expect(await enableWallet(broken, signal).catch(walletMessage)).toBe("Couldn’t connect to your wallet. Try again.");
 });
 
 it("expires an unresponsive extension and lets another attempt connect", async () => {
