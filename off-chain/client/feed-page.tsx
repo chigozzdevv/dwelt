@@ -6,7 +6,8 @@ import { explorer, relativeTime, roundedUnits, shorten, units } from "./market";
 import { LoadingValue, Metric, usePriceDisplay } from "./metric";
 import { PriceChart } from "./price-chart";
 import { Header } from "./header";
-import { MAINNET_FEEDS, pairId, POOL_WINDOW_MS, type MainnetFeed } from "../src/feed-catalog.js";
+import { FeedPicker } from "./feed-picker";
+import { pairId, POOL_WINDOW_MS, type MainnetFeed } from "../src/feed-catalog.js";
 import { usePool } from "./pool-feed";
 import { participation, PoolChecks, venues } from "./pool-checks";
 import "./styles.css";
@@ -48,32 +49,6 @@ function IdentityRow({ name, value }: { name: string; value: string }) {
 
 type SelectPair = (id: string) => void;
 
-function FeedPicker({ id, name, primary = "tMIN/ADA", onSelect, pending }: {
-  id: string; name: string; primary?: string; onSelect: SelectPair; pending?: boolean;
-}) {
-  useEffect(() => { document.title = name + " · Dwelt"; }, [name]);
-  return <h1 className="feed-picker">
-    {name}
-    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor"
-      strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m5 8 5 5 5-5" /></svg>
-    <select aria-label="Select price feed" value={id} onChange={event => onSelect(event.target.value)}>
-      {id === "unknown" && <option disabled value={id}>Select a feed</option>}
-      <optgroup label={primary === "tMIN/ADA" ? "Dwelt oracles · Preprod" : "Dwelt oracles"}>
-        <option value="">{primary}</option>
-        <option value="tusdm-ada">tUSDM/ADA{pending && " · Coming soon"}</option>
-      </optgroup>
-      <optgroup label="Dwelt V2 · Preprod">
-        <option value="tmin-ada-v2">tMIN/ADA · V2</option>
-        <option value="tusdm-ada-v2">tUSDM/ADA · V2</option>
-        <option value="usdcx-ada-v2">USDCx/ADA · V2</option>
-      </optgroup>
-      <optgroup label="Mainnet pools · Read-only">
-        {MAINNET_FEEDS.map(feed => <option key={pairId(feed)} value={pairId(feed)}>{feed.baseSymbol}/ADA</option>)}
-      </optgroup>
-    </select>
-  </h1>;
-}
-
 function MoveCost({ cost, loading, quote = "ADA", decimals = 6 }: {
   cost?: { fivePercent: bigint; tenPercent: bigint } | null; loading: boolean; quote?: string; decimals?: number;
 }) {
@@ -102,7 +77,7 @@ function PoolFeed({ feed, onSelect }: { feed: MainnetFeed; onSelect: SelectPair 
   const history = data?.history;
   return <>
     <div className="market-identity">
-      <FeedPicker id={pairId(feed)} name={pair} primary={primary} onSelect={onSelect} />
+      <FeedPicker id={pairId(feed)} name={pair} network={config?.network} primary={primary} onSelect={onSelect} />
       {loading ? <LoadingValue /> : <span role="status" className={status === "Recent" ? "feed-state live-state" : "feed-state"}>
         {status === "Recent" ? "Pool updated" : status === "Unavailable" ? "Retrying" : status}
       </span>}
@@ -175,7 +150,7 @@ function NativeFeed({ id, onSelect }: { id: NativePair; onSelect: SelectPair }) 
   const pair = deployment ? `${deployment.baseSymbol}/${quote}` : nativeRequests[id].symbol + "/ADA";
   if (pendingDeployment) return <>
     <div className="market-identity">
-      <FeedPicker id={id} name={pair} pending onSelect={onSelect} />
+      <FeedPicker id={id} name={pair} onSelect={onSelect} />
     </div>
     <section className="panel empty-panel" role="status">
       <h2>Coming soon</h2>
@@ -201,7 +176,7 @@ function NativeFeed({ id, onSelect }: { id: NativePair; onSelect: SelectPair }) 
 
   return <>
     <div className="market-identity">
-      <FeedPicker id={id} name={id.endsWith("-v2") ? pair + " · V2" : pair} primary={id ? undefined : pair} onSelect={onSelect} />
+      <FeedPicker id={id} name={pair} network={config?.network} primary={pair} onSelect={onSelect} />
       {loading ? <LoadingValue /> : <span role="status" className={status === "live" ? "feed-state live-state" : "feed-state"}>
         <span className="visually-hidden">Status </span>{warming ?? (status === "unavailable" ? "Awaiting verification" : statusLabel)}
       </span>}

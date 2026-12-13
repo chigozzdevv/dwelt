@@ -1,11 +1,36 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { MAINNET_FEEDS, pairId, POOLS } from "../src/feed-catalog.js";
 import { poolService } from "../src/pool-service.js";
 import { displayPrice } from "../src/price-scale.js";
 import { selectedFeed } from "./feed-requests";
+import { FeedPicker } from "./feed-picker";
 import { parsePool } from "./pool-feed";
 
 const stringify = (data: unknown) => JSON.stringify(data, (_, value) => typeof value === "bigint" ? value.toString() : value);
+
+it("groups by network and keeps versioned feed identities selectable", () => {
+  const picker = (id: string, network?: "devnet") => renderToStaticMarkup(createElement(FeedPicker,
+    { id, name: "Pair", network, primary: "TEST/ADA", onSelect() {} }));
+  for (const id of ["", "tusdm-ada", "tmin-ada-v2", "tusdm-ada-v2", "usdcx-ada-v2", "usdcx-ada"]) {
+    const html = picker(id);
+    const groups = html.split("</optgroup>");
+    expect(groups).toHaveLength(3);
+    expect(html.match(/Preprod/g)).toHaveLength(1);
+    expect(groups[0].match(/<option /g)).toHaveLength(3);
+    expect(groups[0]).toContain('value="usdcx-ada-v2"');
+    expect(groups[1]).toContain("Mainnet · Read-only pools");
+    expect(groups[1]).toContain('value="usdcx-ada"');
+    expect(groups[1].match(/<option /g)).toHaveLength(12);
+    expect(groups[1].indexOf("DJED/ADA")).toBeLessThan(groups[1].indexOf("NIGHT/ADA"));
+    expect(html).toContain(`value="${id}" selected=""`);
+    if (id.startsWith("usdcx-")) expect(html).not.toContain("Oracle version");
+    else expect(html).toContain(`aria-pressed="true" title="${id.endsWith("-v2") ? "V2" : "V1"} ·`);
+  }
+  expect(picker("", "devnet")).toContain("TEST/ADA");
+  expect(picker("", "devnet")).not.toMatch(/Preprod|Oracle version/);
+});
 
 it("maps all 12 links without confusing testnet tMIN, native MIN or USD quotes", () => {
   const pairs = MAINNET_FEEDS.map(pairId);
