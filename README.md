@@ -1,6 +1,6 @@
 # Dwelt
 
-**[Dwelt](https://dwelt.web.app) is an on-chain price oracle for Cardano native assets.** Its validators calculate prices in ADA directly from liquidity pool reserves. Smart contracts can use Dwelt’s [feeds](https://dwelt.web.app/feeds) to value collateral, check trade quotes or settle markets.
+**[Dwelt](https://dwelt.web.app) is a trust-minimized, on-chain price oracle for Cardano native assets.** Its smart contracts derive prices directly from verified liquidity pool reserves. DeFi protocols can use [these prices](https://dwelt.web.app/feeds) to value collateral, verify quotes and settle markets.
 
 [![Quickstart](https://img.shields.io/badge/Quickstart-126B56)](#developer-quickstart)
 [![Preprod transactions](https://img.shields.io/badge/Preprod_transactions-343E4A)](#proof-of-execution)
@@ -8,7 +8,7 @@
 
 ## How it works
 
-1. **Observe.** Anyone can submit an update. Dwelt verifies the pool’s identity, the assets it holds and the reserves available for trading.
+1. **Observe.** Anyone can submit an observation. The smart contract independently verifies the pool reserves and calculates the price on-chain.
 2. **Confirm.** A median filter dampens isolated spikes. After warm-up, the Preprod feeds limit price changes to 0.5% per minute.
 3. **Read.** A smart contract checks the feed’s freshness and calculates the time-weighted average price (TWAP) in ADA within the same transaction.
 
