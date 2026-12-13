@@ -18,7 +18,6 @@ type State = {
 export type Submit = (build: (market: DweltLending) => Promise<BuiltTx>, done: string) => Promise<boolean>;
 export type LendingView = ReturnType<typeof useLending>;
 export type TicketProps = { view: LendingView; busy: boolean; submit: Submit; connect: () => void; session: Session | null };
-export const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 export const adaText = (value?: bigint | null) => value == null ? "—" : `${units(value)} ADA`;
 export const inputUnits = (value: bigint, decimals = 6) => units(value, decimals, decimals).replaceAll(",", "");
 export const ratio = (numerator: bigint, denominator: bigint) => denominator === 0n ? "—" : `${units(numerator * 10_000n / denominator, 2)}%`;

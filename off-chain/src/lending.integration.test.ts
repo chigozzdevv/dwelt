@@ -49,6 +49,11 @@ it.runIf(canRun).each([
   const liquidator = await funded("250");
   const input = { provider, network, wallet: owner };
   async function confirm(built: BuiltTx, action: string) {
+    if (built.outputs.some(output => output.label === "pool")) {
+      const checks = await provider.evaluateTx(built.tx);
+      expect(checks.length, action).toBeGreaterThan(0);
+      expect(checks, action).toHaveLength(built.redeemers.length);
+    }
     const hash = await submitConfirmed(provider, built);
     console.log(JSON.stringify({ baseSymbol, action, transaction: hash }));
     return hash;

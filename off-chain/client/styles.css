@@ -279,7 +279,9 @@ button.price-unit:hover { color: var(--text); }
   }
   .lending-nav a { flex: 1; flex-direction: column; justify-content: center; gap: 5px; font-size: 12px; padding: 0; }
   .lending-nav a[aria-current] { background: none; }
-  .lending-layout + .toast { bottom: calc(var(--dock) + 12px); }
+  .lending-layout + .toast { bottom: calc(var(--dock) + 12px); flex-wrap: wrap; gap: 8px 12px; }
+  .toast span { flex: 1 1 175px; }
+  .toast button { margin-left: auto; }
   .lending-columns { grid-template-columns: minmax(0, 1fr); }
   .market-stats .metric { padding-inline: 16px; }
 }

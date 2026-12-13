@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { createRoot } from "react-dom/client";
 import { LENDING_RISK, quoteWithdrawal } from "../src/lending-quotes.js";
 import { explorer, relativeTime, shorten, units } from "./market";
-import { enableWallet, rememberWallet, restoreWallet, sameWalletAccount, savedWallet, wallets, type Session, type WalletOption } from "./wallet";
+import { enableWallet, rememberWallet, restoreWallet, sameWalletAccount, savedWallet, walletMessage, wallets, type Session, type WalletOption } from "./wallet";
 import {
-  adaText, marketUrl, message, persistPending, ratio, restorePending, useLending,
+  adaText, marketUrl, persistPending, ratio, restorePending, useLending,
   type LendingView, type PendingTx, type Submit, type TicketProps,
 } from "./lending-market";
+import { sendLendingTx, type Notice } from "./lending-tx";
 import { BorrowTicket, CollateralPicker, CollateralPreview, SupplyTicket } from "./lending-ticket";
 import { apiUrl, selectedFeed, type NativePair } from "./feed-requests";
 import { LoanList, MarketLoans } from "./loan-list";
@@ -100,7 +101,7 @@ function WalletMenu({ session, restoring, shown, show, onConnect, onDisconnect, 
       onConnect(connected);
       close();
     } catch (error) {
-      if (!controller.signal.aborted) setFailure(message(error));
+      if (!controller.signal.aborted) setFailure(walletMessage(error));
     } finally {
       if (attempt.current === controller) {
         attempt.current = null;
@@ -291,7 +292,7 @@ function LendingMarket({ pair, select, account, pending, setPending, submitting 
   const [signing, setSigning] = useState(false);
   const complete = useRef<((confirmed: boolean) => void) | undefined>(undefined);
   const busy = signing || pending !== null;
-  const [notice, setNotice] = useState<{ label: string; hash?: string; error?: boolean } | undefined>(() => pending
+  const [notice, setNotice] = useState<Notice | undefined>(() => pending
     ? { label: `Checking ${pending.network} transaction confirmation`, hash: pending.hash } : undefined);
   useEffect(() => {
     const navigate = () => setRoute(currentRoute());
@@ -316,21 +317,24 @@ function LendingMarket({ pair, select, account, pending, setPending, submitting 
       if (abort.signal.aborted) return;
       persistPending(null);
       setPending(null);
-      setNotice({ label, hash: tx.hash, error: !confirmed });
+      setNotice({ label, hash: confirmed ? tx.hash : undefined, error: !confirmed });
       complete.current?.(confirmed);
       complete.current = undefined;
       setRevision(number => number + 1);
     }
 
+    const lookup = () => fetch(apiUrl(`/api/demo/chain/txs/${tx.hash}`), {
+      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]), cache: "no-store",
+    });
     async function check() {
       try {
-        const record = await fetch(apiUrl(`/api/demo/chain/txs/${tx.hash}`), {
-          signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]), cache: "no-store",
-        });
+        const record = await lookup();
         if (record.ok) {
           const info = await record.json();
           if (info.hash === tx.hash) {
-            if (info.valid_contract === false || info.invalid === true) return finish(false, "On-chain script validation failed.");
+            if (info.valid_contract === false || info.invalid === true) {
+              return finish(false, "The contract rejected this transaction. Check your wallet for collateral charges.");
+            }
             const outputs = await provider.fetchUTxOs(tx.hash);
             if (outputs.some(output => output.input.txHash === tx.hash && output.output.amount.some(asset =>
               asset.unit === tx.poolUnit && asset.quantity === "1"))) return finish(true, tx.done);
@@ -338,7 +342,9 @@ function LendingMarket({ pair, select, account, pending, setPending, submitting 
         } else if (record.status === 404 && checks % 3 === 0) {
           const tip = await provider.get("blocks/latest");
           const time = Number(tip?.time) * 1000;
-          if (Number.isSafeInteger(time) && time >= tx.until + 120_000) return finish(false, "Transaction expired without confirmation.");
+          if (Number.isSafeInteger(time) && time >= tx.until + 120_000 && (await lookup()).status === 404) {
+            return finish(false, "Transaction expired without confirmation. Review your balances before retrying.");
+          }
         }
       } catch { /* Unknown delivery stays locked while the indexer recovers. */ }
       checks++;
@@ -359,31 +365,13 @@ function LendingMarket({ pair, select, account, pending, setPending, submitting 
         pending || submitting.current || selectedFeed(location.search)?.native !== pair) return false;
     submitting.current = true;
     setSigning(true);
-    let hash: string | undefined;
+    const market = connection.market;
     try {
-      setNotice({ label: "Preparing transaction" });
-      const tx = await build(connection.market);
-      const until = tx.validity?.until;
-      if (!until || !Number.isSafeInteger(until)) throw new Error("The lending transaction is missing its expiry.");
-      setNotice({ label: "Approve in your wallet" });
-      await tx.sign();
-      hash = tx.txHash;
-      const tracking = { hash, until, network: connection.config.network, poolUnit: connection.market.poolUnit, done, pair };
-      persistPending(tracking);
-      setNotice({ label: "Submitting transaction", hash });
-      try {
-        await tx.submit({ signal: AbortSignal.timeout(30_000) });
-        setNotice({ label: "Waiting for confirmation", hash });
-      } catch (error) {
-        const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
-        if (code === "REJECTED" || code === "MISSING_SIGNATURES" || code === "MISSING_SUBMITTER") throw error;
-        setNotice({ label: "Submission not acknowledged. Checking the chain.", hash });
-      }
+      const tracking = await sendLendingTx(connection.provider, () => build(market), {
+        network: connection.config.network, poolUnit: market.poolUnit, pair, done,
+      }, setNotice);
+      if (!tracking) return false;
       return await new Promise<boolean>(resolve => { complete.current = resolve; setPending(tracking); });
-    } catch (error) {
-      persistPending(null);
-      setNotice({ label: message(error), hash, error: true });
-      return false;
     } finally {
       submitting.current = false;
       setSigning(false);
